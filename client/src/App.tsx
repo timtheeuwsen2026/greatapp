@@ -1,3 +1,4 @@
+import { AppPushTokenSync } from "@/components/AppPushTokenSync";
 import { useEffect } from "react";
 import { Switch, Route, Redirect, useLocation } from "wouter";
 import { AuthProvider } from "@/contexts/AuthContext";
@@ -354,6 +355,7 @@ function App() {
         <AuthProvider>
           <TooltipProvider>
             <Toaster />
+            <AppPushTokenSync />
             <Router />
             <PersistentChatDrawer />
           </TooltipProvider>

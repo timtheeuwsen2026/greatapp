@@ -34,6 +34,7 @@ import { registerOGRoutes } from "./og";
 import { registerAppLinkRoutes } from "./appLinks";
 import { registerAccountDeletionRoutes } from "./accountDeletion";
 import { registerActivityFeedRoutes } from "./activityFeed";
+import { registerPushRoutes } from "./pushRoutes";
 import { resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
 import { dealRooms, dealRoomMessages, dealRoomReads } from "@shared/schema";
@@ -2307,6 +2308,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerAppLinkRoutes(app);
   registerAccountDeletionRoutes(app);
   registerActivityFeedRoutes(app, db);
+  registerPushRoutes(app, { isAdmin: checkIsAdmin });
 
   app.get('/email-assets/email_logo.png', (_req, res) => {
     const sourceLogoPath = path.resolve(process.cwd(), 'client', 'public', 'assets', 'email_logo.png');

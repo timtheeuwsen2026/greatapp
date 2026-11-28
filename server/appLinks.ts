@@ -16,6 +16,9 @@ import type { Express } from "express";
  *                                 (Play App Signing key + upload key)
  */
 const APP_ID = "ai.greatexperiences.app";
+// The iPhone app ships as an update of the App Store app "Great App AI", so it
+// keeps that app's bundle ID. Android stays ai.greatexperiences.app.
+const IOS_APP_IDS = ["com.great.lifestyle", APP_ID];
 // Great Amstel BV's Apple Developer team.
 const APPLE_TEAM_ID = process.env.APPLE_TEAM_ID || "T7ZU7KYG7W";
 // The Android upload key. Add the Play App Signing key's SHA-256 (Play Console →
@@ -49,14 +52,14 @@ const WEB_ONLY_PATHS = [
 export function registerAppLinkRoutes(app: Express) {
   app.get("/.well-known/apple-app-site-association", (_req, res) => {
     if (!APPLE_TEAM_ID) return res.status(404).type("text/plain").send("Not configured");
-    const appId = `${APPLE_TEAM_ID}.${APP_ID}`;
+    const appIds = IOS_APP_IDS.map((id) => `${APPLE_TEAM_ID}.${id}`);
     res.set("Cache-Control", "public, max-age=3600");
     res.type("application/json").send(
       JSON.stringify({
         applinks: {
           details: [
             {
-              appIDs: [appId],
+              appIDs: appIds,
               components: [
                 ...WEB_ONLY_PATHS.map((path) => ({ "/": path, exclude: true })),
                 { "/": "/*" },
@@ -64,7 +67,7 @@ export function registerAppLinkRoutes(app: Express) {
             },
           ],
         },
-        webcredentials: { apps: [appId] },
+        webcredentials: { apps: appIds },
       }),
     );
   });

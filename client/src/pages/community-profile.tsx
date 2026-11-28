@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { ArrowLeft, MapPin, Briefcase, Globe, Calendar } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
+import { useAuth } from "@/hooks/useAuth";
+import { ReportBlockMenu } from "@/components/ReportBlockMenu";
 
 interface CommunityProfile {
   userId: string;
@@ -50,6 +52,7 @@ function avatarColor(name: string) {
 export default function CommunityProfile() {
   const { userId } = useParams<{ userId: string }>();
   const [, navigate] = useLocation();
+  const { user, isAuthenticated } = useAuth();
 
   const { data: profile, isLoading, error } = useQuery<CommunityProfile>({
     queryKey: ["/api/community/profile", userId],
@@ -126,7 +129,18 @@ export default function CommunityProfile() {
             </Avatar>
 
             {/* Name + meta */}
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-1">{profile.displayName}</h1>
+            <div className="flex items-start justify-between gap-3 mb-1">
+              <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{profile.displayName}</h1>
+              {isAuthenticated && user?.id !== profile.userId && (
+                <ReportBlockMenu
+                  targetType="profile"
+                  targetId={profile.userId}
+                  userId={profile.userId}
+                  userName={profile.displayName}
+                  className="mt-1 h-8 w-8 text-gray-500 dark:text-gray-400"
+                />
+              )}
+            </div>
 
             <div className="flex flex-wrap gap-x-4 gap-y-1 mb-4 text-sm text-gray-500 dark:text-gray-400">
               {profile.location && (

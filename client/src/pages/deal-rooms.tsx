@@ -19,6 +19,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import PartnerToolingGate from "@/components/PartnerToolingGate";
+import { ReportBlockMenu } from "@/components/ReportBlockMenu";
 import {
   ArrowLeft,
   Briefcase,
@@ -480,7 +481,7 @@ function DealRoom({ roomId }: { roomId: string }) {
               }
               const mine = message.senderId === viewerId;
               return (
-                <div key={message.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+                <div key={message.id} className={`flex items-start gap-1 ${mine ? "justify-end" : "justify-start"}`}>
                   <div
                     className={`max-w-[75%] rounded-lg px-3 py-2 text-sm ${
                       message.kind === "proposal"
@@ -504,6 +505,15 @@ function DealRoom({ roomId }: { roomId: string }) {
                     )}
                     {message.body && <p className="whitespace-pre-wrap">{message.body}</p>}
                   </div>
+                  {!mine && message.senderId && (
+                    <ReportBlockMenu
+                      targetType="deal_room_message"
+                      targetId={message.id}
+                      userId={message.senderId}
+                      userName={counterpart?.name}
+                      className="mt-1 text-slate-500"
+                    />
+                  )}
                 </div>
               );
             })

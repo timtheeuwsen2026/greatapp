@@ -34,6 +34,7 @@ import { registerOGRoutes } from "./og";
 import { registerAppLinkRoutes } from "./appLinks";
 import { registerAccountDeletionRoutes } from "./accountDeletion";
 import { registerActivityFeedRoutes } from "./activityFeed";
+import { BLOCKED_MESSAGE, blockedUserIds, isBlockedEitherWay, registerReportRoutes, withoutBlocked } from "./reportRoutes";
 import { resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
 import { dealRooms, dealRoomMessages, dealRoomReads } from "@shared/schema";
@@ -2307,6 +2308,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerAppLinkRoutes(app);
   registerAccountDeletionRoutes(app);
   registerActivityFeedRoutes(app, db);
+  registerReportRoutes(app, checkIsAdmin);
 
   app.get('/email-assets/email_logo.png', (_req, res) => {
     const sourceLogoPath = path.resolve(process.cwd(), 'client', 'public', 'assets', 'email_logo.png');
@@ -12484,11 +12486,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!room) return res.status(404).json({ message: "Deal room not found" });
       if (!allowed) return res.status(403).json({ message: "This deal room is not yours" });
 
-      const messages = await db
-        .select()
-        .from(dealRoomMessages)
-        .where(eq(dealRoomMessages.roomId, room.id))
-        .orderBy(asc(dealRoomMessages.createdAt));
+      const [roomMessages, blocked] = await Promise.all([
+        db
+          .select()
+          .from(dealRoomMessages)
+          .where(eq(dealRoomMessages.roomId, room.id))
+          .orderBy(asc(dealRoomMessages.createdAt)),
+        blockedUserIds(userId),
+      ]);
+      // System notes ("terms accepted") stay; the blocked side's own words go.
+      const messages = withoutBlocked(roomMessages, blocked, (message) =>
+        message.kind === "system" ? null : message.senderId);
 
       const otherId = room.initiatorId === userId ? room.counterpartId : room.initiatorId;
       const other = await storage.getUser(otherId);
@@ -12539,6 +12547,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!allowed) return res.status(403).json({ message: "This deal room is not yours" });
       if (room.status === "closed") {
         return res.status(409).json({ message: "This deal room is closed" });
+      }
+      if (await isBlockedEitherWay(room.initiatorId, room.counterpartId)) {
+        return res.status(403).json({ message: BLOCKED_MESSAGE });
       }
 
       const body = req.body || {};
@@ -14924,6 +14935,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (recipientId && !(await canAccessExperienceChat(recipientId, req.params.id))) {
         return res.status(400).json({ message: "Recipient is not a member of this event chat" });
       }
+      if (recipientId && (await isBlockedEitherWay(userId, recipientId))) {
+        return res.status(403).json({ message: BLOCKED_MESSAGE });
+      }
       const message = await storage.createMessage({
         experienceId: req.params.id,
         userId,
@@ -14952,8 +14966,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!userId || !(await canAccessExperienceChat(userId, req.params.id))) {
         return res.status(403).json({ message: "A valid booking is required to access this event chat" });
       }
-      const messages = await storage.getMessages(req.params.id);
-      res.json(messages.filter((message: any) =>
+      const [messages, blocked] = await Promise.all([storage.getMessages(req.params.id), blockedUserIds(userId)]);
+      res.json(withoutBlocked(messages, blocked, (message) => message.userId).filter((message: any) =>
         !message.isPrivate || message.userId === userId || message.recipientId === userId
       ).reverse());
     } catch (error) {
@@ -15052,11 +15066,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const pageSize = Math.min(50, Math.max(5, Number.parseInt(String(req.query.pageSize || "10"), 10) || 10));
       if (!ids.length) return res.json({ conversations: [], unreadCount: 0, pagination: { page, pageSize, total: 0, totalPages: 1 } });
 
-      const [eventRows, messages, reads] = await Promise.all([
+      const [eventRows, allMessages, reads, blocked] = await Promise.all([
         db.select().from(experiences).where(inArray(experiences.id, ids)),
         db.select().from(experienceMessages).where(inArray(experienceMessages.experienceId, ids)).orderBy(desc(experienceMessages.createdAt)),
         db.select().from(experienceChatReads).where(and(eq(experienceChatReads.userId, userId), inArray(experienceChatReads.experienceId, ids))),
+        blockedUserIds(userId),
       ]);
+      const messages = withoutBlocked(allMessages, blocked, (message) => message.userId);
       const readMap = new Map(reads.map((read) => [read.experienceId, read.lastReadAt]));
       const conversations = eventRows.map((experience: any) => {
         const visible = messages.filter((message) => message.experienceId === experience.id &&
@@ -17150,8 +17166,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/community/groups/:id/messages", async (req, res) => {
     try {
-      const messages = await storage.getGroupMessages(req.params.id);
-      res.json(messages);
+      const [messages, blocked] = await Promise.all([
+        storage.getGroupMessages(req.params.id),
+        blockedUserIds(resolveCurrentUserId(req)),
+      ]);
+      res.json(withoutBlocked(messages, blocked, (message) => message.userId));
     } catch (error) {
       console.error("Error fetching group messages:", error);
       res.status(500).json({ message: "Failed to fetch messages" });

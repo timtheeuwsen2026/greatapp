@@ -718,6 +718,47 @@ class NotificationService {
     }
   }
 
+  /**
+   * A member reported a message or a profile (App Store guideline 1.2). Goes
+   * to the team inbox so the report is acted on within 24 hours. The text is
+   * the server's own copy of the message, escaped by the template.
+   */
+  async sendContentReportEmail(opts: {
+    to: string;
+    reason: string;
+    details?: string | null;
+    contentSnapshot: string;
+    reporter: string;
+    reportedUser: string;
+    where: string;
+    adminUrl: string;
+  }): Promise<void> {
+    const subject = `New report: ${opts.reason} (${opts.where})`;
+    const bodyText = `${opts.reporter} reported ${opts.reportedUser}. `
+      + `Please review it in the admin Reports tab within 24 hours.\n\n`
+      + `Reported content:\n${opts.contentSnapshot}`;
+    const receiptRows: EmailReceiptRow[] = [
+      { label: 'Reason', value: opts.reason },
+      { label: 'Reported by', value: opts.reporter },
+      { label: 'Reported member', value: opts.reportedUser },
+      { label: 'Where', value: opts.where },
+    ];
+    if (opts.details) receiptRows.push({ label: 'Details', value: opts.details });
+
+    const email = renderBaseEmail({
+      to: opts.to,
+      bodyText,
+      receiptRows,
+      cta: { label: 'Open admin', href: opts.adminUrl },
+      preheader: subject,
+    });
+
+    const result = await sendEmail(opts.to, subject, email.text, email.html, { category: 'transactional' });
+    if (!result.success) {
+      throw new Error(result.error || 'Failed to send report email');
+    }
+  }
+
   async sendCreatorCommunityHubNudgeEmail(opts: {
     to: string;
     creatorName?: string | null;

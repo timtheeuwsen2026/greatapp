@@ -26,6 +26,7 @@ import { isAdminUser } from "@/lib/authUtils";
 import { supabase } from "@/lib/supabase";
 import DeleteAccountCard from "@/components/DeleteAccountCard";
 import { ActivityVisibilityCard } from "@/components/ActivityVisibility";
+import BlockedMembersCard from "@/components/BlockedMembersCard";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -703,6 +704,7 @@ export default function Profile() {
                 </Card>
 
                 <ActivityVisibilityCard />
+                <BlockedMembersCard />
 
                 <DeleteAccountCard />
               </div>

@@ -448,6 +448,10 @@ export default function Terms() {
             Any use of the Services in violation of the foregoing violates these Legal Terms and may result in, among
             other things, termination or suspension of your rights to use the Services.
           </p>
+          <p data-testid="terms-zero-tolerance">
+            We have zero tolerance for objectionable content and abusive members: we review reported content within 24
+            hours and, when it breaks these Legal Terms, we remove the content and remove the member who posted it.
+          </p>
         </Section>
 
         <Section id="license" number={9} title="Contribution licence">

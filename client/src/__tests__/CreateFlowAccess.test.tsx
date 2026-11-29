@@ -164,7 +164,7 @@ describe('the builder shows what the idea already said', () => {
         community: { board: false, direct: true, earn: 'per_person', amountPerPerson: 2, inviteUrl: 'https://great.test/collab-invite/abc' } as any,
       },
     }} />);
-    expect(screen.getByTestId('idea-summary-for')).toHaveTextContent('For Sport and movement · anyone');
+    expect(screen.getByTestId('idea-summary-for')).toHaveTextContent('For Sport and movement');
     expect(screen.getByTestId('idea-summary-need-venue')).toHaveTextContent('A venue or space · On the Collab board');
     expect(screen.getByTestId('idea-summary-need-community')).toHaveTextContent('Invite sent · €2.00 per person who checks in');
     expect(screen.getByTestId('idea-summary-need-community')).toHaveTextContent('https://great.test/collab-invite/abc');

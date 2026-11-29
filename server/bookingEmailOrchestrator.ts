@@ -30,8 +30,10 @@ export async function sendBookingNotificationsAfterPayment(
   if (!experience) return;
 
   const experienceBookings = await storage.getBookingsByExperience(experience.id);
+  // Test bookings do not count towards the minimum (Tim, 29 Nov), so the
+  // "N more needed" in the emails leaves them out too.
   const currentParticipants = experienceBookings.filter(
-    (item) => !INACTIVE_BOOKING_STATUSES.has(String(item.status)),
+    (item) => !INACTIVE_BOOKING_STATUSES.has(String(item.status)) && !item.testPayment,
   ).length;
   const notificationExperience: Experience = {
     ...experience,

@@ -126,7 +126,7 @@ export default function VenueHome() {
               </CardHeader>
               <CardContent>
                 <p className="text-gray-600 text-center" data-testid="text-venue-dashboard-desc">
-                  Offers, deals, bookings and availability for your spaces.
+                  Sales, money, deals and availability for your spaces.
                 </p>
               </CardContent>
             </Link>
@@ -188,12 +188,12 @@ export default function VenueHome() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
           <Card className="hover:shadow-lg transition-shadow cursor-pointer">
-            <Link href="/venue-dashboard?tab=payouts">
+            <Link href="/venue-dashboard?tab=money">
               <CardHeader className="text-center">
                 <div className="mx-auto w-12 h-12 bg-emerald-100 rounded-lg flex items-center justify-center mb-4">
                   <DollarSign className="h-6 w-6 text-emerald-600" />
                 </div>
-                <CardTitle className="text-xl">Earnings & Payouts</CardTitle>
+                <CardTitle className="text-xl">Money</CardTitle>
               </CardHeader>
               <CardContent>
                 <p className="text-gray-600 text-center" data-testid="text-venue-earnings-desc">

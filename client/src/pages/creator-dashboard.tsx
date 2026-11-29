@@ -1475,7 +1475,7 @@ function CreatorDashboardContent() {
                         <div className="flex justify-between items-start mb-2">
                           <h3 className="font-semibold text-lg truncate">{experience.title}</h3>
                           <a
-                            href={`/dashboard/events/${experience.id}/orders`}
+                            href={`/dashboard/events/${experience.id}`}
                             className="ml-2 shrink-0 text-sm font-medium text-primary hover:underline"
                             data-testid={`link-orders-${experience.id}`}
                           >

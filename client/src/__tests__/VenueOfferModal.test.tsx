@@ -12,8 +12,11 @@ import VenueDashboard from '../pages/venue-dashboard';
 //  2. The Commercial Model dropdown must match the creator's allowed list,
 //     including sponsorship while excluding the disabled Pay-at-Counter deal.
 
+// The section comes from ?tab= (the venue menu, VenueShell): this file is about
+// Open Events, a filter under Deals.
 vi.mock('wouter', () => ({
   useLocation: () => ['/venue-dashboard', vi.fn()],
+  useSearch: () => 'tab=open-events',
   Link: ({ children, href }: any) => <a href={href}>{children}</a>,
 }));
 
@@ -117,9 +120,9 @@ async function openOfferModal(openEvents: any[]) {
   const user = userEvent.setup();
   renderDashboard(openEvents);
 
-  // Open Events moved under the Partners group in the dashboard nav cleanup.
-  await user.click(await screen.findByTestId('tab-partners'));
-  await user.click(await screen.findByTestId('partners-subtab-open-events'));
+  // Open Events is a filter under Deals in the venue menu; the page opens on it.
+  expect(await screen.findByTestId('venue-section-title')).toHaveTextContent('Deals');
+  expect(await screen.findByTestId('partners-subtab-open-events')).toBeInTheDocument();
   await user.click(await screen.findByRole('button', { name: /offer to host/i }));
 
   return { user, dialog: await screen.findByRole('dialog') };

@@ -119,6 +119,7 @@ describe("collabSeekingLabel", () => {
   it("still renders the ids older postings stored", () => {
     // "organizer" and "promoter" were options on the old single-select.
     expect(collabSeekingLabel("organizer")).toBe("An organiser");
-    expect(collabSeekingLabel("promoter")).toBe("An affiliate");
+    // "promoter" is in the list again since 29 Nov: "People who promote it".
+    expect(collabSeekingLabel("promoter")).toBe("People who promote it");
   });
 });

@@ -147,7 +147,8 @@ export function HomeHero({
             <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-500" aria-hidden="true" />
             <Input
               type="search"
-              placeholder={cityName ? `Search events in ${cityName}` : "Search events, ideas, communities"}
+              // Short, so it fits a phone (Tim, 29 Nov): the city is already in the bar.
+              placeholder="Search events"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               className="h-10 border-0 bg-transparent pl-12 pr-2 text-base text-slate-950 shadow-none placeholder:text-slate-500 focus-visible:ring-0 sm:h-12"

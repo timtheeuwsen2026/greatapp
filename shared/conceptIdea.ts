@@ -64,13 +64,31 @@ export const IDEA_LEVELS: Array<{ id: IdeaLevel; label: string }> = [
  * Screen 3, what do you still need (Create flow 26.1). It only decides which
  * screens follow. "Nothing" is the empty list, answered.
  */
-export type IdeaNeedId = "venue" | "community" | "sponsor" | "service_provider";
+export type IdeaNeedId = "venue" | "community" | "sponsor" | "service_provider" | "promoter";
 export const IDEA_NEEDS: Array<{ id: IdeaNeedId; label: string; hint: string }> = [
   { id: "venue", label: "A venue or space", hint: "A place to hold it" },
   { id: "community", label: "People or a community", hint: "A run club, a group, an audience" },
   { id: "sponsor", label: "A sponsor or product", hint: "Drinks, gear, power, budget" },
   { id: "service_provider", label: "A service provider", hint: "A photographer, DJ, coach" },
+  // Tim, 29 Nov: affiliates, people who share it and earn on what they sell.
+  { id: "promoter", label: "People who promote it", hint: "Affiliates who share it and earn per ticket" },
 ];
+
+/** Tim's standard for affiliates: a share of each ticket sold through their link. */
+export const DEFAULT_PROMOTER_PCT = 10;
+
+/** Repeat on the When step (Tim, 29 Nov). Saved with the idea; the builder reads it later. */
+export type IdeaRepeat = "none" | "weekly" | "every_2_weeks" | "monthly";
+export const IDEA_REPEATS: Array<{ id: IdeaRepeat; label: string; phrase: string }> = [
+  { id: "none", label: "Once", phrase: "" },
+  { id: "weekly", label: "Every week", phrase: "every week" },
+  { id: "every_2_weeks", label: "Every 2 weeks", phrase: "every 2 weeks" },
+  { id: "monthly", label: "Every month", phrase: "every month" },
+];
+const REPEAT_IDS = new Set<string>(IDEA_REPEATS.map((entry) => entry.id));
+export function repeatPhrase(repeat: unknown): string {
+  return IDEA_REPEATS.find((entry) => entry.id === repeat)?.phrase ?? "";
+}
 
 export type IdeaInviteSource = "platform" | "link" | "email";
 /**
@@ -163,21 +181,21 @@ export function emptySlot(need: IdeaNeedId): IdeaSlot {
     // the people slot too; the organiser can still switch it off per need.
     board: true,
     direct: need === "community",
-    inviteSource: need === "community" ? "link" : "platform",
+    inviteSource: need === "community" || need === "promoter" ? "link" : "platform",
     inviteUserId: null,
     inviteName: null,
     inviteEmail: null,
     kindOfSpace: null,
     dealPreferences: [],
     ownCommunity: false,
-    earn: need === "community" ? "per_person" : null,
+    earn: need === "community" ? "per_person" : need === "promoter" ? "commission_per_ticket" : null,
     amountPerPerson: need === "community" ? DEFAULT_AMOUNT_PER_PERSON : null,
     need: null,
     giveBack: null,
     service: null,
     servicePay: null,
     feeAmount: null,
-    commissionPct: null,
+    commissionPct: need === "promoter" ? DEFAULT_PROMOTER_PCT : null,
     inviteUrl: null,
   };
 }
@@ -203,6 +221,8 @@ export interface ConceptIdea {
   periodStart: string | null;
   periodEnd: string | null;
   dayPreference: ConceptDayPreference | null;
+  /** Repeat (29 Nov). Absent on ideas saved before it, which read as once. */
+  repeat?: IdeaRepeat | null;
   audience: string | null;
   groupSizeMin: number | null;
   groupSizeMax: number | null;
@@ -243,6 +263,7 @@ export interface IdeaInput {
   periodStart: string;
   periodEnd: string;
   dayPreference: ConceptDayPreference | null;
+  repeat: IdeaRepeat;
   place: string;
   /** The city of the place, from the place finder: never asked a second time. */
   placeCity: string | null;
@@ -274,6 +295,7 @@ export const EMPTY_IDEA: IdeaInput = {
   periodStart: "",
   periodEnd: "",
   dayPreference: null,
+  repeat: "none",
   place: "",
   placeCity: null,
   placeLat: null,
@@ -513,6 +535,10 @@ export function sanitiseSlot(need: IdeaNeedId, raw: unknown): IdeaSlot {
     slot.amountPerPerson = slot.earn === "per_person" ? parseAmountPerPerson(value.amountPerPerson) : null;
     slot.commissionPct = slot.earn === "commission_per_ticket" ? parseCommissionPct(value.commissionPct) : null;
   }
+  if (need === "promoter") {
+    slot.earn = "commission_per_ticket";
+    slot.commissionPct = parseCommissionPct(value.commissionPct);
+  }
   if (need === "sponsor") {
     slot.need = cleanText(value.need, SLOT_TEXT_MAX);
     slot.giveBack = cleanText(value.giveBack, SLOT_TEXT_MAX);
@@ -565,7 +591,8 @@ export function describeGroupSize(min: number | null | undefined, max: number | 
 /** The whole "For" line: "Sport and movement · anyone · 10 to 60 people". Older drafts read their typed audience. */
 export function describeIdeaFor(concept: Partial<ConceptIdea> | null | undefined): string | null {
   if (!concept) return null;
-  const who = describeInterests(concept.interests, concept.interestOther, concept.level) ?? (concept.audience?.trim() || null);
+  // Level is no longer asked (Tim, 29 Nov), so it is no longer shown either.
+  const who = describeInterests(concept.interests, concept.interestOther) ?? (concept.audience?.trim() || null);
   const parts = [who, describeGroupSize(concept.groupSizeMin, concept.groupSizeMax)].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;
 }
@@ -607,10 +634,11 @@ export function buildConcept(input: IdeaInput): ConceptIdea {
     periodStart: period && isRealDay(input.periodStart) ? input.periodStart : null,
     periodEnd: period && isRealDay(input.periodEnd) ? input.periodEnd : null,
     dayPreference: period ? (input.dayPreference ?? "any") : null,
+    repeat: REPEAT_IDS.has(input.repeat) ? input.repeat : "none",
     // Interests replace the typed audience; the line they make is kept in the old
     // field too, so every place that reads `audience` keeps showing something true.
     audience: interests.length
-      ? cleanText(describeInterests(interests, interestOther, level), IDEA_AUDIENCE_MAX)
+      ? cleanText(describeInterests(interests, interestOther), IDEA_AUDIENCE_MAX)
       : cleanText(input.audience, IDEA_AUDIENCE_MAX),
     groupSizeMin: parseGroupSize(input.groupSizeMin),
     groupSizeMax: parseGroupSize(input.groupSizeMax),
@@ -650,7 +678,7 @@ export function validateIdeaSlot(need: IdeaNeedId, slot: IdeaSlot | undefined): 
   if (need === "community" && value.earn === "per_person" && parseAmountPerPerson(value.amountPerPerson) === null) {
     errors.amountPerPerson = `Enter an amount between €0.01 and €${AMOUNT_PER_PERSON_MAX}.`;
   }
-  if (need === "community" && value.earn === "commission_per_ticket" && parseCommissionPct(value.commissionPct) === null) {
+  if ((need === "community" || need === "promoter") && value.earn === "commission_per_ticket" && parseCommissionPct(value.commissionPct) === null) {
     errors.commissionPct = `Enter a percentage between 0.1 and ${COMMISSION_PCT_MAX}.`;
   }
   // The fee amount is optional: "to agree" is a fine answer at the idea stage.
@@ -684,9 +712,10 @@ function dayInstant(day: string | null | undefined): string | null {
  * nothing to post. `listed` is false when every slot is "Invite directly" only,
  * so the row carries the invites and the board never shows it.
  */
-export function buildCollabIdeaPayload(input: IdeaInput, draftId: string | null) {
+export function buildCollabIdeaPayload(input: IdeaInput, draftId: string | null, options: { openToPeople?: boolean } = {}) {
   const needs = needsToPost(input);
-  if (needs.length === 0) return null;
+  // "Post idea" (29 Nov) shows it to people on Events even when no partner is needed.
+  if (needs.length === 0 && !options.openToPeople) return null;
   const onBoard = needs.filter((need) => input.slots[need]?.board);
   // Cleaned the way the draft stores them: trimmed, and only each need's own fields.
   const concept = buildConcept(input);
@@ -694,6 +723,7 @@ export function buildCollabIdeaPayload(input: IdeaInput, draftId: string | null)
   const community = concept.slots?.community;
   const sponsor = concept.slots?.sponsor;
   const service = concept.slots?.service_provider;
+  const promoter = concept.slots?.promoter;
   const typeDetails: Record<string, Record<string, string>> = {};
   if (venue?.kindOfSpace) typeDetails.venue = { kindOfSpace: venue.kindOfSpace };
   if (community) {
@@ -712,6 +742,11 @@ export function buildCollabIdeaPayload(input: IdeaInput, draftId: string | null)
       ...(service.service ? { service: service.service } : {}),
       ...(pay ? { pay } : {}),
     };
+  }
+
+  if (promoter) {
+    const pct = parseCommissionPct(promoter.commissionPct);
+    typeDetails.promoter = { earn: pct ? `${pct}% of each ticket sold through their link` : "Commission per ticket" };
   }
 
   const exact = input.dateMode === "exact";
@@ -736,6 +771,7 @@ export function buildCollabIdeaPayload(input: IdeaInput, draftId: string | null)
     estimatedEnd: dayInstant(end),
     photoUrl: input.photoUrl.trim() || null,
     listed: onBoard.length > 0,
+    ...(options.openToPeople !== undefined ? { openToPeople: options.openToPeople } : {}),
     experienceDraftId: draftId,
   };
 }
@@ -763,6 +799,7 @@ export function ideaInputFromDraft(draft: Record<string, any> | null | undefined
     periodStart: concept.periodStart ?? "",
     periodEnd: concept.periodEnd ?? "",
     dayPreference: concept.dayPreference,
+    repeat: concept.repeat ?? "none",
     place: concept.place ?? String(draft.location ?? ""),
     placeCity: concept.placeCity ?? draft.city ?? null,
     placeLat: coordinate(concept.placeLat ?? draft.latitude, 90),
@@ -813,6 +850,8 @@ export function sanitiseConcept(raw: unknown): ConceptIdea | null {
     periodStart: period && isRealDay(value.periodStart) ? value.periodStart : null,
     periodEnd: period && isRealDay(value.periodEnd) ? value.periodEnd : null,
     dayPreference: period ? (dayPreference ?? "any") : null,
+    // Only when said, so an idea saved before Repeat reads back exactly as it was.
+    ...(REPEAT_IDS.has(String(value.repeat)) ? { repeat: value.repeat as IdeaRepeat } : {}),
     audience: cleanText(value.audience, IDEA_AUDIENCE_MAX),
     groupSizeMin: parseGroupSize(value.groupSizeMin),
     groupSizeMax: parseGroupSize(value.groupSizeMax),
@@ -913,6 +952,16 @@ const DAY_PREFERENCE_LABEL: Record<ConceptDayPreference, string> = {
  * An exact date always wins over the period it grew out of.
  */
 export function describeEventDate(input: {
+  startDate?: Date | string | null;
+  endDate?: Date | string | null;
+  concept?: Partial<ConceptIdea> | null;
+}): string {
+  const when = describeOneDate(input);
+  const repeat = repeatPhrase(input.concept?.repeat);
+  return repeat ? `${when}, ${repeat}` : when;
+}
+
+function describeOneDate(input: {
   startDate?: Date | string | null;
   endDate?: Date | string | null;
   concept?: Partial<ConceptIdea> | null;

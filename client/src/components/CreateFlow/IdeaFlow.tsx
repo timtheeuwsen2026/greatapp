@@ -21,10 +21,10 @@ import {
   IDEA_INTERESTS,
   IDEA_INTERESTS_MAX,
   IDEA_INTEREST_OTHER_MAX,
-  IDEA_LEVELS,
   IDEA_LINE_MAX,
   IDEA_NEEDS,
   IDEA_NOTE_MAX,
+  IDEA_REPEATS,
   IDEA_TITLE_MAX,
   PEOPLE_EARN_OPTIONS,
   SLOT_TEXT_MAX,
@@ -77,7 +77,7 @@ function stepsFor(needs: IdeaNeedId[] | null): StepId[] {
 
 const EYEBROW: Record<string, string> = {
   basics: "Create experience",
-  audience: "Details",
+  audience: "Activity",
   needs: "Partners",
   review: "Review",
 };
@@ -87,6 +87,7 @@ const NEED_SCREEN: Record<IdeaNeedId, { heading: string; sub: string }> = {
   community: { heading: "Bring people", sub: "A community, a run club or your own followers." },
   sponsor: { heading: "Find a sponsor", sub: "What would help, and what they get back." },
   service_provider: { heading: "Find a service provider", sub: "A photographer, a DJ, a coach." },
+  promoter: { heading: "Find people who promote it", sub: "Affiliates share your link and earn on every ticket they sell." },
 };
 
 const DATE_MODES: Array<{ id: ConceptDateMode; label: string }> = [
@@ -315,8 +316,8 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
    * An invite that already exists is never sent again; a posting that already
    * exists is updated, not duplicated. Returns the answers with what came back.
    */
-  const sendSlots = async (id: string, answers: IdeaInput) => {
-    const payload = buildCollabIdeaPayload(answers, id);
+  const sendSlots = async (id: string, answers: IdeaInput, options: { openToPeople?: boolean } = {}) => {
+    const payload = buildCollabIdeaPayload(answers, id, options);
     let collabIdeaId = answers.collabIdeaId;
     let invited = 0;
     let failedInvites = 0;
@@ -449,6 +450,36 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
     }
   };
 
+  /**
+   * "Post idea" (Tim, 29 Nov): the idea goes on Events under "Ideas looking for
+   * people", and on the Collab board for every partner still needed. The
+   * organiser lands on Plan, where it is listed with who's in.
+   */
+  const onPostIdea = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const id = await saveDraft();
+      setDraftId(id);
+      const sent = await sendSlots(id, input, { openToPeople: true });
+      setInput(sent.answers);
+      await saveDraft(sent.answers);
+      const parts = [
+        "People can now say I'm in on Events.",
+        sent.listed ? "Partners see it on the Collab board." : null,
+        sent.invited > 0 ? `${sent.invited} ${sent.invited === 1 ? "invite" : "invites"} created.` : null,
+        sent.failedInvites > 0 ? `${sent.failedInvites} ${sent.failedInvites === 1 ? "invite" : "invites"} could not be created. Open the idea and send again.` : null,
+      ].filter(Boolean);
+      toast({ title: "Idea posted", description: parts.join(" ") });
+      navigate("/plan", { replace: true });
+    } catch (error) {
+      failSave(error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const onSaveAsDraft = async () => {
     if (saving) return;
     setSaving(true);
@@ -475,11 +506,9 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
   };
 
   const slot = currentNeed ? (input.slots[currentNeed] ?? emptySlot(currentNeed)) : null;
-  const toPost = needsToPost(input);
   const concept = buildConcept(input);
-  const continueLabel = stepId === "review"
-    ? (toPost.length > 0 ? "Send and keep building" : "Keep building")
-    : "Continue";
+  // The last page (Tim, 29 Nov): Post idea first, building the full event second.
+  const continueLabel = stepId === "review" ? "Build the full event now" : "Continue";
 
   if (!loaded) {
     return (
@@ -496,7 +525,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          void onContinue();
+          void (stepId === "review" ? onPostIdea() : onContinue());
         }}
         className="mx-auto flex min-h-screen w-full max-w-xl flex-col px-5 pb-6 pt-5 sm:px-8"
       >
@@ -710,6 +739,23 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                 )}
               </div>
 
+              {/* Repeat (Tim, 29 Nov). */}
+              <div>
+                <p className="text-base font-semibold">Repeat</p>
+                <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Repeat">
+                  {IDEA_REPEATS.map((option) => (
+                    <Chip
+                      key={option.id}
+                      selected={input.repeat === option.id}
+                      onClick={() => patch({ repeat: option.id })}
+                      testId={`idea-repeat-${option.id}`}
+                    >
+                      {option.label}
+                    </Chip>
+                  ))}
+                </div>
+              </div>
+
               <div>
                 <Label htmlFor="idea-place" className="text-base font-semibold">Where?</Label>
                 {/* Any place on the map (Tim, 27 Nov, point 1; board U5b): search
@@ -793,9 +839,9 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
             <section aria-labelledby="idea-audience-heading" className="space-y-7">
               <div>
                 <h1 id="idea-audience-heading" className="text-4xl font-extrabold leading-tight tracking-tight text-gray-950">
-                  Who is it for?
+                  What do you want to do?
                 </h1>
-                <p className="mt-3 text-lg text-gray-600">Partners use this to see if your idea fits them.</p>
+                <p className="mt-3 text-lg text-gray-600">Pick the activity and how many people.</p>
               </div>
 
               <div>
@@ -859,48 +905,35 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
               </div>
 
               <div>
-                <p className="text-base font-semibold">Level</p>
-                <div className="mt-2 grid grid-cols-3 rounded-xl bg-gray-200/70 p-1" role="group" aria-label="Level">
-                  {IDEA_LEVELS.map((level) => (
-                    <button
-                      key={level.id}
-                      type="button"
-                      aria-pressed={input.level === level.id}
-                      onClick={() => patch({ level: level.id })}
-                      className={cn(
-                        "rounded-lg py-2.5 text-sm font-medium transition-colors",
-                        input.level === level.id ? "bg-white text-primary shadow-sm" : "text-gray-600 hover:text-gray-900",
-                      )}
-                      data-testid={`idea-level-${level.id}`}
-                    >
-                      {level.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
                 <p className="text-base font-semibold">How many people?</p>
-                <div className="mt-2 flex items-center gap-3">
-                  <Input
-                    inputMode="numeric"
-                    aria-label="Smallest group"
-                    value={String(input.groupSizeMin ?? "")}
-                    onChange={(event) => patch({ groupSizeMin: event.target.value })}
-                    className="h-12 rounded-xl text-base"
-                    aria-invalid={!!errors.groupSizeMin || undefined}
-                    data-testid="idea-group-min"
-                  />
-                  <span className="text-gray-600">to</span>
-                  <Input
-                    inputMode="numeric"
-                    aria-label="Biggest group"
-                    value={String(input.groupSizeMax ?? "")}
-                    onChange={(event) => patch({ groupSizeMax: event.target.value })}
-                    className="h-12 rounded-xl text-base"
-                    aria-invalid={!!errors.groupSizeMax || undefined}
-                    data-testid="idea-group-max"
-                  />
+                {/* Minimum and Maximum, with their labels (Tim, 29 Nov: the boxes were empty). */}
+                <div className="mt-2 grid grid-cols-2 gap-3">
+                  <div>
+                    <Label htmlFor="idea-group-min" className="text-sm text-gray-600">Minimum</Label>
+                    <Input
+                      id="idea-group-min"
+                      inputMode="numeric"
+                      placeholder="e.g. 6"
+                      value={String(input.groupSizeMin ?? "")}
+                      onChange={(event) => patch({ groupSizeMin: event.target.value })}
+                      className="mt-1 h-12 rounded-xl text-base"
+                      aria-invalid={!!errors.groupSizeMin || undefined}
+                      data-testid="idea-group-min"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="idea-group-max" className="text-sm text-gray-600">Maximum</Label>
+                    <Input
+                      id="idea-group-max"
+                      inputMode="numeric"
+                      placeholder="e.g. 20"
+                      value={String(input.groupSizeMax ?? "")}
+                      onChange={(event) => patch({ groupSizeMax: event.target.value })}
+                      className="mt-1 h-12 rounded-xl text-base"
+                      aria-invalid={!!errors.groupSizeMax || undefined}
+                      data-testid="idea-group-max"
+                    />
+                  </div>
                 </div>
                 <FieldError message={errors.groupSizeMin} testId="idea-error-group-min" />
                 <FieldError message={errors.groupSizeMax} testId="idea-error-group-max" />
@@ -1074,6 +1107,27 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                 </>
               )}
 
+              {currentNeed === "promoter" && (
+                <div>
+                  <Label htmlFor="idea-promoter-pct" className="text-base font-semibold">
+                    What they earn per ticket
+                  </Label>
+                  <div className="mt-2 flex items-center gap-2">
+                    <Input
+                      id="idea-promoter-pct"
+                      inputMode="decimal"
+                      value={slot.commissionPct ?? ""}
+                      onChange={(event) => patchSlot("promoter", { commissionPct: event.target.value as unknown as number })}
+                      className="h-12 w-28 rounded-xl text-base"
+                      data-testid="idea-promoter-pct"
+                    />
+                    <span className="text-base text-gray-700">%</span>
+                  </div>
+                  <FieldError message={slotErrors.commissionPct} testId="idea-error-promoter-pct" />
+                  <p className="mt-1.5 text-sm text-gray-500">Of each ticket sold through their link. It comes out of your share.</p>
+                </div>
+              )}
+
               {currentNeed === "sponsor" && (
                 <>
                   <div>
@@ -1220,9 +1274,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                   Check your idea
                 </h1>
                 <p className="mt-3 text-lg text-gray-600">
-                  {toPost.length > 0
-                    ? "We post it and send the invites, then you keep building."
-                    : "Next you build the event. Everything here is already filled in."}
+                  Post it and see who's in, or build the full event now. Nothing is lost either way.
                 </p>
               </div>
 
@@ -1262,7 +1314,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                     {input.place.trim() ? ` · ${input.place.trim()}` : ""}
                   </span>
                 </ReviewRow>
-                <ReviewRow label="For" onEdit={() => goTo("audience")} testId="idea-review-for">
+                <ReviewRow label="Activity" onEdit={() => goTo("audience")} testId="idea-review-for">
                   {describeIdeaFor(concept) ?? "Not said"}
                 </ReviewRow>
                 <ReviewRow label="Looking for" onEdit={() => goTo("needs")} testId="idea-review-needs">
@@ -1300,7 +1352,18 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
           <p role="alert" className="mt-4 text-sm text-red-600" data-testid="idea-save-error">{saveError}</p>
         )}
 
-        <div className="mt-6 flex gap-3">
+        {stepId === "review" && (
+          <Button
+            type="submit"
+            disabled={saving}
+            className="mt-6 h-14 w-full rounded-2xl text-base font-semibold"
+            data-testid="idea-post"
+          >
+            {saving ? "Saving…" : "Post idea"}
+          </Button>
+        )}
+
+        <div className={cn("flex gap-3", stepId === "review" ? "mt-3" : "mt-6")}>
           {stepIndex > 0 && (
             <Button
               type="button"
@@ -1314,7 +1377,9 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
             </Button>
           )}
           <Button
-            type="submit"
+            type={stepId === "review" ? "button" : "submit"}
+            variant={stepId === "review" ? "outline" : "default"}
+            onClick={stepId === "review" ? () => void onContinue() : undefined}
             disabled={saving}
             className={cn("h-14 rounded-2xl text-base font-semibold", stepIndex > 0 ? "flex-[2]" : "w-full")}
             data-testid="idea-continue"
@@ -1373,7 +1438,7 @@ function describeSlot(need: IdeaNeedId, slot: IdeaSlot | undefined): string {
     need === "venue" && slot.dealPreferences.length
       ? slot.dealPreferences.map((id) => COLLAB_DEAL_PREFERENCES.find((deal) => deal.id === id)?.label ?? id).join(", ")
       : null,
-    need === "community" ? describePeopleEarn(slot) : null,
+    need === "community" || need === "promoter" ? describePeopleEarn(slot) : null,
     need === "sponsor" ? slot.need : null,
     need === "sponsor" && slot.giveBack ? `you give back: ${slot.giveBack}` : null,
     need === "service_provider" ? slot.service : null,

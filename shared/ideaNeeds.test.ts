@@ -23,12 +23,12 @@ describe("the For line", () => {
   it("reads like Tim's example", () => {
     expect(describeIdeaFor(buildConcept(idea({
       interests: ["sport", "music_nightlife"], level: "anyone", groupSizeMin: "10", groupSizeMax: "60",
-    })))).toBe("Sport and movement, music and nightlife · anyone · 10 to 60 people");
+    })))).toBe("Sport and movement, music and nightlife · 10 to 60 people");
   });
 
   it("keeps typed words as typed, and falls back to an old draft's audience text", () => {
     expect(describeIdeaFor(buildConcept(idea({ interests: ["food_drink", "other"], interestOther: "Board games" }))))
-      .toBe("Food and drinks, Board games · anyone");
+      .toBe("Food and drinks, Board games");
     expect(describeIdeaFor({ stage: "concept", audience: "Runners", groupSizeMax: 30 } as any)).toBe("Runners · Up to 30 people");
   });
 });
@@ -104,7 +104,7 @@ describe("the Collab board posting", () => {
       seekingPartnerTypes: ["venue", "community"],
       typeDetails: { venue: { kindOfSpace: "Beach bar" }, community: { earn: "€2.00 per person who checks in" } },
       dealPreferences: ["revenue_split"],
-      audience: "Sport and movement · anyone · 10 to 60 people",
+      audience: "Sport and movement · 10 to 60 people",
       city: "Barceloneta, Barcelona",
       estimatedStart: "2026-11-20T12:00:00.000Z",
       estimatedEnd: "2026-11-30T12:00:00.000Z",

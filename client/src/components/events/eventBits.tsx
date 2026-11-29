@@ -1,0 +1,106 @@
+import { Link } from "wouter";
+import { activityById, currentCategory, eventCategoryLabel, type EventCategoryId } from "@shared/eventCategories";
+import { eventStartsAt, eventTimeZone, formatInZone, parseClockTime } from "@shared/eventTime";
+
+/**
+ * Small pieces the Events page (board U2f) and its Cards view share: the
+ * colour of a category, the day an event is on, its price and its place.
+ */
+
+/** One soft colour per category group, as on the board. */
+export const GROUP_TONE: Record<EventCategoryId, { text: string; soft: string; block: string }> = {
+  move: { text: "text-emerald-700", soft: "bg-emerald-50 dark:bg-emerald-950/40", block: "bg-emerald-200" },
+  recover: { text: "text-indigo-700", soft: "bg-indigo-50 dark:bg-indigo-950/40", block: "bg-indigo-200" },
+  social: { text: "text-orange-700", soft: "bg-orange-50 dark:bg-orange-950/40", block: "bg-orange-200" },
+  outdoors: { text: "text-teal-700", soft: "bg-teal-50 dark:bg-teal-950/40", block: "bg-teal-200" },
+  culture: { text: "text-pink-700", soft: "bg-pink-50 dark:bg-pink-950/40", block: "bg-pink-200" },
+  learn_make: { text: "text-sky-700", soft: "bg-sky-50 dark:bg-sky-950/40", block: "bg-sky-200" },
+  business: { text: "text-slate-700", soft: "bg-slate-100 dark:bg-slate-800/60", block: "bg-slate-300" },
+};
+const NO_TONE = { text: "text-primary", soft: "bg-indigo-50 dark:bg-indigo-950/40", block: "bg-indigo-100" };
+
+export function toneOf(item: { activity?: unknown; category?: unknown }) {
+  const group = activityById(item.activity)?.group ?? currentCategory(item.category);
+  return group ? GROUP_TONE[group] : NO_TONE;
+}
+
+export function coverOf(event: any): string | null {
+  if (event?.coverImageUrl) return String(event.coverImageUrl);
+  const gallery = Array.isArray(event?.gallery) ? event.gallery : [];
+  const first = gallery.find((entry: any) => typeof entry === "string" ? entry : entry?.url);
+  return first ? (typeof first === "string" ? first : first.url) : null;
+}
+
+/** "Sun 22 Nov", in the event's own city. Empty when there is no date. */
+export function dayOf(event: any): string {
+  const start = eventStartsAt(event);
+  return start ? formatInZone(start, eventTimeZone(event), { weekday: true, year: false, time: false }) : "";
+}
+
+/** "09:30", or null when no start time was set. */
+export function timeOf(event: any): string | null {
+  const clock = parseClockTime(event?.startTime);
+  return clock ? `${String(clock[0]).padStart(2, "0")}:${String(clock[1]).padStart(2, "0")}` : null;
+}
+
+/** The short place: the neighbourhood or venue, not the whole address. */
+export function placeOf(event: any): string | null {
+  const venue = typeof event?.venue === "string" ? event.venue : event?.venue?.name;
+  if (venue) return String(venue);
+  const first = String(event?.location || "").split(",").map((part) => part.trim()).filter(Boolean)[0];
+  return first || event?.city || null;
+}
+
+/** The lowest ticket price, in euros. 0 is free. */
+export function priceOf(event: any): number {
+  const skus = Array.isArray(event?.ticketSkus) ? event.ticketSkus : [];
+  const prices = skus.map((sku: any) => Number(sku?.pricePerPerson)).filter((value: number) => Number.isFinite(value) && value >= 0);
+  if (prices.length) return Math.min(...prices);
+  const legacy = Number(event?.pricePerPerson ?? event?.price ?? 0);
+  return Number.isFinite(legacy) && legacy > 0 ? legacy : 0;
+}
+
+export function priceLabel(event: any): string {
+  const price = priceOf(event);
+  if (price <= 0) return "Free";
+  const symbol = String(event?.currency || "EUR").toUpperCase() === "EUR" ? "€" : `${String(event?.currency).toUpperCase()} `;
+  return `${symbol}${Number.isInteger(price) ? price : price.toFixed(2)}`;
+}
+
+export function eventHref(event: any): string {
+  return `/e/${event?.slug || event?.id}`;
+}
+
+/** Seats taken and the cap, when there is one. */
+export function spotsLeft(event: any): number | null {
+  const max = Number(event?.maxParticipants || 0);
+  if (!max) return null;
+  const taken = Number(event?.currentParticipants ?? event?.participantCount ?? 0);
+  return Math.max(0, max - taken);
+}
+
+/** One event as a row: picture, category, title, time and place. */
+export function EventRow({ event, action, sub }: { event: any; action?: React.ReactNode; sub?: string }) {
+  const tone = toneOf(event);
+  const cover = coverOf(event);
+  const label = eventCategoryLabel(event);
+  return (
+    <li className="flex items-center gap-3 rounded-2xl border bg-white p-3 dark:bg-gray-900" data-testid={`event-row-${event.id}`}>
+      <Link href={eventHref(event)} className="flex min-w-0 flex-1 items-center gap-3">
+        {cover ? (
+          <img src={cover} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" loading="lazy" />
+        ) : (
+          <span className={`h-16 w-16 shrink-0 rounded-xl ${tone.block}`} aria-hidden="true" />
+        )}
+        <span className="min-w-0">
+          {label && <span className={`block text-xs font-semibold ${tone.text}`}>{label}</span>}
+          <span className="block truncate font-bold text-gray-950 dark:text-white">{event.title}</span>
+          <span className="block truncate text-sm text-gray-500">
+            {sub ?? [timeOf(event) ?? "Time to be set", placeOf(event)].filter(Boolean).join(" · ")}
+          </span>
+        </span>
+      </Link>
+      {action}
+    </li>
+  );
+}

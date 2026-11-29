@@ -51,15 +51,29 @@ function fromGeoapify(feature: any): FoundPlace | null {
   return { name, detail, label: join(name, city), city, lat, lng };
 }
 
+// Answers already fetched in this visit, so typing back and forth, or opening
+// the same place again, never costs a second request (Tim, 29 Nov: cache).
+const CACHE_LIMIT = 200;
+const cache = new Map<string, Promise<any>>();
+
 async function getJson(url: string): Promise<any> {
-  const response = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error(`Place search failed (${response.status})`);
-  return response.json();
+  const cached = cache.get(url);
+  if (cached) return cached;
+  const request = fetch(url, { headers: { Accept: "application/json" } }).then((response) => {
+    if (!response.ok) throw new Error(`Place search failed (${response.status})`);
+    return response.json();
+  });
+  cache.set(url, request);
+  // A failed request is not kept: the next try asks again.
+  request.catch(() => cache.delete(url));
+  if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value as string);
+  return request;
 }
+
 
 /** Places that match the words, nearest to `near` first. */
 export async function searchPlaces(words: string, near?: { lat: number; lng: number }): Promise<FoundPlace[]> {
-  const text = encodeURIComponent(words.trim());
+  const text = encodeURIComponent(words.trim().toLowerCase());
   if (GEOAPIFY_KEY) {
     const bias = near ? `&bias=proximity:${near.lng},${near.lat}` : "";
     const data = await getJson(`https://api.geoapify.com/v1/geocode/autocomplete?text=${text}&limit=6&lang=en${bias}&apiKey=${GEOAPIFY_KEY}`);
@@ -71,7 +85,10 @@ export async function searchPlaces(words: string, near?: { lat: number; lng: num
 }
 
 /** The place at a pin, or null when the map has nothing there. */
-export async function reversePlace(lat: number, lng: number): Promise<FoundPlace | null> {
+export async function reversePlace(rawLat: number, rawLng: number): Promise<FoundPlace | null> {
+  // About a metre: the same pin dropped twice is one request.
+  const lat = Math.round(rawLat * 1e5) / 1e5;
+  const lng = Math.round(rawLng * 1e5) / 1e5;
   if (GEOAPIFY_KEY) {
     const data = await getJson(`https://api.geoapify.com/v1/geocode/reverse?lat=${lat}&lon=${lng}&lang=en&apiKey=${GEOAPIFY_KEY}`);
     return fromGeoapify(data?.features?.[0]);

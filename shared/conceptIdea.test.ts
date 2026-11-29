@@ -4,7 +4,10 @@ import { experienceDrafts, insertExperienceDraftSchema } from "./schema";
 import {
   EMPTY_IDEA,
   GROUP_SIZE_MAX,
+  buildCollabIdeaPayload,
   buildConcept,
+  emptySlot,
+  validateIdeaSlot,
   buildIdeaDraftFields,
   describeEventDate,
   hasErrors,
@@ -366,5 +369,35 @@ describe("the draft table carries the concept", () => {
     const concept = buildConcept(idea({ dateMode: "open" }));
     expect(insertExperienceDraftSchema.partial().safeParse({ concept }).success).toBe(true);
     expect(insertExperienceDraftSchema.partial().safeParse({ concept: null }).success).toBe(true);
+  });
+});
+
+describe("29 Nov: affiliates, Post idea and Repeat", () => {
+  const base = (): IdeaInput => ({ ...EMPTY_IDEA, title: "Sunset run", interests: ["running"] as any });
+
+  it("starts an affiliate slot at 10% per ticket, on the board, invited by link", () => {
+    const slot = emptySlot("promoter");
+    expect(slot).toMatchObject({ board: true, direct: false, inviteSource: "link", earn: "commission_per_ticket", commissionPct: 10 });
+    expect(validateIdeaSlot("promoter", { ...slot, commissionPct: 0 })).toHaveProperty("commissionPct");
+  });
+
+  it("posts an affiliate need to the board with what they earn", () => {
+    const payload = buildCollabIdeaPayload({ ...base(), needs: ["promoter"], slots: { promoter: emptySlot("promoter") } }, "draft-1");
+    expect(payload).toMatchObject({ seekingPartnerTypes: ["promoter"], typeDetails: { promoter: { earn: "10% of each ticket sold through their link" } }, listed: true });
+  });
+
+  it("Post idea with nothing needed still makes a posting, shown to people only", () => {
+    expect(buildCollabIdeaPayload({ ...base(), needs: [] }, "draft-1")).toBeNull();
+    expect(buildCollabIdeaPayload({ ...base(), needs: [] }, "draft-1", { openToPeople: true })).toMatchObject({
+      seekingPartnerTypes: [], listed: false, openToPeople: true,
+    });
+  });
+
+  it("keeps Repeat and says it with the date", () => {
+    const concept = buildConcept({ ...base(), dateMode: "open", repeat: "weekly" });
+    expect(concept.repeat).toBe("weekly");
+    expect(sanitiseConcept({ stage: "concept", dateMode: "open", repeat: "hourly" })!.repeat).toBeUndefined();
+    expect(describeEventDate({ startDate: "2026-12-06T12:00:00Z", concept })).toMatch(/, every week$/);
+    expect(describeEventDate({ startDate: "2026-12-06T12:00:00Z", concept: { ...concept, repeat: "none" } })).not.toMatch(/every/);
   });
 });

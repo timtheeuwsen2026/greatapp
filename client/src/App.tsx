@@ -17,6 +17,8 @@ import VenueDashboard from "@/pages/venue-dashboard";
 import VenueOrderSheet from "@/pages/venue-order-sheet";
 import { OrganiserShell } from "@/components/dashboard/OrganiserShell";
 import DashboardEventOrders from "@/pages/dashboard-event-orders";
+import DashboardOrders from "@/pages/dashboard-orders";
+import PlanPage from "@/pages/plan";
 import DashboardAsPartner from "@/pages/dashboard-as-partner";
 import VenueDealAgreement from "@/pages/venue-deal-agreement";
 import ServiceProviderDashboard from "@/pages/service-provider-dashboard";
@@ -196,8 +198,14 @@ function Router() {
       <Route path="/venue-dashboard/orders/:experienceId" component={VenueOrderSheet} />
       {/* The new organiser dashboard (Tim, point 60, boards D1 to D5): My events and Orders (D2) first. */}
       <Route path="/dashboard/events/:experienceId/orders" component={DashboardEventOrders} />
+      {/* One event, with its tabs Orders | People | Details (29 Nov). */}
+      <Route path="/dashboard/events/:experienceId" component={DashboardEventOrders} />
+      {/* Orders in the organiser menu (29 Nov): every event, each opening its Orders. */}
+      <Route path="/dashboard/orders" component={DashboardOrders} />
       {/* My events is the event cards of the dashboard, inside the same menu (27 Nov, point 5). */}
       <Route path="/dashboard/events">{() => <Redirect to="/creator-dashboard?tab=experiences" replace />}</Route>
+      {/* Plan tab of the app (board PL1): tickets, ideas you're in on, drafts. */}
+      <Route path="/plan" component={PlanPage} />
       <Route path="/dashboard/as-partner" component={DashboardAsPartner} />
       {/* Promote and Settings open inside the organiser menu, which stays visible (27 Nov, point 5). */}
       <Route path="/dashboard/promote">{() => <OrganiserShell><PromoterDashboard /></OrganiserShell>}</Route>

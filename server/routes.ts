@@ -33,6 +33,7 @@ import { getLastEmailAttemptAt } from "./emailDeliveryLedger";
 import { registerOGRoutes } from "./og";
 import { registerAppLinkRoutes } from "./appLinks";
 import { registerAccountDeletionRoutes } from "./accountDeletion";
+import { registerActivityFeedRoutes } from "./activityFeed";
 import { resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
 import { dealRooms, dealRoomMessages, dealRoomReads } from "@shared/schema";
@@ -198,7 +199,10 @@ import { venueDraftUpdate } from "./venueDraftSave";
 import { adminDraftItems } from "./adminDrafts";
 import { summariseVenueSales } from "@shared/venueSales";
 import { listPaymentDifferences, runPaymentCheck } from "./paymentCheck";
-import { countsTowardsGroup, groupPaymentPromise } from "@shared/groupCount";
+import { countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise } from "@shared/groupCount";
+import { describeInviteHold, invitedSlotHold, invitesSomeoneSpecific, openPartnerTypes } from "@shared/invitedSlotHold";
+import { openBalanceCheckout } from "./tripBalance";
+import { getOrCreateStripeCustomer, tripBalanceContext } from "./trip-balance-scheduler";
 import { remindPayoutAccountSetup } from "./payoutSetupReminders";
 import { buildPayoutOverview } from "./payoutOverview";
 import { resolvePartnerPayoutAccount } from "./partnerPayoutAccount";
@@ -224,6 +228,7 @@ import { sendBookingNotificationsAfterPayment } from "./bookingEmailOrchestrator
 import { registerBookingFinalizer } from "./bookingFinalizer";
 import { summarizeCreatorEarnings } from "./creatorEarnings";
 import { summariseOrganiserMoney } from "./organiserMoney";
+import { registerIdeaRoutes, registerSavedEventRoutes } from "./ideaJoins";
 import { countsAsBooked, eventMoneyState, isCountedTestBooking } from "@shared/organiserMoney";
 import { persistInlineImageFields } from "./inlineImages";
 import { isActivePostCheckoutBooking } from "./referralBookingRules";
@@ -986,7 +991,10 @@ function parseCollabIdeaBody(body: any): { error?: string; values: Record<string
   const seekingTypes = sanitiseSeekingTypes(
     body?.seekingPartnerTypes ?? body?.seekingPartnerType,
   );
-  if (!seekingTypes.length) {
+  // "Post idea" with no partner needed (Tim, 29 Nov): it is shown to people on
+  // Events only, never on the partner board.
+  const forPeopleOnly = !seekingTypes.length && body?.openToPeople === true;
+  if (!seekingTypes.length && !forPeopleOnly) {
     return { error: "Say what kind of partner you are looking for", values: {} };
   }
 
@@ -1016,7 +1024,7 @@ function parseCollabIdeaBody(body: any): { error?: string; values: Record<string
     values: {
       title,
       description: body?.description ? String(body.description).slice(0, 4000) : null,
-      seekingPartnerType: seekingTypes[0],
+      seekingPartnerType: seekingTypes[0] ?? "people",
       seekingPartnerTypes: seekingTypes,
       typeDetails,
       dealPreferences,
@@ -1041,7 +1049,8 @@ function parseCollabIdeaBody(body: any): { error?: string; values: Record<string
       photoUrl: body?.photoUrl ? String(body.photoUrl) : null,
       // Only when said: an edit from the old Collab Idea form sends nothing and
       // must not put an invite-only posting back on the board.
-      ...(typeof body?.listed === "boolean" ? { listed: body.listed } : {}),
+      ...(forPeopleOnly ? { listed: false } : typeof body?.listed === "boolean" ? { listed: body.listed } : {}),
+      ...(typeof body?.openToPeople === "boolean" ? { openToPeople: body.openToPeople } : {}),
     },
   };
 }
@@ -1052,6 +1061,7 @@ const COLLAB_DIRECTORY_LABELS: Record<string, string> = {
   sponsor: "Sponsor",
   community: "Community",
   service_provider: "Service provider",
+  promoter: "Affiliate",
 };
 
 function describeCollabDealPreferences(idea: any): string {
@@ -2296,6 +2306,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // iOS/Android app: universal-link files and in-app account deletion.
   registerAppLinkRoutes(app);
   registerAccountDeletionRoutes(app);
+  registerActivityFeedRoutes(app, db);
 
   app.get('/email-assets/email_logo.png', (_req, res) => {
     const sourceLogoPath = path.resolve(process.cwd(), 'client', 'public', 'assets', 'email_logo.png');
@@ -6182,6 +6193,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
             balanceAmount: balanceAmount.toString()
           },
         };
+        // Keep the card for the balance (29 Nov), as create-payment-intent does.
+        if (isDepositOnly) {
+          const customer = await getOrCreateStripeCustomer(userId).catch(() => null);
+          if (customer) {
+            paymentIntentData.customer = customer;
+            paymentIntentData.setup_future_usage = "off_session";
+          }
+        }
 
         const paymentIntent = await stripe.paymentIntents.create(paymentIntentData);
         paymentIntentId = paymentIntent.id;
@@ -6384,9 +6403,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Check if this booking might trigger MVG completion
       let mvgCheckResult = null;
       const updatedBookings = await storage.getBookingsByExperience(experienceId);
+      // Test bookings do not count towards the minimum (Tim, 29 Nov).
       const activeBookingCount = sumBookingTicketQuantity(
         updatedBookings.filter((item) =>
-          !['cancelled', 'refunded', 'failed'].includes(String(item.status))
+          !['cancelled', 'refunded', 'failed'].includes(String(item.status)) && !item.testPayment
         ),
       );
       let notificationExperience = {
@@ -6395,7 +6415,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
       if (paymentReadyForNotifications && experience.requireMinimumParticipants && experience.mvgStatus === "pending") {
         const currentBookings = sumBookingTicketQuantity(
-          updatedBookings.filter(countsTowardsGroup),
+          updatedBookings.filter(countsTowardsMinimum),
         );
         const mvgMin = experience.mvgMin || experience.minimumParticipants || 6;
         
@@ -6480,7 +6500,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const mvgMin = experience.mvgMin || experience.minimumParticipants || 6;
         const currentCount = await storage.getBookingsByExperience(experienceId).then(bookings =>
           sumBookingTicketQuantity(
-            bookings.filter(countsTowardsGroup),
+            bookings.filter(countsTowardsMinimum),
           )
         );
         message = `Booked! We're at ${currentCount}/${mvgMin} participants. ${groupPaymentPromise(mvgMin, experience.mvgDeadline)}`;
@@ -7537,6 +7557,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  /**
+   * The payment link for a deposit trip's balance (29 Nov), sent when the
+   * saved card could not be charged. The token is the credential, so it works
+   * from the email without signing in. Opens a Stripe Checkout for exactly the
+   * balance, reusing one that is still open (server/tripBalance.ts).
+   */
+  app.get("/api/trip-balance/pay/:token", async (req: any, res) => {
+    try {
+      const token = String(req.params.token || "");
+      const [booking] = token.length >= 32
+        ? await db.select().from(bookings).where(eq((bookings as any).balanceLinkToken, token))
+        : [];
+      const trip = booking ? await storage.getExperience(booking.experienceId) : undefined;
+      const outcome = await openBalanceCheckout(
+        booking as any,
+        trip ? { id: trip.id, title: trip.title, currency: trip.currency, status: trip.status, startDate: trip.startDate } : undefined,
+        tripBalanceContext(getPublicAppBaseUrl(req)),
+      );
+      if ("redirect" in outcome) return res.redirect(303, outcome.redirect);
+      res.status(outcome.status).type("text/plain").send(outcome.message);
+    } catch (error: any) {
+      console.error("Error opening the balance payment link:", error?.message || error);
+      res.status(500).type("text/plain").send("We could not open the payment page. Please try again in a minute.");
+    }
+  });
+
   app.post("/api/bookings/:id/pay-balance/create-intent", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
@@ -7563,6 +7609,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (booking.balancePaid) {
         return res.status(400).json({ message: "Balance has already been paid" });
+      }
+      // The saved card is being charged right now: paying here too would pay twice.
+      if ((booking as any).balanceChargeStatus === "processing") {
+        return res.status(409).json({ message: "Your card is being charged for this balance. Check again tomorrow." });
       }
 
       const balanceAmount = parseFloat(booking.balanceAmount?.toString() || "0");
@@ -7634,6 +7684,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       if (booking.balancePaid) {
+        // The payment webhook can record this same payment first (29 Nov).
+        if (booking.balancePaymentIntentId === paymentIntentId) {
+          return res.json({ success: true, booking, message: "Balance payment completed successfully" });
+        }
         return res.status(400).json({ message: "Balance has already been paid" });
       }
 
@@ -8422,17 +8476,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const allBookings = await storage.getBookingsByExperience(experienceId);
       
       const confirmedAmount = allBookings
-        .filter(b => b.status === "confirmed")
+        .filter(b => b.status === "confirmed" && !b.testPayment)
         .reduce((sum, b) => sum + Number(b.amount), 0);
       
       const pendingAmount = allBookings
-        .filter(b => b.status === "pending")
+        .filter(b => b.status === "pending" && !b.testPayment)
         .reduce((sum, b) => sum + Number(b.amount), 0);
       
       const totalFundedAmount = confirmedAmount + pendingAmount;
       
-      const confirmedSeats = allBookings.filter(b => b.status === "confirmed").length;
-      const pendingSeats = allBookings.filter(b => b.status === "pending").length;
+      // Test bookings do not count towards the minimum (Tim, 29 Nov).
+      const confirmedSeats = allBookings.filter(b => b.status === "confirmed" && !b.testPayment).length;
+      const pendingSeats = allBookings.filter(b => b.status === "pending" && !b.testPayment).length;
       const totalSeats = confirmedSeats + pendingSeats;
       
       const minimumParticipants = experience.minimumParticipants || 0;
@@ -9243,6 +9298,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (isMVGExperience && hasDeposit) {
         paymentIntentData.setup_future_usage = "off_session";
       }
+      // Deposit trips (29 Nov): the deposit is paid with the buyer's Stripe
+      // customer and the card is kept, so the balance can be charged to it
+      // later (server/tripBalance.ts). Without a customer Stripe cannot reuse
+      // the card, and the balance falls back to the payment link.
+      if (isDepositPayment) {
+        const customer = await getOrCreateStripeCustomer(buyerUserId).catch((error: any) => {
+          console.error("[create-payment-intent] Could not get the buyer's Stripe customer; the card will not be kept:", error?.message || error);
+          return null;
+        });
+        if (customer) {
+          paymentIntentData.customer = customer;
+          paymentIntentData.setup_future_usage = "off_session";
+        }
+      }
 
       const paymentIntent = await stripe.paymentIntents.create(paymentIntentData);
       res.json({
@@ -9733,7 +9802,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const bookings = await storage.getBookingsByExperience(experienceId);
       const currentBookings = sumBookingTicketQuantity(
-        bookings.filter(b => isActiveParticipantBooking(b.status)),
+        bookings.filter(b => isActiveParticipantBooking(b.status) && !b.testPayment),
       );
       const mvgMin = experience.mvgMin || experience.minimumParticipants || 6;
       const now = new Date();
@@ -9797,7 +9866,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const deadlinePassed = new Date(experience.mvgDeadline) <= now;
         const bookings = await storage.getBookingsByExperience(experience.id);
         const currentBookings = sumBookingTicketQuantity(
-          bookings.filter(b => isActiveParticipantBooking(b.status)),
+          bookings.filter(b => isActiveParticipantBooking(b.status) && !b.testPayment),
         );
         const mvgMin = experience.mvgMin || experience.minimumParticipants || 6;
 
@@ -9861,7 +9930,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         approvedExperiences.map(async (experience) => {
           const bookings = await storage.getBookingsByExperience(experience.id);
           const currentBookings = sumBookingTicketQuantity(
-            bookings.filter(b => isActiveParticipantBooking(b.status)),
+            bookings.filter(b => isActiveParticipantBooking(b.status) && !b.testPayment),
           );
           const mvgMin = experience.mvgMin || experience.minimumParticipants || 6;
           const fundingPercentage = mvgMin > 0
@@ -12647,13 +12716,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  /**
+   * Ideas as the board may offer them (Tim, 29 Nov). A slot held for a partner
+   * who was invited directly stays off the board until they decline, or until
+   * 7 days pass without an answer (3 when the idea starts in under 10 days):
+   * @shared/invitedSlotHold. An idea with no slot left open is not shown.
+   */
+  async function ideasWithOpenSlots<T extends { id: string; seekingPartnerType?: string | null; seekingPartnerTypes?: string[] | null; estimatedStart?: Date | string | null }>(
+    ideas: T[],
+    now = new Date(),
+  ): Promise<T[]> {
+    if (!ideas.length) return ideas;
+    const invites = await storage.getCollabIdeaInvitesForIdeas(ideas.map((idea) => idea.id));
+    const out: T[] = [];
+    for (const idea of ideas) {
+      const seeking = idea.seekingPartnerTypes?.length
+        ? idea.seekingPartnerTypes
+        : [idea.seekingPartnerType].filter((type): type is string => !!type);
+      const open = openPartnerTypes(seeking, invites.get(idea.id) ?? [], idea.estimatedStart, now);
+      if (!open.length) continue;
+      const first = idea.seekingPartnerType && seeking.includes(idea.seekingPartnerType) && !open.includes(idea.seekingPartnerType)
+        ? open[0]
+        : idea.seekingPartnerType;
+      out.push({ ...idea, seekingPartnerTypes: open, seekingPartnerType: first });
+    }
+    return out;
+  }
+
   /** Everything currently open, in the two groups the feed renders. */
   async function buildCollabOpportunities() {
     // No per-source catch. A source that fails must not masquerade as a source
     // with nothing in it: that turned a database hiccup into an empty feed and
     // left the count and the list disagreeing with no way to tell which was
     // right.
-    const [openEvents, flashDeals, pool, ideas, pastIdeaRows] = await Promise.all([
+    const [openEvents, flashDeals, pool, ideaRows, pastIdeaRows] = await Promise.all([
       storage.getOpenVenueEvents(),
       db
         .select({ deal: venueFlashDeals, venue: venues })
@@ -12667,6 +12763,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // needs a venue by Friday.
       storage.getPastCollabIdeas(),
     ]);
+    const ideas = await ideasWithOpenSlots(ideaRows);
 
     // "Ready to act on": a real date, a real counterparty, a concrete button.
     const ready = [
@@ -12815,12 +12912,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
    * open defeats the point. A count is not a listing: no titles, no cities, no
    * posters. The ideas themselves stay behind the partner gate.
    */
+  // Ideas looking for people and "I'm in" (Tim, 29 Nov; boards U2f, PL1).
+  registerIdeaRoutes(app);
+  registerSavedEventRoutes(app);
+
   app.get("/api/collab/ideas/open-count", async (req: any, res) => {
     try {
       // Follows the city the visitor picked (66.31f); "All cities" or no city counts all.
       const city = typeof req.query.city === "string" ? req.query.city : "";
-      const ideas = (await storage.getOpenCollabIdeas(200))
-        .filter((idea: any) => !city || inCity(idea.city, city));
+      const ideas = await ideasWithOpenSlots((await storage.getOpenCollabIdeas(200))
+        .filter((idea: any) => !city || inCity(idea.city, city)));
       res.json({ openCount: ideas.length });
     } catch (error) {
       // Zero rather than an error: the strip simply does not draw, which is the
@@ -12989,7 +13090,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Ideas posted to nobody in particular that happen to suit this account.
       // A poster who named a partner type this account is not stays out.
-      const ideas = await storage.getOpenCollabIdeas().catch(() => []);
+      const ideas = await storage.getOpenCollabIdeas().then(ideasWithOpenSlots).catch(() => []);
       const wantedFromMe = role === "venue_provider" ? "venue"
         : role === "creator" ? "organizer"
         : role === "promoter" ? "promoter"
@@ -13054,7 +13155,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // The idea flow (Create flow point 26) posts from an event draft. Only the
       // draft's own organiser can tie a posting to it.
       const draftId = String(body.experienceDraftId || "").trim();
-      if (draftId && !(await storage.getExperienceDraft(draftId, posterId))) {
+      const ownDraft = draftId ? await storage.getExperienceDraft(draftId, posterId) : undefined;
+      if (draftId && !ownDraft) {
         return res.status(403).json({ message: "That draft is not yours" });
       }
 
@@ -13081,7 +13183,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let notified = 0;
       try {
         // Invite-only postings are not on the board, so nobody is told to look there.
-        if (seekingPartnerType === "venue" && idea.listed !== false) {
+        // Nor is a venue slot held for a venue invited directly (Tim, 29 Nov):
+        // it reaches the board only if that venue declines or does not answer.
+        const directInviteTypes: string[] = Array.isArray(body.directInviteTypes) ? body.directInviteTypes.map(String) : [];
+        // From the idea flow the draft says it: a venue slot sent to a picked
+        // venue or an email address.
+        const draftVenueSlot = (ownDraft as any)?.concept?.slots?.venue;
+        if (draftVenueSlot?.direct && (draftVenueSlot.inviteSource === "platform" ? draftVenueSlot.inviteUserId : draftVenueSlot.inviteEmail)) {
+          directInviteTypes.push("venue");
+        }
+        if (seekingPartnerType === "venue" && idea.listed !== false && !directInviteTypes.includes("venue")) {
           const candidates = await storage.getApprovedVenuesForMatching();
           const matches = candidates.filter((venue: any) =>
             venueMatchesCollabIdea(idea as any, venue));
@@ -13159,6 +13270,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       if (idea.status !== "open") {
         return res.status(409).json({ message: "This idea is no longer open" });
+      }
+      // Every slot is held for somebody invited directly (Tim, 29 Nov).
+      if (!(await ideasWithOpenSlots([idea])).length) {
+        return res.status(409).json({ message: "This idea is waiting for an answer from a partner invited directly. Check back in a few days." });
       }
 
       const responder = await storage.getUser(responderId);
@@ -13270,10 +13385,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const counts = await storage.countCollabResponsesByIdea([idea.id]);
       // Invite rows name a specific counterparty and carry their email, so they
       // are the poster's to see and nobody else's.
-      const invites = isOwner ? await storage.getCollabIdeaInvites(idea.id) : [];
+      const allInvites = await storage.getCollabIdeaInvites(idea.id);
+      const invites = isOwner ? allInvites : [];
+      // Everyone else sees only the slots still open to them (Tim, 29 Nov).
+      const [boardView] = isOwner ? [idea] : await ideasWithOpenSlots([idea]);
 
       res.json({
         ...idea,
+        seekingPartnerTypes: boardView?.seekingPartnerTypes ?? [],
+        seekingPartnerType: boardView?.seekingPartnerType ?? idea.seekingPartnerType,
         isOwner,
         canManage,
         posterName: poster?.firstName || "A member",
@@ -13291,10 +13411,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // An invite to an account has no email on it to show, so it carries
         // the account's name instead.
         invites: await Promise.all(invites.map(async (invite) => {
-          if (!invite.invitedUserId) return invite;
-          const invitee = await storage.getUser(invite.invitedUserId).catch(() => undefined);
-          const invitedName = [invitee?.firstName, invitee?.lastName].filter(Boolean).join(" ") || null;
-          return { ...invite, invitedName };
+          let invitedName: string | null = null;
+          if (invite.invitedUserId) {
+            const invitee = await storage.getUser(invite.invitedUserId).catch(() => undefined);
+            invitedName = [invitee?.firstName, invitee?.lastName].filter(Boolean).join(" ") || null;
+            // A venue is known by its space's name ("Raro Coffee"), not its owner's.
+            if (invite.partnerType === "venue") {
+              const spaces = await storage.getVenuesByCreator(invite.invitedUserId).catch(() => []);
+              invitedName = (spaces as any[])?.[0]?.name || invitedName;
+            }
+          }
+          // Whether the slot is still held for them (Tim, 29 Nov), in words.
+          const hold = invitesSomeoneSpecific(invite)
+            ? invitedSlotHold({ status: invite.status, invitedAt: invite.createdAt, eventStart: idea.estimatedStart })
+            : null;
+          return {
+            ...invite,
+            invitedName,
+            slotState: hold?.state ?? null,
+            slotOpensAt: hold?.opensAt ?? null,
+            slotLabel: hold ? describeInviteHold(hold, invitedName || invite.email) : null,
+          };
         })),
       });
     } catch (error) {
@@ -13462,7 +13599,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!idea) return res.status(404).json({ message: "The idea behind this invite is gone" });
 
       // "Opened" is recorded once and never walks a later state backwards.
-      if (!invite.openedAt && invite.status !== "accepted") {
+      if (!invite.openedAt && invite.status !== "accepted" && invite.status !== "declined") {
         await storage.updateCollabIdeaInvite(invite.id, { opened: true, status: "opened" })
           .catch(() => undefined);
       }
@@ -13490,6 +13627,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error loading collab invite:", error);
       res.status(500).json({ message: "Failed to load that invite" });
+    }
+  });
+
+  /**
+   * Decline a direct invite (Tim, 29 Nov). The slot held for this partner
+   * opens to others on the Collab board straight away. Signed in, like
+   * accepting; an invite addressed to a picked account can only be declined by
+   * that account.
+   */
+  app.post("/api/collab/invites/:token/decline", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = resolveCurrentUserId(req);
+      if (!userId) return res.status(401).json({ message: "Not authenticated" });
+      const invite = await storage.getCollabIdeaInviteByToken(req.params.token);
+      if (!invite) return res.status(404).json({ message: "That invite link is not valid" });
+      if (invite.invitedUserId && userId !== invite.invitedUserId) {
+        return res.status(403).json({ message: "This invite was sent to another account" });
+      }
+      if (invite.status === "accepted") {
+        return res.status(409).json({ message: "You've already accepted this one" });
+      }
+      if (invite.status !== "declined") {
+        await storage.updateCollabIdeaInvite(invite.id, { status: "declined" });
+      }
+      res.json({ declined: true });
+    } catch (error) {
+      console.error("Error declining collab invite:", error);
+      res.status(500).json({ message: "Failed to decline that invite" });
     }
   });
 
@@ -15146,6 +15311,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
             const rows = await storage.getBookingsByExperience(exp.id);
             finalParticipantCount = rows
               .filter((booking: any) => {
+                // Test bookings never counted towards the minimum (Tim, 29 Nov).
+                if (booking.testPayment) return false;
                 const status = String(booking.status);
                 if (["confirmed", "fully_paid", "deposit_paid", "deposit_authorized", "pending"].includes(status) && !booking.cancelledAt) return true;
                 // Refunded or cancelled together with the event, not before it.
@@ -17236,138 +17403,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Community Activity Feed — real events pulled from the database
-  app.get("/api/community/activity", async (req, res) => {
-    try {
-      // Recent bookings with participant first name + experience title
-      const recentBookings = await db.execute(`
-        SELECT
-          b.id,
-          b.user_id,
-          b.created_at,
-          b.experience_id,
-          e.title AS experience_title,
-          e.location AS experience_location,
-          e.max_participants,
-          e.current_participants,
-          e.mvg_status,
-          u.first_name,
-          u.last_name,
-          pp.display_name,
-          pp.avatar_url,
-          'booking' AS event_type
-        FROM bookings b
-        JOIN experiences e ON b.experience_id = e.id
-        JOIN users u ON b.user_id = u.id
-        LEFT JOIN participant_profiles pp ON pp.user_id = u.id
-        WHERE b.status IN ('pending', 'confirmed', 'deposit_authorized')
-          AND e.status = 'approved'
-          AND b.created_at > NOW() - INTERVAL '30 days'
-        ORDER BY b.created_at DESC
-        LIMIT 20
-      `);
-
-      // Recently confirmed experiences
-      const confirmedExperiences = await db.execute(`
-        SELECT
-          e.id,
-          e.title,
-          e.location,
-          e.updated_at AS created_at,
-          'confirmed' AS event_type
-        FROM experiences e
-        WHERE e.mvg_status = 'met'
-          AND e.status = 'approved'
-          AND e.updated_at > NOW() - INTERVAL '30 days'
-        ORDER BY e.updated_at DESC
-        LIMIT 5
-      `);
-
-      // Platform stats
-      const statsResult = await db.execute(`
-        SELECT
-          (SELECT COUNT(DISTINCT b.user_id)
-           FROM bookings b
-           WHERE b.status IN ('pending', 'confirmed', 'deposit_authorized')) AS total_travelers,
-          (SELECT COUNT(*)
-           FROM experiences e
-           WHERE e.mvg_status = 'met' AND e.status = 'approved') AS confirmed_trips,
-          (SELECT COUNT(DISTINCT pp.location)
-           FROM participant_profiles pp
-           WHERE pp.location IS NOT NULL AND pp.location != '') AS total_countries
-      `);
-
-      // Build feed items from bookings
-      const bookingItems = (recentBookings.rows as any[]).map((row: any) => {
-        const firstName = row.display_name
-          ? row.display_name.split(' ')[0]
-          : (row.first_name || 'Someone');
-        const spotsLeft = row.max_participants != null && row.current_participants != null
-          ? row.max_participants - row.current_participants
-          : null;
-
-        let text = `${firstName} joined ${row.experience_title}`;
-        let type = 'joined';
-        if (spotsLeft !== null && spotsLeft <= 3 && spotsLeft > 0) {
-          text = `Only ${spotsLeft} spot${spotsLeft === 1 ? '' : 's'} left in ${row.experience_title}`;
-          type = 'low_spots';
-        }
-
-        // Filter test/qa/anonymous/blank accounts from activity feed
-        const rawName = `${row.first_name || ''} ${row.last_name || ''}`.toLowerCase().trim();
-        const isTestUser = !rawName || rawName.replace(/\s/g, '') === '' ||
-          rawName.includes('anonymous') || rawName.includes('???') ||
-          rawName.includes('test') || rawName.startsWith('qa') || rawName.includes(' qa');
-
-        return {
-          id: `booking-${row.id}`,
-          type: isTestUser ? 'skip' : type,
-          text,
-          experienceName: row.experience_title,
-          experienceLocation: row.experience_location,
-          firstName: isTestUser ? null : firstName,
-          avatarUrl: isTestUser ? null : (row.avatar_url || null),
-          userId: isTestUser ? null : (row.user_id || null),
-          createdAt: row.created_at,
-        };
-      });
-
-      // Build feed items from confirmed experiences
-      const confirmedItems = (confirmedExperiences.rows as any[]).map((row: any) => ({
-        id: `confirmed-${row.id}`,
-        type: 'confirmed',
-        text: `Trip confirmed — ${row.title} is happening!`,
-        experienceName: row.title,
-        experienceLocation: row.location,
-        firstName: null,
-        avatarUrl: null,
-        createdAt: row.created_at,
-      }));
-
-      // Merge and sort by timestamp descending, keep latest 20 — filter test accounts
-      const allItems = [...bookingItems, ...confirmedItems]
-        .filter(item => item.type !== 'skip')
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-        .slice(0, 20);
-
-      const statsRow = (statsResult.rows as any[])[0] || {};
-
-      res.json({
-        feed: allItems,
-        stats: {
-          // The platform hosts events, not trips. The SQL aliases below are
-          // left alone so the query still reads as one statement; what leaves
-          // this endpoint uses the product's own words.
-          totalParticipants: parseInt(statsRow.total_travelers || '0', 10),
-          confirmedEvents: parseInt(statsRow.confirmed_trips || '0', 10),
-          totalCountries: parseInt(statsRow.total_countries || '0', 10),
-        },
-      });
-    } catch (error) {
-      console.error("Error fetching community activity:", error);
-      res.status(500).json({ message: "Failed to fetch community activity" });
-    }
-  });
+  // GET /api/community/activity (the Activity feed) lives in ./activityFeed.
 
   // Additional Admin dashboard routes for managing venues and services
   // Note: /api/admin/experiences is defined earlier with MVG enrichment

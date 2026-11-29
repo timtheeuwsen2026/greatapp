@@ -117,7 +117,7 @@ describe('Create experience — screen 1, idea, date, place', () => {
     expect(screen.getByTestId('idea-open-date-note')).toHaveTextContent(/need one before you can publish/);
     await user.click(screen.getByTestId('idea-continue'));
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Who is it for?' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'What do you want to do?' })).toBeInTheDocument());
     const [method, url, payload] = lastDraftCall();
     expect([method, url]).toEqual(['POST', '/api/experience-drafts']);
     expect(payload).toMatchObject({ title: 'Halloween coffee rave', startDate: null, endDate: null });
@@ -136,7 +136,7 @@ describe('Create experience — screen 1, idea, date, place', () => {
     fireEvent.change(screen.getByTestId('idea-start-time'), { target: { value: '16:00' } });
     await user.click(screen.getByTestId('idea-continue'));
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Who is it for?' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'What do you want to do?' })).toBeInTheDocument());
     expect(lastDraftCall()[2]).toMatchObject({
       startDate: '2026-10-31T12:00:00.000Z', endDate: '2026-10-31T12:00:00.000Z', startTime: '16:00', type: 'one-day',
     });
@@ -169,7 +169,7 @@ describe('Create experience — screen 1, idea, date, place', () => {
     fireEvent.change(screen.getByTestId('idea-period-end'), { target: { value: '2026-11-01' } });
     await user.click(screen.getByTestId('idea-continue'));
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Who is it for?' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'What do you want to do?' })).toBeInTheDocument());
     const payload = lastDraftCall()[2];
     expect(payload.startDate).toBeNull();
     expect(payload.concept).toMatchObject({
@@ -228,7 +228,7 @@ describe('Create experience — screen 1, idea, date, place', () => {
     await user.click(await screen.findByTestId('idea-place-result-1'));
     await user.click(screen.getByTestId('idea-continue'));
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Who is it for?' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'What do you want to do?' })).toBeInTheDocument());
     expect(lastDraftCall()[2]).toMatchObject({
       location: 'Barceloneta, Barcelona', city: 'Barcelona', latitude: 41.38, longitude: 2.19, selectedVenueId: null,
     });
@@ -239,7 +239,7 @@ async function toScreenTwo(user: ReturnType<typeof userEvent.setup>) {
   await fillTitle(user);
   await user.click(screen.getByTestId('idea-mode-open'));
   await user.click(screen.getByTestId('idea-continue'));
-  await screen.findByRole('heading', { name: 'Who is it for?' });
+  await screen.findByRole('heading', { name: 'What do you want to do?' });
 }
 
 async function toNeeds(user: ReturnType<typeof userEvent.setup>) {
@@ -267,7 +267,7 @@ function withCollab() {
 }
 
 describe('Create experience — screen 2, who is it for', () => {
-  it('asks for activities from the one list (7 groups, board A1) and a level', async () => {
+  it('asks for activities from the one list (7 groups, board A1), with no level (29 Nov)', async () => {
     const user = userEvent.setup();
     renderFlow();
     await toScreenTwo(user);
@@ -278,7 +278,9 @@ describe('Create experience — screen 2, who is it for', () => {
     expect(screen.getByTestId('idea-interest-other-toggle')).toBeInTheDocument();
     expect(screen.queryByTestId('idea-interest-sport')).not.toBeInTheDocument();
     expect(screen.queryByTestId('idea-chip-runners')).not.toBeInTheDocument();
-    expect(screen.getByTestId('idea-level-anyone')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId('idea-level-anyone')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Minimum')).toBeInTheDocument();
+    expect(screen.getByLabelText('Maximum')).toBeInTheDocument();
     expect(screen.getByTestId('idea-progress-segment-2')).toHaveAttribute('data-filled', 'true');
   });
 
@@ -309,14 +311,13 @@ describe('Create experience — screen 2, who is it for', () => {
     expect(screen.getByTestId('idea-error-interest-other')).toBeInTheDocument();
   });
 
-  it('saves the interests, level and group, and makes the "For" line from them', async () => {
+  it('saves the interests and group, and makes the Activity line from them', async () => {
     const user = userEvent.setup();
     renderFlow();
     await toScreenTwo(user);
     await user.click(screen.getByTestId('idea-interest-running'));
     await user.click(screen.getByTestId('idea-interest-group-culture'));
     await user.click(screen.getByTestId('idea-interest-live_music'));
-    await user.click(screen.getByTestId('idea-level-beginners'));
     await user.type(screen.getByTestId('idea-group-min'), '10');
     await user.type(screen.getByTestId('idea-group-max'), '60');
     await user.click(screen.getByTestId('idea-continue'));
@@ -328,8 +329,7 @@ describe('Create experience — screen 2, who is it for', () => {
     expect(payload.maxParticipants).toBe(60);
     expect(payload.concept).toMatchObject({
       interests: ['running', 'live_music'],
-      level: 'beginners',
-      audience: 'Running, live music · beginners',
+      audience: 'Running, live music',
       groupSizeMin: 10,
       groupSizeMax: 60,
     });
@@ -371,7 +371,7 @@ describe('Create experience — screen 2, who is it for', () => {
     expect(screen.getByTestId('idea-mode-open')).toHaveAttribute('aria-pressed', 'true');
 
     await user.click(screen.getByTestId('idea-continue'));
-    await screen.findByRole('heading', { name: 'Who is it for?' });
+    await screen.findByRole('heading', { name: 'What do you want to do?' });
     const draftWrites = apiRequest.mock.calls.filter(([, url]) => String(url).startsWith('/api/experience-drafts'));
     expect(draftWrites.map(([m]) => m)).toEqual(['POST', 'PUT']);
   });
@@ -411,7 +411,8 @@ describe('Create experience — screen 3, what do you still need', () => {
     await user.click(screen.getByTestId('idea-continue'));
 
     await screen.findByRole('heading', { name: 'Check your idea' });
-    expect(screen.getByTestId('idea-continue')).toHaveTextContent('Keep building');
+    expect(screen.getByTestId('idea-post')).toHaveTextContent('Post idea');
+    expect(screen.getByTestId('idea-continue')).toHaveTextContent('Build the full event now');
     await user.click(screen.getByTestId('idea-continue'));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/event-builder/draft-1', { replace: true }));
     expect(collabCalls()).toHaveLength(0);
@@ -526,7 +527,7 @@ describe('Create experience — review, send and keep building', () => {
     const user = userEvent.setup();
     renderFlow();
     await toReviewWithVenueAndPeople(user);
-    expect(screen.getByTestId('idea-continue')).toHaveTextContent('Send and keep building');
+    expect(screen.getByTestId('idea-continue')).toHaveTextContent('Build the full event now');
     await user.type(screen.getByTestId('idea-note'), 'We bring the speakers.');
     await user.click(screen.getByTestId('idea-continue'));
 
@@ -538,7 +539,7 @@ describe('Create experience — review, send and keep building', () => {
       seekingPartnerTypes: ['venue', 'community'],
       dealPreferences: ['revenue_split'],
       typeDetails: { community: { earn: '€2.00 per person who checks in' } },
-      audience: 'Running · anyone',
+      audience: 'Running',
       listed: true,
       experienceDraftId: 'draft-1',
       description: 'We bring the speakers.',
@@ -608,7 +609,7 @@ describe('Create experience — review, send and keep building', () => {
     );
 
     await screen.findByRole('heading', { name: 'Check your idea' });
-    expect(screen.getByTestId('idea-review-for')).toHaveTextContent('Sport and movement · anyone');
+    expect(screen.getByTestId('idea-review-for')).toHaveTextContent('Sport and movement');
     await user.click(screen.getByTestId('idea-continue'));
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/event-builder/draft-1', { replace: true }));
@@ -650,7 +651,7 @@ describe('Create experience — reopening a draft', () => {
     await fillTitle(user);
     await user.click(screen.getByTestId('idea-mode-open'));
     await user.click(screen.getByTestId('idea-continue'));
-    await screen.findByRole('heading', { name: 'Who is it for?' });
+    await screen.findByRole('heading', { name: 'What do you want to do?' });
     expect(apiRequest.mock.calls.some(([m, u]) => m === 'PUT' && u === '/api/experience-drafts/draft-x')).toBe(false);
     expect(lastDraftCall()[0]).toBe('POST');
   });
@@ -662,7 +663,7 @@ describe('Create experience — keyboard and small things', () => {
     renderFlow();
     await user.click(screen.getByTestId('idea-mode-open'));
     await user.type(screen.getByTestId('idea-title'), 'Halloween coffee rave{Enter}');
-    await screen.findByRole('heading', { name: 'Who is it for?' });
+    await screen.findByRole('heading', { name: 'What do you want to do?' });
   });
 
   it('does not submit when a button other than Continue is pressed', async () => {
@@ -726,7 +727,7 @@ describe('Create experience — saving', () => {
 
     expect(apiRequest.mock.calls.filter(([m]) => m === 'POST')).toHaveLength(1);
     release(json({ id: 'draft-1' }));
-    await screen.findByRole('heading', { name: 'Who is it for?' });
+    await screen.findByRole('heading', { name: 'What do you want to do?' });
   });
 
   it('treats a draft that comes back without an id as a failed save', async () => {

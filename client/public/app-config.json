@@ -5,7 +5,8 @@
     "items": [
       { "id": "home", "label": "Home", "icon": "house", "url": "/" },
       { "id": "events", "label": "Events", "icon": "calendar-days", "url": "/experiences" },
-      { "id": "tickets", "label": "Tickets", "icon": "ticket", "url": "/my-bookings" },
+      { "id": "plan", "label": "Plan", "icon": "bookmark", "url": "/plan" },
+      { "id": "activity", "label": "Activity", "icon": "users", "url": "/community" },
       { "id": "rewards", "label": "Rewards", "icon": "gift", "url": "/promoter" }
     ]
   }

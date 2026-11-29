@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   Megaphone,
   Settings,
+  ShoppingBag,
   Users,
   Wallet,
 } from "lucide-react";
@@ -41,6 +42,8 @@ export const ORGANISER_MENU: MenuItem[] = [
     label: "My events", href: "/creator-dashboard?tab=experiences", icon: CalendarDays, path: "/creator-dashboard",
     tabs: ["experiences", "venues", "pricing", "pending"], alsoPaths: ["/dashboard/events"],
   },
+  // Orders straight from the menu as well (Tim, 29 Nov): every event, then its Orders.
+  { label: "Orders", href: "/dashboard/orders", icon: ShoppingBag, path: "/dashboard/orders" },
   { label: "Money", href: "/creator-dashboard?tab=earnings", icon: Wallet, path: "/creator-dashboard", tabs: ["earnings"] },
   {
     label: "Deals", href: "/creator-dashboard?tab=deals", icon: Handshake, path: "/creator-dashboard", badge: "deals",

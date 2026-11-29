@@ -48,6 +48,8 @@ export const users = pgTable("users", {
   // An account used to try the platform out (the owner's own, for one). Its
   // bookings are marked test payments: left out of payouts and commissions.
   testAccount: boolean("test_account").default(false),
+  // "Show me in the Activity feed" switched off (/community, PL2). Default: shown.
+  hideFromActivity: boolean("hide_from_activity").notNull().default(false),
   // The city this person chose to see (66.24). Empty until they choose.
   preferredCity: varchar("preferred_city"),
   firstName: varchar("first_name"),
@@ -1182,6 +1184,13 @@ export const bookings = pgTable("bookings", {
   balanceDueDate: timestamp("balance_due_date"), // when balance payment is due
   balancePaid: boolean("balance_paid").default(false), // whether balance has been paid
   balancePaymentIntentId: varchar("balance_payment_intent_id"), // Stripe payment intent for balance
+  // Deposit trips (29 Nov): the automatic charge of the balance on the saved
+  // card, and the payment link sent when it fails.
+  balanceChargeStatus: varchar("balance_charge_status", { length: 20 }), // null | processing | succeeded | failed
+  balanceChargeAttemptedAt: timestamp("balance_charge_attempted_at"),
+  balanceChargeError: text("balance_charge_error"),
+  balanceLinkToken: varchar("balance_link_token", { length: 64 }).unique(),
+  balanceCheckoutSessionId: varchar("balance_checkout_session_id"),
   status: bookingStatusEnum("status").default("pending"),
   depositStatus: depositStatusEnum("deposit_status"), // Tracks MVG refundability for deposits
   depositCapturedAt: timestamp("deposit_captured_at"), // When deposit was captured via Stripe
@@ -2296,10 +2305,47 @@ export const collabIdeas = pgTable("collab_ideas", {
   experienceDraftId: varchar("experience_draft_id"),
   /** Retreats need a long window; short collabs do not. Set on creation. */
   expiresAt: timestamp("expires_at"),
+  /**
+   * "Post idea" in the idea flow (Tim, 29 Nov): shown on Events under "Ideas
+   * looking for people", where anyone can say "I'm in". Separate from `listed`,
+   * which is the partner board.
+   */
+  openToPeople: boolean("open_to_people").notNull().default(false),
 
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
+
+// "I'm in" on an idea (Events, board U2f; Plan, board PL1): one row per person
+// per idea. Not a booking and not a payment, only a sign that they would come.
+export const ideaJoins = pgTable(
+  "idea_joins",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    collabIdeaId: varchar("collab_idea_id").references(() => collabIdeas.id, { onDelete: "cascade" }).notNull(),
+    userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+  (table) => ({
+    onePerPerson: unique().on(table.collabIdeaId, table.userId),
+  }),
+);
+export type IdeaJoin = typeof ideaJoins.$inferSelect;
+
+// Swipe right on Events, Cards view (Tim, 29 Nov; board U2f): saved to Plan.
+// A bookmark only: no seat is held and nothing is paid.
+export const savedEvents = pgTable(
+  "saved_events",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+    experienceId: varchar("experience_id").references(() => experiences.id, { onDelete: "cascade" }).notNull(),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+  (table) => ({
+    onePerPerson: unique().on(table.userId, table.experienceId),
+  }),
+);
 
 // "I'm interested" — the start of a conversation, never a booking.
 export const collabIdeaResponses = pgTable(

@@ -14,6 +14,7 @@ import {
   type EventOrderTotals,
 } from "@shared/eventOrders";
 import { euro } from "@shared/venueDealCard";
+import { VenueShell } from "@/components/dashboard/VenueShell";
 
 type OrderSheet = {
   event: { id: string; slug: string | null; title: string; when: string; venue: string | null; location: string | null; capacity: number | null; status: string };
@@ -32,8 +33,17 @@ const STATUS_CLASS: Record<EventOrderRow["status"], string> = {
  * The venue's order sheet for one event (Tim, 58.2): who ordered what, with a
  * "handed out" tick that works on the day, plus print and export. It refreshes
  * every 30 seconds, so a late order shows up at the counter without a reload.
+ * It opens inside the venue menu, under Sales (Tim, 29 Nov).
  */
 export default function VenueOrderSheet() {
+  return (
+    <VenueShell>
+      <VenueOrderSheetContent />
+    </VenueShell>
+  );
+}
+
+function VenueOrderSheetContent() {
   const { experienceId } = useParams<{ experienceId: string }>();
   const [, navigate] = useLocation();
   const { toast } = useToast();
@@ -78,7 +88,7 @@ export default function VenueOrderSheet() {
 
   const { event, orders, totals } = data;
   return (
-    <div className="mx-auto max-w-5xl space-y-5 px-4 py-6" data-testid="venue-order-sheet">
+    <div className="max-w-5xl space-y-5" data-testid="venue-order-sheet">
       {/* Print only the sheet: no menus, no buttons. */}
       <style>{`@media print { nav, header, footer, .no-print { display: none !important; } body { background: white; } }`}</style>
 

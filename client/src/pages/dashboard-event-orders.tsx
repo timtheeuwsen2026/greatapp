@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useParams } from "wouter";
+import { Link, useParams, useSearch } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,6 +51,101 @@ function Tile({ label, value, sub, highlight, testId, title }: { label: string; 
   );
 }
 
+type EventTab = "orders" | "people" | "details";
+const EVENT_TABS: Array<{ id: EventTab; label: string }> = [
+  { id: "orders", label: "Orders" },
+  { id: "people", label: "People" },
+  { id: "details", label: "Details" },
+];
+
+/** Who is coming: one line per person, from the same orders (test bookings marked). */
+function EventPeople({ orders }: { orders: EventOrderRow[] }) {
+  const coming = orders.filter((row) => row.status === "paid" || row.status === "reserved");
+  const people = coming.reduce((sum, row) => sum + row.tickets, 0);
+  const checkedIn = coming.filter((row) => row.checkedIn).reduce((sum, row) => sum + row.tickets, 0);
+  return (
+    <Card data-testid="event-people">
+      <CardContent className="p-0">
+        <p className="border-b px-4 py-3 text-sm text-gray-600 dark:text-gray-400">
+          {people} {people === 1 ? "person" : "people"} coming{checkedIn > 0 ? ` · ${checkedIn} checked in` : ""}
+        </p>
+        {coming.length === 0 ? (
+          <p className="p-6 text-center text-sm text-gray-500">Nobody has booked yet.</p>
+        ) : (
+          <ul className="divide-y">
+            {coming.map((row) => (
+              <li key={row.bookingId} className="flex items-center justify-between gap-3 px-4 py-3 text-sm" data-testid={`event-person-${row.bookingId}`}>
+                <span className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+                    {row.person.charAt(0).toUpperCase()}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold text-gray-900 dark:text-white">{row.person}</span>
+                    <span className="block text-xs text-gray-500">
+                      {row.tickets} {row.tickets === 1 ? "ticket" : "tickets"}
+                      {row.addons.length ? ` · ${row.addons.map((addon) => `${addon.name} × ${addon.quantity}`).join(", ")}` : ""}
+                    </span>
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  {row.test && <Badge className="bg-gray-100 text-gray-600">Test</Badge>}
+                  {row.checkedIn
+                    ? <Badge className="bg-emerald-100 text-emerald-800">Checked in</Badge>
+                    : <Badge className={STATUS[row.status].className}>{STATUS[row.status].label}</Badge>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+const EVENT_STATUS_WORDS: Record<string, string> = {
+  approved: "Live",
+  published: "Live",
+  pending: "Waiting for approval",
+  pending_approval: "Waiting for approval",
+  draft: "Draft",
+  cancelled: "Cancelled",
+  rejected: "Not approved",
+  archived: "Archived",
+};
+
+/** The event itself, with the way to change it and the public page. */
+function EventDetails({ data }: { data: OrganiserOrders }) {
+  const rows: Array<[string, string | null | undefined]> = [
+    ["When", data.event.when || data.startsAt],
+    ["Where", [data.event.venue, data.event.location].filter(Boolean).join(", ") || null],
+    ["Places", data.event.capacity ? String(data.event.capacity) : "No limit"],
+    ["Status", EVENT_STATUS_WORDS[data.event.status] ?? data.event.status],
+    ["Venue", data.venue ? [data.venue.name, data.venue.status].filter(Boolean).join(" · ") : "No venue"],
+  ];
+  return (
+    <Card data-testid="event-details">
+      <CardContent className="space-y-4 p-4 text-sm">
+        <dl className="divide-y">
+          {rows.map(([label, value]) => (
+            <div key={label} className="flex justify-between gap-4 py-2">
+              <dt className="text-gray-500">{label}</dt>
+              <dd className="text-right font-medium text-gray-900 dark:text-white">{value || "Not set"}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild className="rounded-full" data-testid="button-edit-event">
+            <Link href={`/event-builder/${data.event.id}`}>Edit event</Link>
+          </Button>
+          <Button asChild variant="outline" className="rounded-full" data-testid="button-view-event">
+            <Link href={`/e/${data.event.slug || data.event.id}`}>View public page</Link>
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 /**
  * The organiser's Orders of one event (Tim, 66.35, board D2): what sold, who
  * ordered what, the add-ons with the venue's part and your margin, the venue,
@@ -58,6 +153,9 @@ function Tile({ label, value, sub, highlight, testId, title }: { label: string; 
  */
 export default function DashboardEventOrders() {
   const { experienceId } = useParams<{ experienceId: string }>();
+  // My events > an event > Orders | People | Details (board D2; Tim, 29 Nov).
+  const tabParam = new URLSearchParams(useSearch()).get("tab");
+  const tab: EventTab = tabParam === "people" || tabParam === "details" ? tabParam : "orders";
   const { toast } = useToast();
   const [messageOpen, setMessageOpen] = useState(false);
   const [message, setMessage] = useState("");
@@ -128,7 +226,7 @@ export default function DashboardEventOrders() {
             <span className="font-medium text-primary">{data.event.title}</span>
           </p>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Orders</h1>
+            <h1 className="text-3xl font-bold text-gray-900 dark:text-white" data-testid="event-page-title">{data.event.title}</h1>
             <div className="flex gap-2">
               <Button variant="outline" className="rounded-full" onClick={exportCsv} data-testid="button-export-orders">Export</Button>
               <Button className="rounded-full" onClick={() => setMessageOpen(true)} disabled={live.length === 0} data-testid="button-message-everyone">
@@ -136,14 +234,28 @@ export default function DashboardEventOrders() {
               </Button>
             </div>
           </div>
-          {/* The event's own tabs (board D2). Orders is built; People and
-              Details open the current pages for now. */}
-          <div className="mt-3 flex gap-2 text-sm">
-            <span className="rounded-full border-2 border-primary px-4 py-1 font-semibold text-primary">Orders</span>
-            <Link href="/creator-dashboard?tab=community" className="rounded-full border px-4 py-1 text-gray-700 hover:border-primary/40">People</Link>
-            <Link href={`/experience/${data.event.slug || data.event.id}`} className="rounded-full border px-4 py-1 text-gray-700 hover:border-primary/40">Details</Link>
-          </div>
+          {/* The event's own tabs (board D2). */}
+          <nav className="mt-3 flex gap-2 text-sm" aria-label="This event" data-testid="event-tabs">
+            {EVENT_TABS.map((entry) => (
+              <Link
+                key={entry.id}
+                href={`/dashboard/events/${data.event.id}${entry.id === "orders" ? "" : `?tab=${entry.id}`}`}
+                aria-current={tab === entry.id ? "page" : undefined}
+                className={tab === entry.id
+                  ? "rounded-full border-2 border-primary px-4 py-1 font-semibold text-primary"
+                  : "rounded-full border px-4 py-1 text-gray-700 hover:border-primary/40 dark:text-gray-300"}
+                data-testid={`event-tab-${entry.id}`}
+              >
+                {entry.label}
+              </Link>
+            ))}
+          </nav>
         </div>
+
+        {tab === "people" && <EventPeople orders={data.orders} />}
+        {tab === "details" && <EventDetails data={data} />}
+
+        {tab === "orders" && (<>
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Tile label="Booked" testId="orders-booked"
@@ -296,6 +408,7 @@ export default function DashboardEventOrders() {
             </Card>
           </div>
         </div>
+        </>)}
       </div>
 
       <Dialog open={messageOpen} onOpenChange={setMessageOpen}>

@@ -40,6 +40,9 @@ const migrationUrls = [
   new URL("../migrations/20261120_idea_needs.sql", import.meta.url),
   new URL("../migrations/20261122_event_categories.sql", import.meta.url),
   new URL("../migrations/20261127_category_groups.sql", import.meta.url),
+  new URL("../migrations/20261129_idea_joins.sql", import.meta.url),
+  new URL("../migrations/20261129_activity_feed_privacy.sql", import.meta.url),
+  new URL("../migrations/20261129_trip_payments_and_slots.sql", import.meta.url),
 ];
 
 if (!process.env.DATABASE_URL) {

@@ -5,6 +5,9 @@ import { Button } from "@/components/ui/button";
 import { normalizeCityName } from "@shared/cities";
 import { searchPlaces, reversePlace, type FoundPlace } from "@/lib/placeSearch";
 
+/** The credit OpenStreetMap asks for, next to the search and the map (Tim, 29 Nov). */
+const OSM_CREDIT = "© OpenStreetMap contributors";
+
 /**
  * "Where is it?" (Tim, 27 Nov, point 1; boards U5b and build page 7): search
  * any place on OpenStreetMap, or drop a pin on the map. The city comes from
@@ -114,7 +117,7 @@ export default function PlaceFinder({
       } finally {
         if (!cancelled) setSearching(false);
       }
-    }, 350);
+    }, 400);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -260,11 +263,15 @@ export default function PlaceFinder({
                 <button
                   type="button"
                   onClick={takeTyped}
+                  onMouseDown={(event) => event.preventDefault()}
                   className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800"
                   data-testid={`${testIdPrefix}-use-typed`}
                 >
                   Use “{query.trim()}” as written
                 </button>
+              </li>
+              <li className="px-3 pb-2 pt-1 text-[11px] text-gray-400" data-testid={`${testIdPrefix}-search-credit`}>
+                Search: {OSM_CREDIT}
               </li>
             </ul>
           )}
@@ -296,7 +303,10 @@ export default function PlaceFinder({
         ) : (
           <div>
             <div ref={mapBox} className="h-64 w-full overflow-hidden rounded-xl border" data-testid={`${testIdPrefix}-map`} />
-            <p className="mt-1 text-xs text-gray-500">Tap the map to drop a pin, or drag the pin to move it.</p>
+            <p className="mt-1 flex flex-wrap justify-between gap-x-3 text-xs text-gray-500">
+              <span>Tap the map to drop a pin, or drag the pin to move it.</span>
+              <span data-testid={`${testIdPrefix}-map-credit`}>{OSM_CREDIT}</span>
+            </p>
           </div>
         )
       )}

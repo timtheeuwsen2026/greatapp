@@ -10,10 +10,25 @@ import { DEFAULT_TIME_ZONE, formatInZone } from "./eventTime";
 export const GROUP_COUNTED_STATUSES = ["pending", "deposit_authorized", "deposit_paid", "confirmed", "fully_paid"] as const;
 export const PAID_BOOKING_STATUSES = ["deposit_paid", "confirmed", "fully_paid"] as const;
 
-type CountedBooking = { status?: string | null; cancelledAt?: Date | string | null };
+type CountedBooking = { status?: string | null; cancelledAt?: Date | string | null; testPayment?: boolean | null };
 
+/**
+ * A booking that still holds a place: not cancelled, paid or settling. Test
+ * bookings are included, because their money still has to go back when an
+ * event is cancelled. For "is the minimum reached?" use countsTowardsMinimum.
+ */
 export function countsTowardsGroup(booking: CountedBooking): boolean {
   return !booking.cancelledAt && (GROUP_COUNTED_STATUSES as readonly string[]).includes(String(booking.status));
+}
+
+/**
+ * Who counts towards the minimum group (Tim, 29 Nov): every booking that
+ * counts towards the group, except test bookings (a test payment, made by a
+ * test account). A test booking never confirms an event, and it is not in the
+ * "N of M in" or "N more needed" numbers shown to the public.
+ */
+export function countsTowardsMinimum(booking: CountedBooking): boolean {
+  return countsTowardsGroup(booking) && !booking.testPayment;
 }
 
 export function isPaidBooking(booking: CountedBooking): boolean {

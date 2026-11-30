@@ -17,6 +17,7 @@ export type CollabSeekingTypeId =
   | "sponsor"
   | "community"
   | "service_provider"
+  | "promoter"
   | "other";
 
 export type CollabSeekingOption = {
@@ -64,6 +65,14 @@ export const COLLAB_SEEKING_TYPES: CollabSeekingOption[] = [
     fields: [
       { key: "service", label: "What service?", placeholder: "Photographer for the morning" },
       { key: "pay", label: "How they are paid", placeholder: "Fee, barter or content licence" },
+    ],
+  },
+  {
+    // Affiliates (Tim, 29 Nov): "People who promote it" in the idea flow.
+    id: "promoter",
+    label: "People who promote it",
+    fields: [
+      { key: "earn", label: "How they earn", placeholder: "10% of each ticket sold through their link" },
     ],
   },
   {

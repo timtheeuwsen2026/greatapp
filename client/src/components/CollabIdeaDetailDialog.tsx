@@ -320,6 +320,12 @@ export default function CollabIdeaDetailDialog({
                               {invite.invitedName && <span className="text-gray-500">{invite.invitedName}</span>}
                               {invite.email && <span className="text-gray-500">{invite.email}</span>}
                             </div>
+                            {/* Whether the slot is still held for them (Tim, 29 Nov). */}
+                            {invite.slotLabel && (
+                              <p className="mb-1 text-xs text-gray-600" data-testid={`invite-slot-${invite.id}`}>
+                                {invite.slotLabel}
+                              </p>
+                            )}
                             <CopyableLink
                               url={`${window.location.origin}/collab-invite/${invite.token}`}
                               testId={`link-invite-${invite.id}`}

@@ -2,12 +2,17 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import PartnerToolingGate from "@/components/PartnerToolingGate";
 import { apiRequest, readableError } from "@/lib/queryClient";
 import { useVenueAuth } from "@/hooks/useRoleAuth";
-import Navigation from "@/components/navigation";
 import { Button } from "@/components/ui/button";
 import MyOpenPostings from "@/components/MyOpenPostings";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import {
+  VenueShell,
+  VENUE_DASHBOARD_PATH,
+  VENUE_DEALS_FILTERS,
+  resolveVenueTab,
+} from "@/components/dashboard/VenueShell";
 import VenueSales from "@/components/VenueSales";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -33,15 +38,15 @@ import {
   RefreshCw,
   Send,
   Handshake,
+  Megaphone,
+  ExternalLink,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { isUnauthorizedError } from "@/lib/authUtils";
 import { getVenueImage } from "@/lib/utils";
 import ProtectedRoute from "@/components/ProtectedRoute";
-import Breadcrumb from "@/components/Breadcrumb";
-import { useBreadcrumbs } from "@/hooks/useBreadcrumbs";
 import { VenueAvailabilityManager } from "@/components/VenueAvailabilityManager";
 import { DigitalHandshakeContract } from "@/components/DigitalHandshakeContract";
 import { VenueFlashDeals } from "@/components/VenueFlashDeals";
@@ -339,7 +344,7 @@ function VenuePayoutCard({ venue }: { venue: VenueConnectStatus }) {
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/venue/stripe/connect-url", {
         venueId: venue.venueId,
-        returnPath: "/venue-dashboard?tab=payouts",
+        returnPath: "/venue-dashboard?tab=money",
       });
       return res.json();
     },
@@ -447,7 +452,7 @@ function VenuePayoutsTab() {
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-xl font-semibold">Payouts — Stripe Connect</h2>
+        <h2 className="text-xl font-semibold">Payouts</h2>
         <p className="text-sm text-gray-600 dark:text-gray-400">
           Each space is paid into its own Stripe account. A space that is not connected
           cannot be paid, and its events will not release funds.
@@ -478,19 +483,19 @@ function VenueDashboardContent() {
   const { user, isAuthenticated, hasRequiredRole, isLoading: authLoading } = useVenueAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const breadcrumbs = useBreadcrumbs();
 
-  // Stripe sends the venue back to ?tab=payouts, so the tab has to be driven by
-  // the URL rather than left uncontrolled — otherwise onboarding finishes and
-  // drops them on "My Venues" with no sign anything happened.
-  const [activeTab, setActiveTab] = useState(
-    () => new URLSearchParams(window.location.search).get("tab") || "venues",
-  );
+  // The section comes from the address (?tab=…), so the menu on the left
+  // (VenueShell) opens it and stays visible, the same as the organiser's
+  // (Tim, 29 Nov). Stripe sends the venue back to ?tab=money; older links
+  // (?tab=payouts, ?tab=bookings, ?tab=partners) are mapped in resolveVenueTab.
+  const search = useSearch();
+  const activeTab = resolveVenueTab(search);
+  const setActiveTab = (tab: string) =>
+    setLocation(tab === "overview" ? VENUE_DASHBOARD_PATH : `${VENUE_DASHBOARD_PATH}?tab=${tab}`);
 
-  // Partners groups the counterparty lifecycle. My Venues, Payouts, Bookings,
-  // Availability and Analytics stay top-level: those are the venue's own
-  // business, not a relationship with an organiser.
-  const PARTNER_TABS = ["my-postings", "offers", "active-deals", "open-events", "flash-deals"];
+  // Deals groups the counterparty lifecycle: offers, agreed deals, open
+  // events, flash deals and postings. The rest is the venue's own business.
+  const PARTNER_TABS = VENUE_DEALS_FILTERS;
   const PARTNER_SUBTABS = [
     { value: "my-postings", label: "My Open Postings" },
     { value: "offers", label: "Offers" },
@@ -506,15 +511,15 @@ function VenueDashboardContent() {
     if (!success && !refresh) return;
 
     queryClient.invalidateQueries({ queryKey: ["/api/venue/stripe/connect-status"] });
-    setActiveTab("payouts");
     if (success) {
       toast({ title: "Stripe updated", description: "We've refreshed this venue's payout status." });
     }
 
+    // Back on Money, without the Stripe flags in the address.
     params.delete("stripe_success");
     params.delete("stripe_refresh");
-    const qs = params.toString();
-    window.history.replaceState({}, "", window.location.pathname + (qs ? `?${qs}` : ""));
+    params.set("tab", "money");
+    setLocation(`${VENUE_DASHBOARD_PATH}?${params.toString()}`, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -532,7 +537,8 @@ function VenueDashboardContent() {
         queryClient.invalidateQueries({ queryKey: ['/api/venue/open-events'] });
         queryClient.invalidateQueries({ queryKey: ['/api/venue/analytics'] });
         toast({ title: 'Sponsorship Paid', description: 'The deal is confirmed and the event is now live.' });
-        window.history.replaceState({}, '', '/venue-dashboard');
+        // Straight to the agreed deal, under Deals.
+        setLocation(`${VENUE_DASHBOARD_PATH}?tab=active-deals`, { replace: true });
       })
       .catch((error: any) => {
         if (cancelled) return;
@@ -621,10 +627,8 @@ function VenueDashboardContent() {
     onError: (error: any) => toast({ title: "Error", description: readableError(error, "Failed to submit offer"), variant: "destructive" }),
   });
 
-  // Summed so the top-level tab still shows anything waiting, now that the
-  // individual counts sit one level down.
-  const partnerAttentionCount =
-    pendingOffers.length + activeVenueDeals.length + openEvents.length;
+  // The count of offers waiting for your answer sits next to Deals in the menu
+  // (VenueShell, countVenueOffersWaiting; Tim, 27 Nov, point 6).
 
   const handleSubmitOffer = () => {
     if (!offerModal.event || !offerForm.venueId || !offerForm.model) return;
@@ -796,18 +800,28 @@ function VenueDashboardContent() {
     return null;
   }
 
-  return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
-      <Navigation />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <Breadcrumb items={breadcrumbs} className="mb-6" />
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Venue Dashboard</h1>
-          <p className="text-gray-600 dark:text-gray-400">Manage your venue listings and track bookings</p>
-        </div>
+  // One title per menu item, in the menu's own words (Tim, 29 Nov).
+  const SECTION_TITLE: Record<string, string> = {
+    overview: "Overview",
+    venues: "My venues",
+    sales: "Sales",
+    money: "Money",
+    promote: "Promote",
+    availability: "Availability",
+    analytics: "Analytics",
+  };
+  const sectionTitle = SECTION_TITLE[activeTab] ?? (PARTNER_TABS.includes(activeTab) ? "Deals" : "Overview");
+  const approvedVenueList = (venues as any[]).filter((venue) => venue.status === "approved");
 
+  return (
+    <VenueShell>
+      <h1 className="mb-5 text-2xl font-bold text-gray-900 dark:text-white" data-testid="venue-section-title">{sectionTitle}</h1>
+
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+        {/* ── Overview: your listings and the main numbers ── */}
+        <TabsContent value="overview" className="space-y-6">
         {/* Stats Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
           <Card>
             <CardContent className="p-6">
               <div className="flex items-center justify-between">
@@ -858,7 +872,7 @@ function VenueDashboardContent() {
         </div>
 
         {/* Task 4 — Ledger Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 mb-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           {/* What this venue has earned — never the creator's ticket takings,
               which are not the venue's money and were shown here by mistake. */}
           <Card>
@@ -895,24 +909,51 @@ function VenueDashboardContent() {
           </Card>
           <Card>
             <CardContent className="p-5">
-              <p className="text-sm font-medium text-gray-600 dark:text-gray-400">Pending Offers</p>
+              <p className="text-sm font-medium text-gray-600 dark:text-gray-400">Open offers</p>
               <p className="text-2xl font-bold text-amber-600">{pendingOffers.length}</p>
-              <p className="text-xs text-gray-500 mt-1">Open venue negotiations</p>
+              <p className="text-xs text-gray-500 mt-1">Offers still being agreed, under Deals</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="p-5">
-              <p className="text-sm font-medium text-gray-600 dark:text-gray-400">Active Deals</p>
+              <p className="text-sm font-medium text-gray-600 dark:text-gray-400">Active deals</p>
               <p className="text-2xl font-bold text-green-600">{activeVenueDeals.length}</p>
-              <p className="text-xs text-gray-500 mt-1">Accepted venue agreements</p>
+              <p className="text-xs text-gray-500 mt-1">Agreed deals, under Deals</p>
             </CardContent>
           </Card>
         </div>
 
+        </TabsContent>
+
+        {/* ── Money: what you earn, deal by deal, and where it is paid ── */}
+        <TabsContent value="money" className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Your money</CardTitle>
+              <CardDescription>Your own share: ticket share, add-ons and per-ticket fees, on paid sales only</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <p className="text-sm text-gray-500">This month</p>
+                  <p className="text-xl font-semibold" data-testid="venue-money-month">{euro(analytics.monthlyRevenue)}</p>
+                </div>
+                <div>
+                  <p className="text-sm text-gray-500">Last month</p>
+                  <p className="text-xl font-semibold">{euro(analytics.lastMonthRevenue)}</p>
+                </div>
+                <div>
+                  <p className="text-sm text-gray-500">Total</p>
+                  <p className="text-xl font-semibold" data-testid="venue-money-total">{euro(analytics.totalRevenue)}</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
         {/* Where each figure came from. A venue asked to sponsor an event
             should be able to see the deal behind the number. */}
         {(ledger.events?.length ?? 0) > 0 && (
-          <Card className="mb-2">
+          <Card>
             <CardContent className="p-0">
               <div className="border-b px-5 py-4">
                 <p className="font-semibold">Your deals</p>
@@ -956,32 +997,10 @@ function VenueDashboardContent() {
           </Card>
         )}
 
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList>
-            <TabsTrigger value="venues">My Venues</TabsTrigger>
-            <TabsTrigger value="payouts">Payouts</TabsTrigger>
-            {/* Partners: offers, agreed deals, open events and flash deals are
-                one relationship with a counterparty at different stages, not
-                four separate concerns. The badge sums the group so nothing
-                waiting is hidden a level down. */}
-            <TabsTrigger
-              value={PARTNER_TABS.includes(activeTab) ? activeTab : "offers"}
-              className="relative"
-              data-testid="tab-partners"
-            >
-              Partners
-              {partnerAttentionCount > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center rounded-full bg-blue-600 text-white text-xs w-5 h-5">
-                  {partnerAttentionCount}
-                </span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="bookings" data-testid="tab-venue-sales">Sales</TabsTrigger>
-            <TabsTrigger value="availability">Availability</TabsTrigger>
-            <TabsTrigger value="analytics">Analytics</TabsTrigger>
-          </TabsList>
+          <VenuePayoutsTab />
+        </TabsContent>
 
-          {/* Second row, shown only inside Partners. */}
+          {/* Deals: the filters, a second row shown only inside Deals. */}
           {PARTNER_TABS.includes(activeTab) && (
             <div className="mb-6 flex flex-wrap gap-2 rounded-lg bg-muted/60 p-1" data-testid="partners-subtabs">
               {PARTNER_SUBTABS.map((sub) => (
@@ -1011,11 +1030,6 @@ function VenueDashboardContent() {
             <h2 className="text-xl font-semibold">My Open Postings</h2>
             <MyOpenPostings />
           </PartnerToolingGate>
-          </TabsContent>
-
-          {/* ── Payouts Tab ── */}
-          <TabsContent value="payouts" className="space-y-4">
-            <VenuePayoutsTab />
           </TabsContent>
 
           {/* ── Open Events Feed Tab ── */}
@@ -1394,9 +1408,9 @@ function VenueDashboardContent() {
           </TabsContent>
 
           <TabsContent value="venues" className="space-y-6">
-            <div className="flex justify-between items-center">
-              <h2 className="text-xl font-semibold">My Venue Listings</h2>
-              <Button 
+            <div className="flex flex-wrap justify-between items-center gap-3">
+              <p className="text-sm text-gray-600 dark:text-gray-400">Your listings and where each one is in the review.</p>
+              <Button
                 onClick={() => setLocation('/venues/new')}
                 className="flex items-center gap-2"
               >
@@ -1569,10 +1583,8 @@ function VenueDashboardContent() {
           </PartnerToolingGate>
           </TabsContent>
 
-          <TabsContent value="bookings" className="space-y-6">
-            <div className="flex justify-between items-center">
-              <h2 className="text-xl font-semibold">Sales at your venue</h2>
-            </div>
+          <TabsContent value="sales" className="space-y-6">
+            <p className="text-sm text-gray-600 dark:text-gray-400">Tickets and add-ons sold for the events at your venues.</p>
             {/* Per event: who to expect, check-ins and add-ons to prepare, so a
                 venue no longer has to ask the organiser before the doors open. */}
             <VenueSales />
@@ -1580,8 +1592,6 @@ function VenueDashboardContent() {
 
           <TabsContent value="availability" className="space-y-6">
             <div className="space-y-6">
-              <h2 className="text-xl font-semibold">Venue Availability Management</h2>
-              
               {venues.length === 0 ? (
                 <Card>
                   <CardContent className="text-center py-12">
@@ -1619,61 +1629,94 @@ function VenueDashboardContent() {
             </div>
           </TabsContent>
 
-          <TabsContent value="analytics" className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* ── Promote: not built for venues yet; says so, with what already works ── */}
+          <TabsContent value="promote" className="space-y-6">
+            <Card data-testid="venue-promote-empty">
+              <CardContent className="py-10 text-center">
+                <Megaphone className="mx-auto mb-4 h-12 w-12 text-gray-400" />
+                <h3 className="mb-2 text-lg font-medium text-gray-900 dark:text-white">Promote tools for venues are coming</h3>
+                <p className="mx-auto max-w-lg text-gray-600 dark:text-gray-400">
+                  This is where you will promote your venue and the dates you want filled.
+                  Until then you can share your public venue page, and post a Flash Deal under Deals so organisers see a date you want filled.
+                </p>
+                <div className="mt-5 flex flex-wrap justify-center gap-2">
+                  <Button variant="outline" onClick={() => setActiveTab("flash-deals")} data-testid="button-promote-flash-deals">
+                    Post a Flash Deal
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+            {approvedVenueList.length > 0 && (
               <Card>
                 <CardHeader>
-                  <CardTitle>Your money</CardTitle>
-                  <CardDescription>Your own share: ticket share, add-ons and per-ticket fees, on paid bookings only</CardDescription>
+                  <CardTitle>Your public venue pages</CardTitle>
+                  <CardDescription>The page organisers and guests see. Share the link anywhere.</CardDescription>
                 </CardHeader>
-                <CardContent>
-                  <div className="space-y-4">
-                    <div className="flex justify-between">
-                      <span>This Month</span>
-                      <span className="font-semibold">{euro(analytics.monthlyRevenue)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Last Month</span>
-                      <span className="font-semibold">{euro(analytics.lastMonthRevenue)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Total</span>
-                      <span className="font-semibold">{euro(analytics.totalRevenue)}</span>
-                    </div>
-                  </div>
+                <CardContent className="divide-y p-0">
+                  {approvedVenueList.map((venue: any) => {
+                    const href = `/v/${venue.slug || venue.id}`;
+                    return (
+                      <div key={venue.id} className="flex flex-wrap items-center justify-between gap-3 px-6 py-3">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">{venue.name}</p>
+                          <p className="truncate text-xs text-gray-500">{window.location.origin}{href}</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(`${window.location.origin}${href}`)
+                                .then(() => toast({ title: "Link copied" }))
+                                .catch(() => toast({ title: "Could not copy the link", variant: "destructive" }));
+                            }}
+                            data-testid={`button-copy-venue-link-${venue.id}`}
+                          >
+                            Copy link
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => setLocation(href)}>
+                            <ExternalLink className="mr-1 h-3 w-3" />
+                            Open
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </CardContent>
               </Card>
+            )}
+          </TabsContent>
 
-              <Card>
-                <CardHeader>
-                  <CardTitle>Booking Statistics</CardTitle>
-                  <CardDescription>Your venue performance</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-4">
-                    <div className="flex justify-between">
-                      <span>Total Bookings</span>
-                      <span className="font-semibold">{analytics.totalBookings || 0}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Occupancy Rate</span>
-                      <span className="font-semibold">{analytics.occupancyRate || 0}%</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Your share per booking</span>
-                      <span className="font-semibold">{euro(analytics.averageBookingValue)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Repeat Bookings</span>
-                      <span className="font-semibold">{analytics.repeatBookings || 0}%</span>
-                    </div>
+          {/* ── Analytics: how your venue performs (money is under Money) ── */}
+          <TabsContent value="analytics" className="space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle>Sales at your venues</CardTitle>
+                <CardDescription>Paid sales only. Cancelled and refunded ones are not counted.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <p className="text-sm text-gray-500">Sales</p>
+                    <p className="text-xl font-semibold" data-testid="venue-analytics-sales">{analytics.totalBookings || 0}</p>
                   </div>
-                </CardContent>
-              </Card>
-            </div>
+                  <div>
+                    <p className="text-sm text-gray-500">Places filled</p>
+                    <p className="text-xl font-semibold">{analytics.occupancyRate || 0}%</p>
+                    <p className="text-xs text-gray-500">Of the places offered at your events</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-500">Your share per sale</p>
+                    <p className="text-xl font-semibold">{euro(analytics.averageBookingValue)}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+            <p className="text-sm text-gray-500">
+              More is planned here, such as sales over time and which events bring the most guests. It is not built yet.
+            </p>
           </TabsContent>
         </Tabs>
-      </div>
 
       {/* ── Offer to Host Modal ── */}
       <Dialog open={offerModal.open} onOpenChange={(open) => setOfferModal(m => ({ ...m, open }))}>
@@ -1865,7 +1908,7 @@ function VenueDashboardContent() {
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </VenueShell>
   );
 }
 

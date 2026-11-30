@@ -120,18 +120,11 @@ export default function Navigation() {
   const availableRoles: string[] = user?.role ? [user.role] : [];
 
   // "Explore experiences" - scroll on homepage, navigate + scroll flag on other pages
+  // The Experiences tab opens the Events page (Tim, 29 Nov), no longer the
+  // Events section of the homepage.
   const handleExploreTrips = () => {
     setMobileMenuOpen(false);
-    if (pathname === "/") {
-      const el =
-        document.getElementById("catalyst-trip-section") ||
-        document.getElementById("forming-trips-section") ||
-        document.getElementById("confirmed-trips-section");
-      el?.scrollIntoView({ behavior: "smooth" });
-    } else {
-      sessionStorage.setItem("scrollToTrips", "1");
-      navigate("/");
-    }
+    navigate("/experiences");
   };
 
   // Switch the active role and redirect to that role's dashboard

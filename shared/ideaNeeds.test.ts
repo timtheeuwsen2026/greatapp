@@ -23,12 +23,12 @@ describe("the For line", () => {
   it("reads like Tim's example", () => {
     expect(describeIdeaFor(buildConcept(idea({
       interests: ["sport", "music_nightlife"], level: "anyone", groupSizeMin: "10", groupSizeMax: "60",
-    })))).toBe("Sport and movement, music and nightlife · anyone · 10 to 60 people");
+    })))).toBe("Sport and movement, music and nightlife · 10 to 60 people");
   });
 
   it("keeps typed words as typed, and falls back to an old draft's audience text", () => {
     expect(describeIdeaFor(buildConcept(idea({ interests: ["food_drink", "other"], interestOther: "Board games" }))))
-      .toBe("Food and drinks, Board games · anyone");
+      .toBe("Food and drinks, Board games");
     expect(describeIdeaFor({ stage: "concept", audience: "Runners", groupSizeMax: 30 } as any)).toBe("Runners · Up to 30 people");
   });
 });
@@ -36,7 +36,8 @@ describe("the For line", () => {
 describe("slots", () => {
   it("start the way most organisers fill them", () => {
     expect(emptySlot("venue")).toMatchObject({ board: true, direct: false, inviteSource: "platform" });
-    expect(emptySlot("community")).toMatchObject({ board: false, direct: true, inviteSource: "link", earn: "per_person", amountPerPerson: 2 });
+    // Every idea goes on the Collab board by default (27 Nov), the people slot too.
+    expect(emptySlot("community")).toMatchObject({ board: true, direct: true, inviteSource: "link", earn: "per_person", amountPerPerson: 2 });
   });
 
   it("keep only their own need's fields", () => {
@@ -91,7 +92,7 @@ describe("the Collab board posting", () => {
 
   it("is nothing when nothing is looked for", () => {
     expect(buildCollabIdeaPayload(idea({ needs: [] }), "draft-1")).toBeNull();
-    expect(buildCollabIdeaPayload(idea({ needs: ["community"], slots: { community: { ...emptySlot("community"), direct: false, ownCommunity: true } } }), "d")).toBeNull();
+    expect(buildCollabIdeaPayload(idea({ needs: ["community"], slots: { community: { ...emptySlot("community"), board: false, direct: false, ownCommunity: true } } }), "d")).toBeNull();
   });
 
   it("lists what the board should find and carries the rest for the invites", () => {
@@ -99,10 +100,11 @@ describe("the Collab board posting", () => {
     expect(needsToPost(withSlots)).toEqual(["venue", "community"]);
     expect(payload).toMatchObject({
       title: "Halloween coffee rave",
-      seekingPartnerTypes: ["venue"],
+      // Every idea is on the board by default (27 Nov), the people slot too.
+      seekingPartnerTypes: ["venue", "community"],
       typeDetails: { venue: { kindOfSpace: "Beach bar" }, community: { earn: "€2.00 per person who checks in" } },
       dealPreferences: ["revenue_split"],
-      audience: "Sport and movement · anyone · 10 to 60 people",
+      audience: "Sport and movement · 10 to 60 people",
       city: "Barceloneta, Barcelona",
       estimatedStart: "2026-11-20T12:00:00.000Z",
       estimatedEnd: "2026-11-30T12:00:00.000Z",
@@ -111,8 +113,13 @@ describe("the Collab board posting", () => {
     });
   });
 
+  it("is on the board by default, the people slot too (27 Nov)", () => {
+    const byDefault = idea({ needs: ["community"], slots: { community: emptySlot("community") } });
+    expect(buildCollabIdeaPayload(byDefault, "draft-1")).toMatchObject({ listed: true, seekingPartnerTypes: ["community"] });
+  });
+
   it("is kept off the board when every slot is invite-only", () => {
-    const inviteOnly = idea({ needs: ["community"], slots: { community: emptySlot("community") } });
+    const inviteOnly = idea({ needs: ["community"], slots: { community: { ...emptySlot("community"), board: false } } });
     expect(buildCollabIdeaPayload(inviteOnly, "draft-1")).toMatchObject({ listed: false, seekingPartnerTypes: ["community"] });
   });
 });

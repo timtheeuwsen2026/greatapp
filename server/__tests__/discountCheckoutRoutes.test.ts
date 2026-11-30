@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bookingClosedMessage } from '@shared/eventLifecycle';
-import { countsTowardsGroup, groupPaymentPromise } from '@shared/groupCount';
+import { countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise } from '@shared/groupCount';
 import { routeFunction, routeResponse } from '../../tests/routeHarness';
 import * as choices from '@shared/addonChoices';
 import { getTicketAddon } from '@shared/ticketAddons';
@@ -51,7 +51,7 @@ function resolverFor(
 function intentRoute(experience: any, resolveCheckoutDiscount: any, getDepositSchedule?: any) {
   const create = vi.fn(async (_data: any) => ({ id: 'pi_1', client_secret: 'pi_1_secret' }));
   const depositSchedule = getDepositSchedule ?? vi.fn(() => ({ available: false }));
-  const route = routeFunction('/api/create-payment-intent', { bookingClosedMessage,
+  const route = routeFunction('/api/create-payment-intent', { bookingClosedMessage, getOrCreateStripeCustomer: vi.fn(async () => 'cus_buyer'),
     ...choices, getTicketAddon, eventFeeRates, depositAfterDiscount,
     stripe: { paymentIntents: { create } },
     storage: { getExperience: async () => experience, getAcceptedVenueContractForExperience: async () => null },
@@ -172,6 +172,17 @@ describe('create-payment-intent with a discount on a ticket that has a deposit',
     expect(depositSchedule).toHaveBeenCalledWith(expect.objectContaining({ depositAmount: 10 }));
   });
 
+  it('keeps the card of a deposit for the balance, on the buyer Stripe customer (29 Nov)', async () => {
+    const { route, create } = intentRoute(withDeposit, resolverFor(null), schedule());
+    const deposit = await askForPrice(route, { ticketSkuId: 'trip' });
+    expect(deposit.body.isDepositPayment).toBe(true);
+    expect(create.mock.calls[0][0]).toMatchObject({ customer: 'cus_buyer', setup_future_usage: 'off_session' });
+
+    const full = await askForPrice(route, { ticketSkuId: 'trip', paymentMode: 'full' });
+    expect(full.body.isDepositPayment).toBe(false);
+    expect(create.mock.calls[1][0].customer).toBeUndefined();
+  });
+
   it('still refuses a deposit set above the ticket price', async () => {
     const broken = makeExperience({ ticketSkus: [{ id: 'trip', ticketName: 'Trip', pricePerPerson: 35, depositPerPerson: 50 }] });
     const { route } = intentRoute(broken, resolverFor(null), schedule());
@@ -198,7 +209,7 @@ function bookingFunction(experience: any, resolveCheckoutDiscount: any) {
     getPromoterExperienceByShareToken: async () => null, getEventPartnerTracking: async () => null,
     getUserBookings: async () => [], getConfirmedBookings: async () => [],
   };
-  const finalize = routeFunction('createBookingForUser', { bookingClosedMessage, countsTowardsGroup, groupPaymentPromise, remindPayoutAccountSetup: vi.fn(async () => 0),
+  const finalize = routeFunction('createBookingForUser', { bookingClosedMessage, countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise, remindPayoutAccountSetup: vi.fn(async () => 0),
     ...choices, eventFeeRates, feeSnapshotFromMetadata, depositAfterDiscount, storage, stripe,
     ensureBookingAccount: async (id: string) => id, parseRequestedTicketQuantity: (v: unknown) => Number(v) || 1,
     getAvailableTicketQuantity: async () => 80, getSoldAddonQuantity: async () => 0,

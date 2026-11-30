@@ -3,7 +3,7 @@
  *
  * The venue received no mail at all for TEST 1's three bookings, its add-ons
  * or its cancellation. Every 15 minutes this sends, each exactly once:
- *   - a daily summary at 18:00 Barcelona time of new bookings, add-on orders
+ *   - a daily summary at 18:00 Barcelona time of new sales, add-on orders
  *     and cancellations, with the totals so far (only when something changed);
  *   - the full order list 24 hours before the event starts;
  *   - every order and every cancellation that comes in after that list, so
@@ -70,7 +70,9 @@ async function send(owner: any, key: string, kind: string, experienceId: string,
     subject,
     intro,
     rows,
-    cta: { label: "Open the order sheet", path },
+    // The button says where it goes: an event's order sheet, or Sales (the
+    // venue menu's word for its orders, Tim 29 Nov).
+    cta: { label: path.startsWith("/venue-dashboard/orders/") ? "Open the order sheet" : "Open Sales", path },
     eventKey: key,
   }).catch((error: any) => console.error(`[venue order mails] mail ${kind} failed:`, error?.message || error));
 }
@@ -185,7 +187,7 @@ export async function runVenueOrderMails(now: Date = new Date()): Promise<{ sent
         summary.rows.push({
           label: `${event.title} (${when})`,
           value: [
-            `${fresh.length} new booking${fresh.length === 1 ? "" : "s"}`,
+            `${fresh.length} new sale${fresh.length === 1 ? "" : "s"}`,
             addonCount.size ? `add-ons: ${Array.from(addonCount).map(([name, n]) => `${name} × ${n}`).join(", ")}` : "",
             gone.length ? `${gone.length} cancelled` : "",
             `so far ${eventOrderTotals(rows).tickets}${event.maxParticipants ? ` of ${event.maxParticipants}` : ""} people`,
@@ -198,9 +200,9 @@ export async function runVenueOrderMails(now: Date = new Date()): Promise<{ sent
 
   for (const [ownerId, summary] of Array.from(summaries)) {
     await send(summary.owner, `venue-daily:${ownerId}:${madrid.date}`, "venue_daily_summary", "",
-      `Today's orders at your venue: ${summary.events.length} event${summary.events.length === 1 ? "" : "s"}`,
-      "Today's orders",
-      "New bookings, add-on orders and cancellations of the last 24 hours, with the totals so far.",
+      `Today's sales at your venue: ${summary.events.length} event${summary.events.length === 1 ? "" : "s"}`,
+      "Today's sales",
+      "New sales, add-on orders and cancellations of the last 24 hours, with the totals so far.",
       summary.rows,
       "/venue-dashboard?tab=sales");
     sent++;

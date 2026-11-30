@@ -1,11 +1,10 @@
-import { type Express } from "express";
+import express, { type Express } from "express";
 import fs from "fs";
 import path from "path";
 import { createServer as createViteServer, createLogger } from "vite";
 import { type Server } from "http";
 import viteConfig from "../vite.config";
 import { nanoid } from "nanoid";
-import { serveBuiltClient } from "./staticCache";
 
 const viteLogger = createLogger();
 
@@ -85,5 +84,25 @@ export function serveStatic(app: Express) {
     );
   }
 
-  serveBuiltClient(app, distPath);
+  // No old version after a deploy (Tim, 29 Nov): the page itself is always
+  // checked again, so the app and the browser pick up a new build at once. The
+  // files in /assets carry a hash in their name, so they can be kept for a year.
+  const noStore = (res: express.Response) => {
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+  };
+  app.use(express.static(distPath, {
+    index: false,
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith(".html") || filePath.endsWith("app-config.json")) noStore(res);
+      else if (filePath.includes(`${path.sep}assets${path.sep}`)) res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    },
+  }));
+
+  // fall through to index.html if the file doesn't exist
+  app.use("*", (_req, res) => {
+    noStore(res);
+    res.sendFile(path.resolve(distPath, "index.html"));
+  });
 }

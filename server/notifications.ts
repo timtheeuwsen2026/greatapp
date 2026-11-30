@@ -5,6 +5,7 @@ import { groupPaymentPromise } from "@shared/groupCount";
 import sgMail from '@sendgrid/mail';
 import { createHash } from 'node:crypto';
 import { storage } from './storage';
+import { loadOrganiserProfile, organiserDisplayName } from './organiserName';
 import { db } from './db';
 import { bookingEmailEvents } from '@shared/schema';
 import { eq, and } from 'drizzle-orm';
@@ -388,8 +389,9 @@ function partnerDashboardUrl(): string {
   return `${APP_BASE_URL}/promoter`;
 }
 
-function venueDashboardUrl(): string {
-  return `${APP_BASE_URL}/venue-dashboard`;
+/** The venue dashboard, optionally on one section of its menu (?tab=…). */
+function venueDashboardUrl(tab?: string): string {
+  return `${APP_BASE_URL}/venue-dashboard${tab ? `?tab=${tab}` : ''}`;
 }
 
 function bookingTotalPaid(booking: Booking): string | number | null | undefined {
@@ -632,6 +634,39 @@ class NotificationService {
     });
     if (!result.success) {
       throw new Error(result.error || 'Failed to send collab interest email');
+    }
+  }
+
+  /**
+   * Deposit trips (29 Nov): a reminder to pay the balance, or the notice that
+   * the saved card was declined with the link to pay. Sent once per event key
+   * through the email ledger. The words come from @shared/tripBalance.
+   */
+  async sendTripBalanceEmail(opts: {
+    to: string;
+    eventKey: string;
+    subject: string;
+    bodyText: string;
+    cta?: { label: string; href: string } | null;
+    amountRow?: string | null;
+  }): Promise<void> {
+    const email = renderBaseEmail({
+      to: opts.to,
+      bodyText: opts.bodyText,
+      receiptRows: opts.amountRow ? [{ label: 'Remaining balance', value: opts.amountRow }] : undefined,
+      cta: opts.cta || undefined,
+      preheader: opts.subject,
+    });
+    const result = await sendEmailOnce({
+      eventKey: opts.eventKey,
+      emailType: 'trip_balance',
+      to: opts.to,
+      subject: opts.subject,
+      text: email.text,
+      html: email.html,
+    });
+    if (!result.success) {
+      throw new Error(result.error || 'Failed to send trip balance email');
     }
   }
 
@@ -1637,8 +1672,10 @@ The Great. Team
     if (!event.manualVenueEmail) return;
 
     const creator = event.creatorId ? await storage.getUser(event.creatorId) : undefined;
+    const creatorProfile = await loadOrganiserProfile(storage, event.creatorId);
     const partnerName = event.manualVenueContactName?.trim() || event.manualVenueName?.trim() || 'there';
-    const creatorName = [creator?.firstName, creator?.lastName].filter(Boolean).join(' ') || 'the creator';
+    // Community or brand name first, then the person (Tim, 27 Nov, point 6).
+    const creatorName = organiserDisplayName(creator, creatorProfile).replace(/^The organiser$/, 'the creator');
 
     // The shared vocabulary spells the deal out — the local label map this
     // replaced knew nothing about per-head or per-room-per-night deals and
@@ -2164,7 +2201,7 @@ The Great. Team
         bodyText: `It's official! Your partnership terms for ${opts.experienceTitle} have been locked in.`,
         experienceTitle: opts.experienceTitle,
         dealSummary: formatVenueDealSummary(opts.model, opts.terms, opts.currency),
-        cta: { label: 'View My Dashboard', href: venueDashboardUrl() },
+        cta: { label: 'Open Deals', href: venueDashboardUrl('active-deals') },
         growthFooterContext: 'partner',
       });
       return;
@@ -2179,8 +2216,8 @@ The Great. Team
       experienceTitle: opts.experienceTitle,
       experienceSlugOrId: opts.experienceSlugOrId,
       ctaNote: String(opts.action) === 'accepted'
-        ? 'The event is being linked to your venue — track sales in your venue dashboard.'
-        : 'You can bid on other open events from your venue dashboard.',
+        ? 'The event is being linked to your venue — follow its sales under Sales in your venue dashboard.'
+        : 'You can offer to host other open events under Deals in your venue dashboard.',
     });
   }
 
@@ -2202,7 +2239,7 @@ The Great. Team
       bodyText: `You have a new pending deal on the table for ${opts.experienceTitle} from the creator.`,
       dealSummary: formatVenueDealSummary(opts.model, opts.terms, opts.currency),
       experienceTitle: opts.experienceTitle,
-      cta: { label: 'View & Respond to Offer', href: venueDashboardUrl() },
+      cta: { label: 'View & Respond to Offer', href: venueDashboardUrl('offers') },
       growthFooterContext: 'partner',
     });
   }

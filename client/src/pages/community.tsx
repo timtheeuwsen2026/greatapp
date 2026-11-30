@@ -6,8 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Search, MapPin, Globe, Users, Heart, Sparkles, CheckCircle, AlertCircle, Zap, TrendingUp, Plane, ArrowRight } from "lucide-react";
+import { Search, MapPin, Globe, Users, Heart, Sparkles, CheckCircle, AlertCircle, Zap, TrendingUp, Plane, ArrowRight, CalendarPlus, Lightbulb, Hand, UserPlus, Star, Ticket, Tag } from "lucide-react";
 import type { ParticipantProfile } from "@shared/schema";
+import type { ActivityFeedItem } from "@shared/activityFeed";
+import { ActivityHideMeLink } from "@/components/ActivityVisibility";
 import { useLocation } from "wouter";
 import timothyPhoto from "@assets/c7c9463b-b8d2-494b-abd9-de23ce88f553_1754564401842.jpg";
 import Navigation from "@/components/navigation";
@@ -31,18 +33,6 @@ interface CommunityMember {
   avatarUrl: string | null;
   location: string | null;
   tags: string[];
-}
-
-interface ActivityFeedItem {
-  id: string;
-  type: "joined" | "confirmed" | "low_spots";
-  text: string;
-  experienceName: string;
-  experienceLocation?: string;
-  firstName: string | null;
-  avatarUrl: string | null;
-  userId: string | null;
-  createdAt: string;
 }
 
 interface ActivityData {
@@ -94,9 +84,21 @@ function avatarColor(name: string | null): string {
 }
 
 function FeedItemIcon({ type }: { type: ActivityFeedItem["type"] }) {
-  if (type === "confirmed") return <CheckCircle className="h-4 w-4 text-green-500 shrink-0 mt-0.5" />;
-  if (type === "low_spots") return <AlertCircle className="h-4 w-4 text-orange-500 shrink-0 mt-0.5" />;
-  return <Zap className="h-4 w-4 text-blue-500 shrink-0 mt-0.5" />;
+  const cls = "h-4 w-4 shrink-0 mt-0.5";
+  switch (type) {
+    case "event_confirmed": return <CheckCircle className={`${cls} text-green-500`} />;
+    case "low_spots": return <AlertCircle className={`${cls} text-orange-500`} />;
+    case "event_published":
+    case "community_event": return <CalendarPlus className={`${cls} text-purple-500`} />;
+    case "idea_posted": return <Lightbulb className={`${cls} text-yellow-500`} />;
+    case "idea_join": return <Hand className={`${cls} text-pink-500`} />;
+    case "member_joined":
+    case "group_joined": return <UserPlus className={`${cls} text-indigo-500`} />;
+    case "review": return <Star className={`${cls} text-amber-500`} />;
+    case "check_in": return <Ticket className={`${cls} text-teal-500`} />;
+    case "venue_deal": return <Tag className={`${cls} text-rose-500`} />;
+    default: return <Zap className={`${cls} text-blue-500`} />;
+  }
 }
 
 // All unique interest tags available for filtering
@@ -222,6 +224,7 @@ export default function Community() {
             <h2 className="text-xl font-bold text-gray-900 dark:text-white">Live Activity</h2>
             <span className="text-xs text-gray-400 ml-1">· updates every 30s</span>
           </div>
+          <ActivityHideMeLink />
 
           {activityLoading ? (
             <div className="space-y-3">
@@ -245,13 +248,19 @@ export default function Community() {
               {feed.map((item) => (
                 <div
                   key={item.id}
-                  className="bg-white dark:bg-gray-800 rounded-xl px-4 py-3 flex items-start gap-3 shadow-sm hover:shadow-md transition-shadow"
+                  className={`bg-white dark:bg-gray-800 rounded-xl px-3 py-3 sm:px-4 flex items-start gap-3 shadow-sm hover:shadow-md transition-shadow ${item.href ? "cursor-pointer" : ""}`}
+                  onClick={() => item.href && setLocation(item.href)}
+                  data-testid={`activity-item-${item.type}`}
                 >
                   {/* Avatar */}
                   {item.firstName ? (
                     <Avatar
                       className={`w-9 h-9 shrink-0 ${item.userId ? 'cursor-pointer ring-2 ring-transparent hover:ring-primary/40 transition-all' : ''}`}
-                      onClick={() => item.userId && setLocation(`/community/profile/${item.userId}`)}
+                      onClick={(event) => {
+                        if (!item.userId) return;
+                        event.stopPropagation();
+                        setLocation(`/community/profile/${item.userId}`);
+                      }}
                     >
                       {item.avatarUrl && <AvatarImage src={item.avatarUrl} alt={item.firstName} />}
                       <AvatarFallback className={`bg-gradient-to-br ${avatarColor(item.firstName)} text-white text-xs font-bold`}>
@@ -268,20 +277,23 @@ export default function Community() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start gap-2">
                       <FeedItemIcon type={item.type} />
-                      <p className="text-sm text-gray-800 dark:text-gray-200 leading-snug">
+                      <p className="text-sm text-gray-800 dark:text-gray-200 leading-snug break-words min-w-0">
                         {item.text}
                       </p>
                     </div>
-                    {item.experienceLocation && (
-                      <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5 flex items-center gap-1">
-                        <MapPin className="h-3 w-3" />
-                        {item.experienceLocation}
-                      </p>
-                    )}
+                    <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      {item.experienceLocation && (
+                        <span className="flex items-center gap-1 min-w-0">
+                          <MapPin className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{item.experienceLocation}</span>
+                        </span>
+                      )}
+                      {/* Timestamp sits under the text on a phone, at the right from sm up. */}
+                      <span className="sm:hidden">{timeAgo(item.createdAt)}</span>
+                    </p>
                   </div>
 
-                  {/* Timestamp */}
-                  <span className="text-xs text-gray-400 dark:text-gray-500 shrink-0 whitespace-nowrap">
+                  <span className="hidden sm:inline text-xs text-gray-400 dark:text-gray-500 shrink-0 whitespace-nowrap">
                     {timeAgo(item.createdAt)}
                   </span>
                 </div>

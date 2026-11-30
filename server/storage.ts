@@ -1,6 +1,7 @@
 import { withoutEventFeeOverrides } from "@shared/platformFees";
 import { cityOfEvent, normalizeCityName } from "@shared/cities";
-import { countsTowardsGroup, isPaidBooking } from "@shared/groupCount";
+import { countsTowardsMinimum, isPaidBooking } from "@shared/groupCount";
+import { invitedSlotHold } from "@shared/invitedSlotHold";
 import { withSanitisedConcept } from "@shared/conceptIdea";
 import { connectPartnerPromotion } from './partnerPromotionStorage';
 import { isDeepStrictEqual } from 'node:util';
@@ -1029,7 +1030,29 @@ export class DatabaseStorage implements IStorage {
     }
     const rows = await db.select().from(experiences).where(and(...conditions));
     const now = new Date();
-    return rows.filter((event) => !hasExperiencePassed(event as any, now));
+    const live = rows.filter((event) => !hasExperiencePassed(event as any, now));
+
+    // A venue invited directly still has the slot (Tim, 29 Nov): the event is
+    // offered to other venues only once it declines, or after 7 days without
+    // an answer (3 when the event is less than 10 days away).
+    const linked = live.filter((event: any) => event.linkedVenueId);
+    if (!linked.length) return live;
+    const contracts = await db
+      .select()
+      .from(venueContracts)
+      .where(inArray(venueContracts.experienceId, linked.map((event) => event.id)))
+      .orderBy(desc(venueContracts.createdAt));
+    return live.filter((event: any) => {
+      if (!event.linkedVenueId) return true;
+      const contract = contracts.find((row) => row.experienceId === event.id && row.venueId === event.linkedVenueId);
+      if (!contract) return true;
+      return invitedSlotHold({
+        status: contract.status,
+        invitedAt: contract.createdAt,
+        eventStart: event.startDate,
+        now,
+      }).state === "open";
+    });
   }
 
   // ── Venue Offers (Reverse Handshake) ────────────────────────────────────────
@@ -2274,18 +2297,20 @@ export class DatabaseStorage implements IStorage {
     }
 
     const allBookings = await this.getBookingsByExperience(experienceId);
+    // Test bookings never count towards the minimum (Tim, 29 Nov).
+    const realBookings = allBookings.filter((b) => !b.testPayment);
     
-    const confirmedAmount = allBookings
+    const confirmedAmount = realBookings
       .filter(isPaidBooking)
       .reduce((sum, b) => sum + Number(b.amount), 0);
     
-    const pendingAmount = allBookings
+    const pendingAmount = realBookings
       .filter(b => b.status === "pending")
       .reduce((sum, b) => sum + Number(b.amount), 0);
     
     const totalFunded = confirmedAmount + pendingAmount;
     const totalSeats = sumBookingTicketQuantity(
-      allBookings.filter(countsTowardsGroup),
+      allBookings.filter(countsTowardsMinimum),
     );
     
     const price = Number(experience.price);
@@ -2403,7 +2428,9 @@ export class DatabaseStorage implements IStorage {
         )
       );
     
-    const current_participants = sumBookingTicketQuantity(validBookings);
+    // Test bookings do not count towards the minimum (Tim, 29 Nov), so they
+    // are not in the "N of M in" numbers either.
+    const current_participants = sumBookingTicketQuantity(validBookings.filter(countsTowardsMinimum));
     const minimum_participants = experience.minimumParticipants || 0;
     const mvg_met = current_participants >= minimum_participants;
     
@@ -6395,7 +6422,8 @@ export class DatabaseStorage implements IStorage {
           .where(and(eq(sponsorProfiles.completed, true), not(eq(sponsorProfiles.openToContact, false))))
           .limit(500)
         : Promise.resolve([]),
-      want("community")
+      // Affiliates (29 Nov) are mostly communities and creators with a following.
+      want("community") || type === "promoter"
         ? db.select({ userId: creatorProfiles.userId, displayName: creatorProfiles.displayName, profilePhoto: creatorProfiles.profilePhoto })
           .from(creatorProfiles).where(eq(creatorProfiles.completed, true)).limit(500)
         : Promise.resolve([]),
@@ -6461,6 +6489,22 @@ export class DatabaseStorage implements IStorage {
       .from(collabIdeaInvites)
       .where(eq(collabIdeaInvites.ideaId, ideaId))
       .orderBy(desc(collabIdeaInvites.createdAt));
+  }
+
+  /** The invites of several ideas at once, for the board's open-slot rule. */
+  async getCollabIdeaInvitesForIdeas(ideaIds: string[]): Promise<Map<string, CollabIdeaInvite[]>> {
+    const byIdea = new Map<string, CollabIdeaInvite[]>();
+    if (!ideaIds.length) return byIdea;
+    const rows = await db
+      .select()
+      .from(collabIdeaInvites)
+      .where(inArray(collabIdeaInvites.ideaId, ideaIds));
+    for (const row of rows) {
+      const list = byIdea.get(row.ideaId) ?? [];
+      list.push(row);
+      byIdea.set(row.ideaId, list);
+    }
+    return byIdea;
   }
 
   async getCollabIdeaInviteByToken(token: string): Promise<CollabIdeaInvite | undefined> {

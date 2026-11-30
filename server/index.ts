@@ -12,6 +12,7 @@ import { startMVGDeadlineScheduler } from "./mvg-scheduler";
 import { startPayoutScheduler } from "./payout-scheduler";
 import { startPaymentReconciler } from "./payment-reconciler";
 import { startEventReminderScheduler } from "./event-reminder-scheduler";
+import { startTripBalanceScheduler } from "./trip-balance-scheduler";
 import { startEmailJobScheduler } from "./emailJobScheduler";
 import { startIcalSyncScheduler } from "./ical-scheduler";
 import { startVenueOrderMailScheduler } from "./venueOrderMails";
@@ -116,5 +117,7 @@ app.use((req, res, next) => {
     startIcalSyncScheduler();
     // Venue order mails: daily summary, the list 24h before, late orders, cancellations
     startVenueOrderMailScheduler();
+    // Deposit trips: balance reminders (14 and 3 days before) and the saved-card charge
+    startTripBalanceScheduler();
   });
 })();

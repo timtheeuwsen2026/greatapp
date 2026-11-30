@@ -103,6 +103,9 @@ interface EnrichedBooking {
   depositAmount: string | null;
   balanceAmount: string | null;
   balanceDueDate: string | null;
+  /** Set once the saved card could not be charged: the payment link's token (29 Nov). */
+  balanceLinkToken?: string | null;
+  balanceChargeStatus?: string | null;
   totalPrice: string | null;
   ticketName: string | null;
   ticketQuantity: number | null;
@@ -718,6 +721,20 @@ function BookingDetailView({ booking, open, onClose }: { booking: EnrichedBookin
               <div className="flex items-center gap-2 text-sm text-orange-600 mt-2" data-testid="text-detail-due-date">
                 <Clock className="h-4 w-4" />
                 <span>Balance due by {formatDay(booking.balanceDueDate)}</span>
+              </div>
+            )}
+
+            {/* The saved card was declined: the same link as in the email (29 Nov). */}
+            {hasOutstandingBalance && booking.balanceChargeStatus === "failed" && booking.balanceLinkToken && (
+              <div className="mt-2 rounded-md bg-amber-50 p-3 text-sm text-amber-800" data-testid="text-detail-balance-link">
+                <p>We couldn't charge the rest to your card.</p>
+                <a
+                  href={`/api/trip-balance/pay/${booking.balanceLinkToken}`}
+                  className="font-medium underline"
+                  data-testid="link-pay-balance"
+                >
+                  Pay the remaining {formatCurrency(balanceAmount, currency)}
+                </a>
               </div>
             )}
           </div>

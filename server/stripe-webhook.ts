@@ -79,6 +79,12 @@ export async function handleStripeWebhook(event: Stripe.Event, stripe: Stripe): 
         await finalizePromotionSponsorshipSession(session);
       } else if (session.metadata?.type === 'upfront_rental') {
         await handleUpfrontRental(session);
+      } else if (session.metadata?.type === 'trip_balance' && session.metadata?.bookingId) {
+        // The payment link sent when the saved card failed (29 Nov).
+        const piId = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id ?? null;
+        if (session.payment_status === 'paid') {
+          await handleBalancePaymentSucceeded(session.metadata.bookingId, piId, session.metadata.experienceId);
+        }
       }
       break;
     }
@@ -244,7 +250,44 @@ export async function ensurePayoutScheduled(experienceId: string | null | undefi
   }
 }
 
+/**
+ * The balance of a deposit booking was paid: by the saved card, the payment
+ * link, or in the app. Recorded once; a second payment for a balance already
+ * paid, or money on a cancelled booking, is logged for a person to refund.
+ */
+async function handleBalancePaymentSucceeded(bookingId: string, piId: string | null, experienceId?: string | null): Promise<void> {
+  // Loaded when needed: it brings the Stripe client and the scheduler along.
+  const { recordTripBalancePaid } = await import("./trip-balance-scheduler");
+  const recorded = await recordTripBalancePaid(bookingId, piId);
+  if (recorded) {
+    console.log(`[Webhook] Balance paid for booking ${bookingId} (${piId})`);
+  } else {
+    const booking = await storage.getBooking(bookingId);
+    if (!booking) {
+      console.error(`[CRITICAL] [Webhook] Balance payment ${piId} names booking ${bookingId}, which does not exist - check whether it needs refunding`);
+    } else if (booking.cancelledAt || booking.status === "cancelled" || booking.status === "refunded") {
+      console.error(`[CRITICAL] [Webhook] Balance payment ${piId} landed on booking ${bookingId}, which is ${booking.status} - check whether it needs refunding`);
+    } else if (piId && booking.balancePaymentIntentId && booking.balancePaymentIntentId !== piId) {
+      console.error(`[CRITICAL] [Webhook] Second balance payment ${piId} for booking ${bookingId} (already paid by ${booking.balancePaymentIntentId}) - refund one of them`);
+    }
+  }
+  await ensurePayoutScheduled(experienceId || (await storage.getBooking(bookingId))?.experienceId);
+}
+
+function isBalanceIntent(pi: Stripe.PaymentIntent): boolean {
+  return !!pi.metadata?.bookingId
+    && (pi.metadata?.paymentType === "balance_payment" || pi.metadata?.isBalancePayment === "true");
+}
+
 async function handlePaymentIntentSucceeded(pi: Stripe.PaymentIntent): Promise<void> {
+  // A balance payment names its booking. Handled before the lookup below, so
+  // one made through the payment link (whose intent no booking row holds yet)
+  // is never mistaken for a booking to rebuild.
+  if (isBalanceIntent(pi)) {
+    await handleBalancePaymentSucceeded(pi.metadata.bookingId, pi.id, pi.metadata.experienceId);
+    return;
+  }
+
   const booking = await storage.getBookingByPaymentIntent(pi.id);
 
   if (!booking) {
@@ -357,6 +400,18 @@ async function handleSetupIntentSucceeded(si: Stripe.SetupIntent): Promise<void>
  * All modes: PaymentIntent failed. Mark booking as failed.
  */
 async function handlePaymentFailed(pi: Stripe.PaymentIntent): Promise<void> {
+  // A failed balance charge never fails the booking: the deposit still holds
+  // the place. The saved-card charge falls back to the payment link; a try on
+  // the Checkout page itself can simply be tried again there.
+  if (pi.metadata?.bookingId && (pi.metadata?.source === "saved_card" || pi.metadata?.source === "payment_link")) {
+    if (pi.metadata.source === "saved_card") {
+      const { handleSavedCardBalanceFailed } = await import("./trip-balance-scheduler");
+      await handleSavedCardBalanceFailed(pi.metadata.bookingId, pi.last_payment_error?.code || pi.last_payment_error?.message || "charge_failed");
+    }
+    console.log(`[Webhook] Balance payment ${pi.id} failed for booking ${pi.metadata.bookingId} (${pi.metadata.source})`);
+    return;
+  }
+
   const booking = await storage.getBookingByPaymentIntent(pi.id);
   if (!booking) {
     console.warn(`[Webhook] payment_failed: no booking for PI ${pi.id}`);

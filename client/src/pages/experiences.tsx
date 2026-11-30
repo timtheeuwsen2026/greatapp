@@ -1,768 +1,677 @@
-import { useState, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link, useLocation } from "wouter";
+import { ArrowLeft, Plus, Search } from "lucide-react";
 import Navigation from "@/components/navigation";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Search, MapPin, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
-import { DiscoveryExperienceCard } from "@/components/DiscoveryExperienceCard";
-import { CityMenu } from "@/components/CityMenu";
+import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
 import { useCity } from "@/hooks/useCity";
-import { ALL_CITIES, cityOfEvent, inCity, liveCityByName } from "@shared/cities";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { EventDeck, type DeckItem } from "@/components/events/EventDeck";
+import { EventRow, dayOf, eventHref, placeOf, priceLabel, priceOf, spotsLeft, toneOf } from "@/components/events/eventBits";
+import { ALL_CITIES, LIVE_CITIES, cityOfEvent, inCity, liveCityByName } from "@shared/cities";
 import { searchEvents } from "@shared/eventSearch";
-import { EVENT_CATEGORIES, categoryLabel, currentCategory } from "@shared/eventCategories";
+import { eventStartsAt } from "@shared/eventTime";
+import {
+  EVENT_CATEGORIES,
+  activitiesOf,
+  activityById,
+  currentCategory,
+  eventCategoryLabel,
+  eventMatchesActivity,
+} from "@shared/eventCategories";
 
-/** A ?city= link naming a live city (or "all") switches the site's city; anything else filters the place. */
+/**
+ * Events (/experiences), board U2f (Tim, 29 Nov).
+ *
+ * - "Happening in <city>" with a Cards | List switch. List is the default.
+ * - The category groups as chips, then the events by day.
+ * - Ideas looking for people, with "I'm in".
+ * - Other cities, and Start your own.
+ * - Typing a search turns the page into search results (board U2f, search):
+ *   All | Events | Ideas | Communities, with the quick filters.
+ *
+ * Cards shows the same events, one at a time (swipe right saves to Plan). It
+ * is built to take suggested activities later: see EventDeck.
+ */
+
+type View = "list" | "cards";
+type ResultTab = "all" | "events" | "ideas" | "communities";
+type QuickFilter = "weekend" | "near" | "free" | "open";
+
+type PublicIdea = {
+  id: string;
+  title: string;
+  city: string | null;
+  activity: string | null;
+  category: string | null;
+  estimatedStart: string | null;
+  groupSizeMax: number | null;
+  posterFirstName: string | null;
+  joinCount: number;
+  joinedByMe: boolean;
+  mine: boolean;
+  description: string | null;
+};
+
+type Community = {
+  id: string;
+  name: string;
+  description?: string | null;
+  category?: string | null;
+  isPrivate?: boolean | null;
+  memberCount?: number | null;
+};
+
+const QUICK_FILTERS: Array<{ id: QuickFilter; label: string }> = [
+  { id: "weekend", label: "This weekend" },
+  { id: "near", label: "Near me" },
+  { id: "free", label: "Free" },
+  { id: "open", label: "Anyone can join" },
+];
+
+/** A ?city= link naming a live city (or "all") switches the site's city. */
 function siteCityFromParam(value: string | null): string | null {
   if (!value) return null;
   if (value === ALL_CITIES) return ALL_CITIES;
   return liveCityByName(value)?.name ?? null;
 }
 
-// The one category list (66.46) replaces the four Great pillars as the filter.
-// An event made before reads its old category as the nearest new one.
-const pillars: Array<{ id: string; title: string }> = [
-  { id: "all", title: "All" },
-  ...EVENT_CATEGORIES.map((category) => ({ id: category.id, title: category.label })),
-];
+/** The coming Saturday and Sunday (today, when it is the weekend), as local days. */
+function weekendRange(now = new Date()): [Date, Date] {
+  const day = now.getDay(); // 0 Sunday … 6 Saturday
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  if (day !== 0 && day !== 6) start.setDate(start.getDate() + (6 - day));
+  if (day === 0) start.setDate(start.getDate() - 1);
+  const end = new Date(start);
+  end.setDate(start.getDate() + 2);
+  return [start, end];
+}
 
-const quickCategories = [
-  "Run Clubs",
-  "Yoga",
-  "Wellness",
-  "Retreats",
-  "Workshops",
-  "Matcha",
-] as const;
+function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const rad = (value: number) => (value * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(h));
+}
 
-const EXPERIENCES_PER_PAGE = 9;
+const NEAR_KM = 5;
 
-/** A chip from Home ("Fitness & Yoga") names a kind of event: any of its words will do. */
-function isCategoryLabel(query: string): boolean {
-  return query.includes("&");
+function ideaWhen(idea: PublicIdea): string {
+  if (!idea.estimatedStart) return "Date not decided yet";
+  return new Date(idea.estimatedStart).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+}
+
+function initials(name: string): string {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word.charAt(0).toUpperCase()).join("") || "?";
 }
 
 export default function Experiences() {
   const [, setLocation] = useLocation();
-  const [searchQuery, setSearchQuery] = useState(() => new URLSearchParams(window.location.search).get("search") || "");
-  // The city comes from the city button (66.24); this box narrows to a neighbourhood or place.
+  const { toast } = useToast();
+  const { isAuthenticated } = useAuth();
   const { city: siteCity, setCity: setSiteCity } = useCity();
-  const [selectedCity, setSelectedCity] = useState(() => {
-    const param = new URLSearchParams(window.location.search).get("city");
-    return param && !siteCityFromParam(param) ? param : "";
-  });
-  const [selectedPillar, setSelectedPillar] = useState(() => {
-    const category = new URLSearchParams(window.location.search).get("category");
-    return category && pillars.some((pillar) => pillar.id === category) ? category : "all";
-  });
-  const [currentPage, setCurrentPage] = useState(() => {
-    const page = Number.parseInt(new URLSearchParams(window.location.search).get("page") || "1", 10);
-    return Number.isFinite(page) && page > 0 ? page : 1;
-  });
-  
-  // Enhanced URL parameter handling with routing confirmation
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    
-    // Extract all relevant parameters
-    const searchParam = params.get('search');
-    const categoryParam = params.get('category');
-    const cityParam = params.get('city');
-    const startDateParam = params.get('startDate');
-    const endDateParam = params.get('endDate');
-    
-    // Enhanced logging for route confirmation
-    console.log("🎯 Explore View (Experiences) Page - Route accessed with parameters:", {
-      search: searchParam,
-      category: categoryParam,
-      city: cityParam,
-      startDate: startDateParam,
-      endDate: endDateParam,
-      source: searchParam ? 'Homepage Search Bar' : 'Direct Navigation'
-    });
-    
-    // Set search query from URL with confirmation
-    if (searchParam) {
-      console.log(`✅ Search routing confirmed - Query: "${searchParam}" successfully routed to Explore View`);
-      setSearchQuery(searchParam);
-    }
-    
-    // Set category from URL with validation
-    if (categoryParam) {
-      console.log("🏷️ Category parameter detected:", categoryParam);
-      if (pillars.some(pillar => pillar.id === categoryParam)) {
-        setSelectedPillar(categoryParam);
-        console.log(`✅ Category filter applied: ${categoryParam}`);
-      } else {
-        console.log("⚠️ Invalid category parameter, using default 'all':", categoryParam);
-        setSelectedPillar("all");
-      }
-    }
+  const params = useMemo(() => new URLSearchParams(window.location.search), []);
 
-    if (cityParam) {
-      const live = siteCityFromParam(cityParam);
-      if (live) setSiteCity(live);
-      else setSelectedCity(cityParam);
-    }
-    
-    // Log date parameters if present
-    if (startDateParam || endDateParam) {
-      console.log("📅 Date filters detected:", { startDate: startDateParam, endDate: endDateParam });
-    }
-    
-    // Summary routing confirmation log
-    const routingSource = searchParam ? 'Homepage Search Bar routing' : 'Direct page access';
-    console.log(`🌟 Explore View successfully loaded via ${routingSource}`);
+  const [view, setView] = useState<View>(() => (params.get("view") === "cards" ? "cards" : "list"));
+  const [searchQuery, setSearchQuery] = useState(() => params.get("search") || "");
+  const [searchOpen, setSearchOpen] = useState(() => !!params.get("search"));
+  const [group, setGroup] = useState<string>(() => currentCategory(params.get("category")) ?? "all");
+  const [activity, setActivity] = useState(() => {
+    const value = params.get("activity");
+    return value && activityById(value) ? value : "";
+  });
+  const [tab, setTab] = useState<ResultTab>("all");
+  const [filters, setFilters] = useState<Set<QuickFilter>>(new Set());
+  const [here, setHere] = useState<{ lat: number; lng: number } | null>(null);
+  const focusIdea = params.get("idea");
+
+  // A ?city= link switches the site's city, as before.
+  useEffect(() => {
+    const live = siteCityFromParam(params.get("city"));
+    if (live) setSiteCity(live);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const { data: experiences = [], isLoading, error, refetch } = useQuery({
+  // The page's state stays in the address, so Back and shared links work.
+  useEffect(() => {
+    const next = new URLSearchParams(window.location.search);
+    view === "cards" ? next.set("view", "cards") : next.delete("view");
+    searchQuery ? next.set("search", searchQuery) : next.delete("search");
+    group !== "all" ? next.set("category", group) : next.delete("category");
+    activity ? next.set("activity", activity) : next.delete("activity");
+    next.delete("city");
+    next.delete("page");
+    const query = next.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+  }, [view, searchQuery, group, activity]);
+
+  const { data: experiences = [], isLoading, error, refetch } = useQuery<any[]>({
     queryKey: ["/api/experiences?includeParticipants=true"],
     retry: 2,
     retryDelay: 1000,
   });
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    searchQuery ? params.set("search", searchQuery) : params.delete("search");
-    selectedCity ? params.set("city", selectedCity) : params.delete("city");
-    selectedPillar !== "all" ? params.set("category", selectedPillar) : params.delete("category");
-    currentPage > 1 ? params.set("page", String(currentPage)) : params.delete("page");
-    const query = params.toString();
-    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
-  }, [searchQuery, selectedCity, selectedPillar, currentPage]);
-
-  // These discovery inputs can also feed a swipe deck in a later phase.
-  // Search (Tim, bug 1): title, category, city and host only, by word stem, so
-  // "Running" finds run events and not every description that mentions running.
-  // A chip names a kind of event, so any of its words is enough.
-  const chipSearch = quickCategories.some((category) => category.toLowerCase() === searchQuery.trim().toLowerCase());
-  const filteredExperiences = Array.isArray(experiences) ? experiences.filter((experience: any) => {
-    const matchesSiteCity = inCity(cityOfEvent(experience), siteCity);
-    const matchesCity = matchesSiteCity && (!selectedCity
-      || String(experience.location || "").toLowerCase().includes(selectedCity.trim().toLowerCase()));
-    const matchesPillar = selectedPillar === "all" || currentCategory(experience.category) === selectedPillar;
-
-    return matchesCity && matchesPillar;
-  }) : [];
-
-  // Upcoming first, soonest first. Ended events only show while searching, last
-  // and greyed out under "Past events"; the plain list is what is still to come.
-  const { upcoming: upcomingExperiences, past: pastExperiences } = searchEvents(
-    filteredExperiences, searchQuery, chipSearch || isCategoryLabel(searchQuery) ? "any" : "all",
-  );
+  const cityParam = siteCity && siteCity !== ALL_CITIES ? siteCity : undefined;
+  const { data: ideas = [] } = useQuery<PublicIdea[]>({
+    queryKey: [`/api/ideas/open${cityParam ? `?city=${encodeURIComponent(cityParam)}` : ""}`],
+    retry: false,
+  });
   const searching = searchQuery.trim().length > 0;
-  const shownPast = searching ? pastExperiences.slice(0, 6) : [];
+  const { data: communities = [] } = useQuery<Community[]>({
+    queryKey: cityParam ? ["/api/community/groups", { city: cityParam }] : ["/api/community/groups"],
+    enabled: searching,
+    retry: false,
+  });
 
-  const totalPages = Math.max(1, Math.ceil(upcomingExperiences.length / EXPERIENCES_PER_PAGE));
-  const safeCurrentPage = Math.min(currentPage, totalPages);
-  const pageStart = (safeCurrentPage - 1) * EXPERIENCES_PER_PAGE;
-  const paginatedExperiences = upcomingExperiences.slice(pageStart, pageStart + EXPERIENCES_PER_PAGE);
+  const join = useMutation({
+    mutationFn: async ({ idea, on }: { idea: PublicIdea; on: boolean }) =>
+      (await apiRequest(on ? "POST" : "DELETE", `/api/ideas/${idea.id}/join`)).json(),
+    onSuccess: (_result, { on }) => {
+      queryClient.invalidateQueries({ queryKey: [`/api/ideas/open${cityParam ? `?city=${encodeURIComponent(cityParam)}` : ""}`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ideas/joined"] });
+      toast({ title: on ? "You're in" : "Removed", description: on ? "It's on your Plan. The organiser sees you're in." : "It's no longer on your Plan." });
+    },
+    onError: (err: any) => toast({ title: "Not saved", description: err?.message || "Try again.", variant: "destructive" }),
+  });
+
+  const sayImIn = (idea: PublicIdea) => {
+    if (!isAuthenticated) {
+      window.location.href = `/login?returnTo=${encodeURIComponent("/experiences")}`;
+      return;
+    }
+    join.mutate({ idea, on: !idea.joinedByMe });
+  };
+
+  const saveEvent = async (item: DeckItem): Promise<boolean> => {
+    if (!isAuthenticated) {
+      toast({ title: "Log in to save", description: "Saved events go to your Plan once you're logged in." });
+      return false;
+    }
+    try {
+      await apiRequest("POST", `/api/saved-events/${item.id}`);
+      queryClient.invalidateQueries({ queryKey: ["/api/saved-events"] });
+      toast({ title: "Saved to Plan" });
+      return true;
+    } catch {
+      toast({ title: "Not saved", description: "Try again.", variant: "destructive" });
+      return false;
+    }
+  };
+
+  const toggleFilter = (id: QuickFilter) => {
+    if (id === "near" && !filters.has("near") && !here) {
+      if (!navigator.geolocation) {
+        toast({ title: "Near me is not available", description: "This browser can't share your location." });
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          setHere({ lat: position.coords.latitude, lng: position.coords.longitude });
+          setFilters((current) => new Set(current).add("near"));
+        },
+        () => toast({ title: "Location not shared", description: "Allow location to see events near you." }),
+        { timeout: 10000, maximumAge: 5 * 60 * 1000 },
+      );
+      return;
+    }
+    setFilters((current) => {
+      const next = new Set(current);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
+
+  // ── What is shown ──────────────────────────────────────────────────────
+  const list = Array.isArray(experiences) ? experiences : [];
+  const inTheCity = list.filter((event) => inCity(cityOfEvent(event), siteCity));
+  const inTheGroup = inTheCity.filter((event) => {
+    if (activity) return eventMatchesActivity(event, activity);
+    if (group === "all") return true;
+    return (currentCategory(event.activity) ?? currentCategory(event.category)) === group;
+  });
+  const [weekendStart, weekendEnd] = weekendRange();
+  const passesFilters = (event: any) => {
+    if (filters.has("free") && priceOf(event) > 0) return false;
+    if (filters.has("open") && spotsLeft(event) === 0) return false;
+    if (filters.has("weekend")) {
+      const start = eventStartsAt(event);
+      if (!start || start < weekendStart || start >= weekendEnd) return false;
+    }
+    if (filters.has("near") && here) {
+      const lat = Number(event.latitude);
+      const lng = Number(event.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return false;
+      if (distanceKm(here, { lat, lng }) > NEAR_KM) return false;
+    }
+    return true;
+  };
+  const { upcoming } = searchEvents(inTheGroup, searchQuery, "all");
+  const shownEvents = upcoming.filter(passesFilters);
+
+  const words = searchQuery.trim().toLowerCase();
+  const ideasInGroup = (Array.isArray(ideas) ? ideas : []).filter((idea) => {
+    if (activity) return idea.activity === activity;
+    if (group === "all") return true;
+    return (currentCategory(idea.activity) ?? currentCategory(idea.category)) === group;
+  });
+  const shownIdeas = searching
+    ? ideasInGroup.filter((idea) => `${idea.title} ${idea.description ?? ""} ${eventCategoryLabel({ activity: idea.activity, category: idea.category })}`.toLowerCase().includes(words))
+    : ideasInGroup;
+  const shownCommunities = searching
+    ? (Array.isArray(communities) ? communities : [])
+      .filter((community) => !community.isPrivate)
+      .filter((community) => `${community.name} ${community.description ?? ""} ${community.category ?? ""}`.toLowerCase().includes(words))
+    : [];
+
+  // The list, by day: "Sun 22 Nov".
+  const byDay = useMemo(() => {
+    const days: Array<{ day: string; events: any[] }> = [];
+    for (const event of shownEvents) {
+      const day = dayOf(event) || "Date to be set";
+      const last = days[days.length - 1];
+      if (last && last.day === day) last.events.push(event);
+      else days.push({ day, events: [event] });
+    }
+    return days;
+  }, [shownEvents]);
+
+  const deck: DeckItem[] = shownEvents.map((event) => ({ kind: "event", id: event.id, event }));
+  const cityTitle = siteCity === ALL_CITIES ? "everywhere" : `in ${siteCity}`;
+  const otherCities = LIVE_CITIES.filter((city) => city.name !== siteCity);
+
+  const pickGroup = (id: string) => {
+    setGroup(id);
+    setActivity("");
+  };
+
+  const openSearch = () => setSearchOpen(true);
+  const clearSearch = () => {
+    setSearchQuery("");
+    setSearchOpen(false);
+    setTab("all");
+    setFilters(new Set());
+  };
+
+  // ── Pieces ─────────────────────────────────────────────────────────────
+  const groupChips = (
+    <div className="-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex min-w-max gap-2" role="group" aria-label="Categories">
+        {[{ id: "all", label: "All" }, ...EVENT_CATEGORIES].map((entry) => {
+          const active = group === entry.id && !activity;
+          return (
+            <button
+              key={entry.id}
+              type="button"
+              onClick={() => pickGroup(entry.id)}
+              aria-pressed={group === entry.id}
+              className={`shrink-0 rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors ${
+                group === entry.id
+                  ? "border-primary bg-primary text-white"
+                  : "border-gray-300 bg-white text-gray-800 hover:border-primary/50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"
+              } ${active ? "" : ""}`}
+              data-testid={`events-group-${entry.id}`}
+            >
+              {entry.label}
+            </button>
+          );
+        })}
+      </div>
+      {group !== "all" && (
+        <div className="mt-2 flex min-w-max gap-1.5" role="group" aria-label="Activities">
+          {activitiesOf(group).map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              onClick={() => setActivity(activity === entry.id ? "" : entry.id)}
+              aria-pressed={activity === entry.id}
+              className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium ${
+                activity === entry.id ? "border-primary bg-primary/10 text-primary" : "border-gray-200 bg-white text-gray-700 dark:bg-gray-900 dark:text-gray-300"
+              }`}
+              data-testid={`events-activity-${entry.id}`}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const ideaCard = (idea: PublicIdea, dashed = false) => {
+    const tone = toneOf(idea);
+    const label = eventCategoryLabel({ activity: idea.activity, category: idea.category });
+    const highlight = focusIdea === idea.id;
+    return (
+      <li
+        key={idea.id}
+        id={`idea-${idea.id}`}
+        className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-3 ${
+          dashed ? "border-2 border-dashed border-primary/30 bg-white dark:bg-gray-900" : tone.soft
+        } ${highlight ? "ring-2 ring-primary" : ""}`}
+        data-testid={`idea-row-${idea.id}`}
+      >
+        <div className="min-w-0">
+          {!dashed && <p className={`text-xs font-semibold ${tone.text}`}>Idea{label ? ` · ${label}` : ""}</p>}
+          <p className="truncate font-bold text-gray-950 dark:text-white">{idea.title}</p>
+          <p className="truncate text-xs text-gray-600 dark:text-gray-400">
+            {[
+              ideaWhen(idea),
+              idea.groupSizeMax ? `${idea.joinCount} of ${idea.groupSizeMax} in` : `${idea.joinCount} in`,
+              idea.posterFirstName,
+            ].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+        {idea.mine ? (
+          <span className="shrink-0 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-gray-600 dark:bg-gray-800">Your idea</span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => sayImIn(idea)}
+            disabled={join.isPending}
+            aria-pressed={idea.joinedByMe}
+            className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold transition-colors ${
+              idea.joinedByMe
+                ? "bg-primary text-white"
+                : dashed
+                  ? "border-2 border-primary text-primary hover:bg-primary/5"
+                  : `bg-white ${tone.text} hover:bg-white/80 dark:bg-gray-900`
+            }`}
+            data-testid={`idea-im-in-${idea.id}`}
+          >
+            {idea.joinedByMe ? "You're in ✓" : "I'm in"}
+          </button>
+        )}
+      </li>
+    );
+  };
 
   useEffect(() => {
-    if (!isLoading && currentPage > totalPages) setCurrentPage(totalPages);
-  }, [currentPage, isLoading, totalPages]);
+    if (!focusIdea) return;
+    window.requestAnimationFrame(() => document.getElementById(`idea-${focusIdea}`)?.scrollIntoView({ block: "center" }));
+  }, [focusIdea, ideas]);
 
-  const hasActiveFilters = Boolean(searchQuery || selectedCity || selectedPillar !== "all");
-  const clearFilters = () => {
-    setSearchQuery("");
-    setSelectedCity("");
-    setSelectedPillar("all");
-    setCurrentPage(1);
-  };
-
-  const scrollToResults = () => {
-    window.requestAnimationFrame(() => {
-      const destination = document.getElementById("experiences-results") || document.getElementById("discovery-filters");
-      destination?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-  };
-
-  const submitHeroSearch = () => {
-    setCurrentPage(1);
-    scrollToResults();
-  };
-
-  const selectQuickCategory = (category: string) => {
-    setSearchQuery(category);
-    setSelectedCity("");
-    setSelectedPillar("all");
-    setCurrentPage(1);
-    scrollToResults();
-  };
-
-  const goToPage = (page: number) => {
-    setCurrentPage(Math.min(Math.max(page, 1), totalPages));
-    document.getElementById("experiences-results")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
-  // Currency formatting helper - handles experience currency
-  // DATA CONTRACT: Currency must come from experience.currency - never default to USD
-  const formatCurrency = (price: number | string | undefined | null, currency?: string | null) => {
-    if (price === undefined || price === null || price === '') return 'Price TBA';
-    const numAmount = typeof price === 'string' ? parseFloat(price) : price;
-    if (Number.isNaN(numAmount)) return 'Price TBA';
-    if (numAmount === 0) return 'Free';
-    if (numAmount < 0) return 'Price TBA';
-    if (!currency) {
-      console.warn('[DataContract] Currency missing - using experience.currency is required');
-    }
-    const currencyCode = (currency || 'EUR').toUpperCase(); // Default EUR for existing data
-    const symbols: Record<string, string> = {
-      USD: '$', EUR: '€', GBP: '£', JPY: '¥', CAD: 'C$', AUD: 'A$', CHF: 'CHF '
-    };
-    const symbol = symbols[currencyCode] || currencyCode + ' ';
-    return `${symbol}${numAmount.toFixed(0)}`;
-  };
-  
-  // Helper to get display price from ticket SKUs or legacy price
-  const getDisplayPrice = (experience: any): { price: number; hasRange: boolean } => {
-    const ticketSkus = experience.ticketSkus || [];
-    
-    if (ticketSkus.length > 0) {
-      const prices = ticketSkus
-        .map((s: any) => Number(s.pricePerPerson))
-        .filter((p: number) => !Number.isNaN(p) && p >= 0);
-      if (prices.length > 0) {
-        const minPrice = Math.min(...prices);
-        const maxPrice = Math.max(...prices);
-        return { price: minPrice, hasRange: minPrice !== maxPrice };
-      }
-    }
-    
-    // Fall back to legacy pricePerPerson or price field
-    const legacyPrice = parseFloat(experience.pricePerPerson || experience.price || '0');
-    return { price: legacyPrice, hasRange: false };
-  };
-
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric'
-    });
-  };
-
-  const formatLabel = (value: string) => value
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase());
-
-  const getExperienceCity = (experience: any) => {
-    if (experience.city) return String(experience.city).trim();
-
-    const locationParts = String(experience.location || "")
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean);
-    const city = locationParts[locationParts.length - 1] || "Location TBA";
-
-    return city.replace(/^\d{3,6}\s+/, "").trim() || city;
-  };
-
-  const getCorePillar = (experience: any) => {
-    const corePillar = Array.isArray(experience.greatPillars)
-      ? experience.greatPillars.find((pillar: unknown) => Boolean(pillar))
-      : undefined;
-
-    return categoryLabel(experience.category) || formatLabel(String(corePillar || experience.category || "Experience"));
-  };
-
-  const getUrgency = (experience: any): { text: string; className: string } | null => {
-    const currentParticipants = Number(experience.currentParticipants ?? experience.participantCount ?? 0);
-    const participantsNeeded = Number(
-      experience.participantsNeeded
-      ?? Math.max(0, Number(experience.minimumParticipants || 0) - currentParticipants),
-    );
-    const isMvgPending = Boolean(experience.requireMinimumParticipants)
-      && experience.mvgStatus !== "met"
-      && !experience.mvgMet
-      && participantsNeeded > 0;
-
-    if (isMvgPending) {
-      return {
-        text: `⚡ ${participantsNeeded} more needed to confirm`,
-        className: "text-amber-700",
-      };
-    }
-
-    const spotsRemaining = Math.max(0, Number(experience.maxParticipants || 0) - currentParticipants);
-    if (spotsRemaining > 0 && spotsRemaining <= 3) {
-      return {
-        text: `🔥 Only ${spotsRemaining} spot${spotsRemaining === 1 ? "" : "s"} left`,
-        className: "text-red-700",
-      };
-    }
-
-    return null;
-  };
-
-  // Error state with comprehensive feedback
+  // ── Error and loading ──────────────────────────────────────────────────
   if (error) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
+      <div className="min-h-screen bg-slate-50 dark:bg-gray-950">
         <Navigation />
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-          <div className="text-center">
-            <div className="w-24 h-24 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-6">
-              <Search className="h-12 w-12 text-red-500" />
-            </div>
-            <h2 className="text-3xl font-bold text-gray-900 mb-4">
-              Oops! Something went wrong
-            </h2>
-            <p className="text-gray-600 mb-6 max-w-md mx-auto">
-              We're having trouble loading experiences right now. This could be due to a network issue or temporary server problem.
-            </p>
-            <div className="space-y-4">
-              <Button 
-                onClick={() => refetch()} 
-                className="btn-gradient"
-                data-testid="button-retry"
-              >
-                <Loader2 className="h-4 w-4 mr-2" />
-                Try Again
-              </Button>
-              <div className="flex gap-4 justify-center">
-                <Button 
-                  variant="outline" 
-                  onClick={() => setLocation('/ai-travel')}
-                  data-testid="button-ai-travel"
-                >
-                  Try AI Travel Planner
-                </Button>
-                <Button 
-                  variant="outline" 
-                  onClick={() => setLocation('/create-experience')}
-                  data-testid="button-create-experience"
-                >
-                  Create Experience
-                </Button>
-              </div>
-            </div>
-          </div>
+        <div className="mx-auto max-w-2xl px-4 py-16 text-center">
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Events could not load</h1>
+          <p className="mt-2 text-gray-600">Check your connection and try again.</p>
+          <Button className="mt-6 rounded-full" onClick={() => refetch()} data-testid="button-retry">Try again</Button>
         </div>
       </div>
     );
   }
 
-  // Loading state with enhanced skeleton
-  if (isLoading) {
+  // ── Search results ─────────────────────────────────────────────────────
+  if (searchOpen) {
+    const counts = { events: shownEvents.length, ideas: shownIdeas.length, communities: shownCommunities.length };
+    const all = counts.events + counts.ideas + counts.communities;
+    const show = (part: Exclude<ResultTab, "all">) => tab === "all" || tab === part;
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
+      <div className="min-h-screen bg-slate-50 dark:bg-gray-950">
         <Navigation />
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-          {/* Loading header */}
-          <div className="mb-8">
-            <div className="h-8 bg-gray-200 rounded-lg w-1/3 mb-4 animate-pulse"></div>
-            <div className="h-4 bg-gray-200 rounded w-2/3 animate-pulse"></div>
-          </div>
-          
-          {/* Loading filters */}
-          <div className="bg-white rounded-lg p-6 mb-8">
-            <div className="flex flex-col gap-4 sm:flex-row">
-              <div className="flex-1 h-10 bg-gray-200 rounded animate-pulse"></div>
-              <div className="h-10 bg-gray-200 rounded animate-pulse sm:w-48"></div>
-            </div>
-          </div>
-          
-          {/* Loading cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {[...Array(9)].map((_, i) => (
-              <Card key={i} className="animate-pulse">
-                <div className="aspect-video bg-gray-200 rounded-t-lg"></div>
-                <CardContent className="p-6">
-                  <div className="h-6 bg-gray-200 rounded mb-2"></div>
-                  <div className="h-4 bg-gray-200 rounded mb-4 w-3/4"></div>
-                  <div className="space-y-2">
-                    <div className="h-4 bg-gray-200 rounded"></div>
-                    <div className="h-4 bg-gray-200 rounded w-2/3"></div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
-      <Navigation />
-      
-      {/* Search-first hero */}
-      {/* Blue/purple gradient matching the homepage hero. This previously used the
-          old video poster image over a near-black slate-950 wash, which made the
-          search bar and its results sit on a black background. */}
-      <section className="relative isolate overflow-hidden bg-gradient-to-br from-blue-600 via-indigo-700 to-purple-800 text-white py-14 sm:py-20 lg:py-24">
-        <div className="absolute inset-0 -z-10 opacity-10 bg-pattern" />
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-          <p className="mb-3 text-sm font-semibold uppercase tracking-[0.2em] text-white/80">
-            Find your people. Try something new.
-          </p>
-          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold mb-4 tracking-tight">
-            Discover Amazing <span className="text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-orange-500">Experiences</span>
-          </h1>
-          <p className="text-base sm:text-xl text-white/90 max-w-3xl mx-auto mb-8">
-            From transformative retreats to adventure trips - find your next life-changing journey
-          </p>
-
-          <form
-            className="mx-auto flex max-w-4xl flex-col gap-3 rounded-2xl bg-white p-2 shadow-2xl shadow-black/25 sm:flex-row sm:rounded-full"
-            onSubmit={(event) => {
-              event.preventDefault();
-              submitHeroSearch();
-            }}
-            role="search"
-          >
-            <div className="relative min-w-0 flex-1">
-              <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-500" aria-hidden="true" />
-              <Input
+        <main className="mx-auto w-full max-w-2xl px-4 pb-16 pt-4" data-testid="events-search">
+          <button type="button" onClick={clearSearch} className="flex items-center gap-1 text-sm font-semibold text-primary" data-testid="events-search-back">
+            <ArrowLeft className="h-4 w-4" /> Back
+          </button>
+          <form className="mt-3" role="search" onSubmit={(event) => event.preventDefault()}>
+            <div className="flex items-center gap-2 rounded-full border-2 border-primary bg-white px-4 dark:bg-gray-900">
+              <Search className="h-4 w-4 text-gray-400" aria-hidden="true" />
+              <input
                 type="search"
-                placeholder="Search destination, activity, or category..."
+                autoFocus
                 value={searchQuery}
-                onChange={(event) => { setSearchQuery(event.target.value); setCurrentPage(1); }}
-                className="h-14 border-0 bg-transparent pl-12 pr-4 text-base text-slate-950 shadow-none placeholder:text-slate-500 focus-visible:ring-0"
-                aria-label="Search destination, activity, or category"
-                data-testid="input-hero-experience-search"
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Search events, ideas, communities"
+                className="h-12 min-w-0 flex-1 bg-transparent text-base font-semibold text-gray-950 outline-none placeholder:font-normal placeholder:text-gray-400 dark:text-white"
+                aria-label="Search events, ideas, communities"
+                data-testid="events-search-input"
               />
-            </div>
-            <Button
-              type="submit"
-              size="lg"
-              className="h-14 rounded-xl bg-primary px-8 text-base font-bold hover:bg-primary/90 sm:rounded-full"
-              data-testid="button-hero-search"
-            >
-              Search
-            </Button>
-          </form>
-
-          <div className="mx-auto mt-5 max-w-5xl overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <div className="flex min-w-max justify-start gap-2 sm:justify-center" role="group" aria-label="Popular experience categories">
-              {quickCategories.map((category) => {
-                const isActive = searchQuery.trim().toLowerCase() === category.toLowerCase();
-                return (
-                  <button
-                    key={category}
-                    type="button"
-                    onClick={() => selectQuickCategory(category)}
-                    className={`rounded-full border px-4 py-2 text-sm font-semibold backdrop-blur-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                      isActive
-                        ? "border-white bg-white text-slate-950"
-                        : "border-white/50 bg-white/10 backdrop-blur-sm text-white hover:border-white hover:bg-white/20"
-                    }`}
-                    aria-pressed={isActive}
-                    data-testid={`quick-category-${category.toLowerCase().replace(/\s+/g, "-")}`}
-                  >
-                    {category}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Filters */}
-      <section id="discovery-filters" className="bg-white border-b py-6 sm:py-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="mb-4">
-            <h2 className="text-lg font-semibold text-gray-900">Find your next experience</h2>
-            <p className="text-sm text-gray-600">Choose a city and a category to narrow the list.</p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_18rem]">
-            {/* Search */}
-            <div className="relative sm:col-span-2 lg:col-span-1">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-5 w-5" />
-              <Input
-                placeholder="Search experiences..."
-                value={searchQuery}
-                onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
-                className="h-11 pl-10"
-                aria-label="Search experiences"
-              />
-            </div>
-
-            {/* City Filter */}
-            <div className="relative w-full">
-              <MapPin className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
-              <Input
-                placeholder="Neighbourhood or place (e.g. Gràcia)"
-                value={selectedCity}
-                onChange={(event) => { setSelectedCity(event.target.value); setCurrentPage(1); }}
-                className="h-11 pl-10"
-                aria-label="Filter by neighbourhood or place"
-                data-testid="input-city-filter"
-              />
-            </div>
-          </div>
-
-          {/* Great Pillar Filter */}
-          <div className="mt-4">
-            <div className="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:overflow-visible sm:px-0">
-              <div className="flex min-w-max gap-2 sm:min-w-0 sm:flex-wrap" role="group" aria-label="Filter by category">
-                {pillars.map((pillar) => (
-                  <Button
-                    key={pillar.id}
-                    type="button"
-                    size="sm"
-                    variant={selectedPillar === pillar.id ? "default" : "outline"}
-                    className="shrink-0 rounded-full px-4"
-                    onClick={() => { setSelectedPillar(pillar.id); setCurrentPage(1); }}
-                    aria-pressed={selectedPillar === pillar.id}
-                    data-testid={`filter-pillar-${pillar.id}`}
-                  >
-                    {pillar.title}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          </div>
-          
-          {/* Enhanced Results count with better feedback */}
-          <div className="mt-4 text-sm text-gray-600">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
-                <CityMenu className="mr-2" />
-                <span className={upcomingExperiences.length === 0 ? 'text-red-600 font-medium' : ''} data-testid="text-results-count">
-                  {upcomingExperiences.length} upcoming experience{upcomingExperiences.length !== 1 ? 's' : ''} found
-                  {siteCity !== ALL_CITIES && <> in <strong className="text-gray-800">{siteCity}</strong></>}
-                </span>
-                {searchQuery && (
-                  <span> for "<strong className="text-gray-800">{searchQuery}</strong>"</span>
-                )}
-                {selectedCity && (
-                  <span> around <strong className="text-gray-800">{selectedCity}</strong></span>
-                )}
-                {selectedPillar !== "all" && (
-                  <span> for <strong className="text-gray-800">{pillars.find(pillar => pillar.id === selectedPillar)?.title}</strong></span>
-                )}
-              </div>
-              
-              {hasActiveFilters && (
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={clearFilters}
-                    className="text-blue-600 hover:text-blue-800 underline"
-                    data-testid="button-quick-clear-filters"
-                  >
-                    Clear filters
-                  </button>
-                  {upcomingExperiences.length === 0 && (
-                    <span className="text-red-600 text-xs">• No upcoming matches</span>
-                  )}
-                </div>
+              {searchQuery && (
+                <button type="button" onClick={() => setSearchQuery("")} className="text-sm font-semibold text-gray-500" data-testid="events-search-clear">
+                  Clear
+                </button>
               )}
             </div>
-          </div>
-        </div>
-      </section>
+          </form>
 
-      {/* Experiences Section */}
-      {upcomingExperiences.length > 0 && (
-        <section id="experiences-results" className="scroll-mt-4 py-12">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
-              <h2 className="text-2xl font-bold text-gray-900">Available Experiences</h2>
-              <Badge className="bg-green-100 text-green-800 border-green-200">
-                {upcomingExperiences.length} experience{upcomingExperiences.length !== 1 ? 's' : ''}
-              </Badge>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-              {paginatedExperiences.map((experience) => (
-                <DiscoveryExperienceCard key={experience.id} experience={experience} layout="grid" />
+          {searching ? (
+            <>
+              <nav className="mt-4 flex gap-5 border-b text-sm" aria-label="Results">
+                {([["all", "All", all], ["events", "Events", counts.events], ["ideas", "Ideas", counts.ideas], ["communities", "Communities", counts.communities]] as const).map(([id, label, count]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setTab(id)}
+                    aria-current={tab === id ? "page" : undefined}
+                    className={`-mb-px border-b-2 pb-2 ${tab === id ? "border-primary font-bold text-primary" : "border-transparent text-gray-600"}`}
+                    data-testid={`events-tab-${id}`}
+                  >
+                    {label} {count}
+                  </button>
+                ))}
+              </nav>
+              <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Filters">
+                {QUICK_FILTERS.map((filter) => (
+                  <button
+                    key={filter.id}
+                    type="button"
+                    onClick={() => toggleFilter(filter.id)}
+                    aria-pressed={filters.has(filter.id)}
+                    className={`rounded-full border px-4 py-1.5 text-sm ${filters.has(filter.id) ? "border-primary bg-primary text-white" : "border-gray-300 bg-white text-gray-800 dark:bg-gray-900 dark:text-gray-200"}`}
+                    data-testid={`events-filter-${filter.id}`}
+                  >
+                    {filter.label}
+                  </button>
+                ))}
+              </div>
+
+              {show("events") && shownEvents.length > 0 && (
+                <section className="mt-6">
+                  <h2 className="mb-2 text-xs font-bold uppercase tracking-widest text-gray-500">Events · Book now</h2>
+                  <ul className="space-y-3">
+                    {shownEvents.slice(0, tab === "all" ? 6 : 60).map((event) => (
+                      <EventRow
+                        key={event.id}
+                        event={event}
+                        sub={[dayOf(event), placeOf(event)].filter(Boolean).join(" · ")}
+                        action={(
+                          <Link
+                            href={eventHref(event)}
+                            className="shrink-0 rounded-xl bg-gray-950 px-3 py-2.5 text-sm font-bold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-950"
+                            data-testid={`events-book-${event.id}`}
+                          >
+                            {priceLabel(event)} · {priceOf(event) > 0 ? "Book" : "Join"}
+                          </Link>
+                        )}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {show("ideas") && shownIdeas.length > 0 && (
+                <section className="mt-6">
+                  <h2 className="mb-2 text-xs font-bold uppercase tracking-widest text-gray-500">Ideas · Say you're in</h2>
+                  <ul className="space-y-3">{shownIdeas.slice(0, tab === "all" ? 6 : 60).map((idea) => ideaCard(idea, true))}</ul>
+                </section>
+              )}
+
+              {show("communities") && shownCommunities.length > 0 && (
+                <section className="mt-6">
+                  <h2 className="mb-2 text-xs font-bold uppercase tracking-widest text-gray-500">Communities</h2>
+                  <ul className="space-y-3">
+                    {shownCommunities.slice(0, tab === "all" ? 6 : 60).map((community) => (
+                      <li key={community.id} className="flex items-center justify-between gap-3 rounded-2xl border bg-white px-4 py-3 dark:bg-gray-900" data-testid={`community-row-${community.id}`}>
+                        <span className="flex min-w-0 items-center gap-3">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-bold text-primary">{initials(community.name)}</span>
+                          <span className="min-w-0">
+                            <span className="block truncate font-bold text-gray-950 dark:text-white">{community.name}</span>
+                            <span className="block truncate text-xs text-gray-500">
+                              {[community.memberCount != null ? `${community.memberCount} members` : null, community.description].filter(Boolean).join(" · ")}
+                            </span>
+                          </span>
+                        </span>
+                        <Link href="/community-hub?tab=groups" className="shrink-0 rounded-xl border-2 border-primary px-3 py-1.5 text-sm font-bold text-primary">View</Link>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {all === 0 && !isLoading && (
+                <p className="mt-8 text-center text-gray-600" data-testid="events-search-empty">
+                  Nothing for "{searchQuery.trim()}"{siteCity !== ALL_CITIES ? ` in ${siteCity}` : ""} yet.
+                </p>
+              )}
+
+              <div className="mt-8 flex items-center justify-between gap-3 rounded-2xl bg-primary/10 px-4 py-3">
+                <p className="text-sm">
+                  <strong className="block text-gray-950 dark:text-white">Not what you wanted?</strong>
+                  <span className="text-gray-700 dark:text-gray-300">Post your own {searchQuery.trim()} idea.</span>
+                </p>
+                <Button className="shrink-0 rounded-xl" onClick={() => setLocation("/create-experience?start=idea")} data-testid="events-search-start">
+                  Start something
+                </Button>
+              </div>
+            </>
+          ) : (
+            <p className="mt-6 text-sm text-gray-500">Type what you're looking for: an activity, a place, a community.</p>
+          )}
+        </main>
+      </div>
+    );
+  }
+
+  // ── Happening in <city> ────────────────────────────────────────────────
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-gray-950">
+      <Navigation />
+      <main className="mx-auto w-full max-w-3xl px-4 pb-16 pt-5" data-testid="events-page">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-2xl font-extrabold tracking-tight text-gray-950 dark:text-white sm:text-3xl" data-testid="events-title">
+            Happening {cityTitle}
+          </h1>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={openSearch}
+              className="flex h-9 w-9 items-center justify-center rounded-full border bg-white text-gray-700 dark:bg-gray-900 dark:text-gray-200"
+              aria-label="Search"
+              data-testid="events-open-search"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+            <div className="flex rounded-full bg-gray-200/80 p-1 text-sm dark:bg-gray-800" role="group" aria-label="View">
+              {(["cards", "list"] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setView(option)}
+                  aria-pressed={view === option}
+                  className={`rounded-full px-3 py-1 font-semibold ${view === option ? "bg-white text-primary shadow-sm dark:bg-gray-950" : "text-gray-600 dark:text-gray-400"}`}
+                  data-testid={`events-view-${option}`}
+                >
+                  {option === "cards" ? "Cards" : "List"}
+                </button>
               ))}
             </div>
+          </div>
+        </div>
 
-            {totalPages > 1 && (
-              <nav className="mt-10 flex flex-col items-center gap-3" aria-label="Experiences pagination" data-testid="experiences-pagination">
-                <p className="text-sm text-gray-600">
-                  Showing {pageStart + 1}–{Math.min(pageStart + EXPERIENCES_PER_PAGE, upcomingExperiences.length)} of {upcomingExperiences.length} experiences
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => goToPage(safeCurrentPage - 1)}
-                    disabled={safeCurrentPage === 1}
-                    aria-label="Previous page"
-                    data-testid="pagination-previous"
-                  >
-                    <ChevronLeft className="h-4 w-4 sm:mr-1" />
-                    <span className="hidden sm:inline">Previous</span>
-                  </Button>
+        <div className="mt-4">{groupChips}</div>
 
-                  {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (
-                    <Button
-                      key={page}
-                      type="button"
-                      variant={safeCurrentPage === page ? "default" : "outline"}
-                      size="sm"
-                      className="min-w-9"
-                      onClick={() => goToPage(page)}
-                      aria-label={`Page ${page}`}
-                      aria-current={safeCurrentPage === page ? "page" : undefined}
-                      data-testid={`pagination-page-${page}`}
-                    >
-                      {page}
-                    </Button>
-                  ))}
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => goToPage(safeCurrentPage + 1)}
-                    disabled={safeCurrentPage === totalPages}
-                    aria-label="Next page"
-                    data-testid="pagination-next"
-                  >
-                    <span className="hidden sm:inline">Next</span>
-                    <ChevronRight className="h-4 w-4 sm:ml-1" />
-                  </Button>
+        <section className="mt-5" aria-label="Events" data-testid={view === "cards" ? "events-cards" : "events-list"}>
+          {isLoading ? (
+            <p className="text-sm text-gray-500">Loading events…</p>
+          ) : view === "cards" ? (
+            <EventDeck
+              items={deck}
+              onSave={saveEvent}
+              emptyAction={<Button className="rounded-full" onClick={() => setView("list")}>Back to the list</Button>}
+            />
+          ) : byDay.length === 0 ? (
+            <div className="rounded-2xl border border-dashed bg-white p-6 text-center dark:bg-gray-900" data-testid="events-empty">
+              <p className="font-semibold text-gray-900 dark:text-white">No events {group === "all" ? "" : "in this category "}{cityTitle} yet</p>
+              <p className="mt-1 text-sm text-gray-500">Post an idea and see who wants to join.</p>
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {byDay.map(({ day, events }) => (
+                <div key={day}>
+                  <h2 className="mb-2 text-sm font-bold text-gray-600 dark:text-gray-400">{day}</h2>
+                  <ul className="space-y-3">
+                    {events.map((event) => <EventRow key={event.id} event={event} />)}
+                  </ul>
                 </div>
-              </nav>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="mt-8" aria-labelledby="ideas-heading" data-testid="events-ideas">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 id="ideas-heading" className="text-lg font-extrabold text-gray-950 dark:text-white">Ideas looking for people</h2>
+            <button
+              type="button"
+              onClick={() => setLocation("/create-experience?start=idea")}
+              className="shrink-0 rounded-full border-2 border-primary px-3 py-1 text-sm font-bold text-primary hover:bg-primary/5"
+              data-testid="events-ideas-start"
+            >
+              + Start something
+            </button>
+          </div>
+          {shownIdeas.length === 0 ? (
+            <p className="rounded-2xl border border-dashed bg-white px-4 py-4 text-sm text-gray-500 dark:bg-gray-900">
+              No ideas {cityTitle} yet. Have one? Post it and see who's in.
+            </p>
+          ) : (
+            <ul className="space-y-2">{shownIdeas.slice(0, 8).map((idea) => ideaCard(idea))}</ul>
+          )}
+        </section>
+
+        <section className="mt-8" aria-labelledby="cities-heading">
+          <h2 id="cities-heading" className="mb-3 text-lg font-extrabold text-gray-950 dark:text-white">Other cities</h2>
+          <div className="flex flex-wrap gap-2">
+            {otherCities.map((city) => (
+              <button
+                key={city.slug}
+                type="button"
+                onClick={() => setSiteCity(city.name)}
+                className="rounded-full border bg-white px-4 py-1.5 text-sm font-semibold text-gray-800 hover:border-primary/50 dark:bg-gray-900 dark:text-gray-200"
+                data-testid={`events-city-${city.slug}`}
+              >
+                {city.name}
+              </button>
+            ))}
+            {siteCity !== ALL_CITIES && (
+              <button
+                type="button"
+                onClick={() => setSiteCity(ALL_CITIES)}
+                className="rounded-full border bg-white px-4 py-1.5 text-sm font-semibold text-gray-800 hover:border-primary/50 dark:bg-gray-900 dark:text-gray-200"
+                data-testid="events-city-all"
+              >
+                All cities
+              </button>
             )}
           </div>
         </section>
-      )}
 
-      {/* Nothing upcoming for this search: say so, and offer to post it as an idea (point 47). */}
-      {upcomingExperiences.length === 0 && searching && (
-        <section className="py-12" data-testid="search-empty">
-          <div className="mx-auto max-w-2xl px-4 text-center sm:px-6">
-            <h3 className="text-2xl font-semibold text-gray-900">
-              No upcoming events for "{searchQuery.trim()}"{siteCity !== ALL_CITIES ? ` in ${siteCity}` : ""}
-            </h3>
-            <p className="mt-2 text-gray-600">Nobody has planned it yet. Post it as an idea and see who wants to join.</p>
-            <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
-              <Button onClick={() => setLocation("/create-experience?start=idea")} className="btn-gradient" data-testid="button-post-as-idea">
-                Post it as an idea
-              </Button>
-              <Button variant="outline" onClick={clearFilters} data-testid="button-clear-filters">
-                Clear the search
-              </Button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Ended events matching the search: last, greyed out, never bookable from here. */}
-      {shownPast.length > 0 && (
-        <section className="pb-12" data-testid="search-past-events">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <h2 className="mb-4 text-lg font-semibold text-gray-500">Past events</h2>
-            <div className="grid grid-cols-1 gap-8 opacity-60 grayscale md:grid-cols-2 lg:grid-cols-3">
-              {shownPast.map((experience: any) => (
-                <DiscoveryExperienceCard key={experience.id} experience={experience} layout="grid" />
-              ))}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Enhanced No Results Section */}
-      {upcomingExperiences.length === 0 && !searching && (
-        <section className="py-16">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="text-center">
-              <div className="w-24 h-24 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-6">
-                <Search className="h-12 w-12 text-gray-400" />
-              </div>
-              
-              {hasActiveFilters ? (
-                <>
-                  <h3 className="text-2xl font-semibold text-gray-900 mb-2">
-                    No experiences found
-                    {searchQuery && ` for "${searchQuery}"`}
-                    {siteCity !== ALL_CITIES && ` in ${siteCity}`}
-                    {selectedCity && ` around ${selectedCity}`}
-                    {selectedPillar !== "all" && ` for ${pillars.find(pillar => pillar.id === selectedPillar)?.title}`}
-                  </h3>
-                  <div className="text-gray-600 mb-6 space-y-2">
-                    <p>We couldn't find any experiences matching your criteria.</p>
-                    <div className="text-sm">
-                      <p>Try:</p>
-                      <ul className="list-disc list-inside space-y-1 mt-2">
-                        <li>Using different keywords or broader search terms</li>
-                        <li>Selecting a different category</li>
-                        <li>Checking for spelling errors</li>
-                        <li>Browsing all categories</li>
-                        <li>Choosing another city, or All cities, with the city button</li>
-                      </ul>
-                    </div>
-                  </div>
-                  
-                  <div className="space-y-4">
-                    <Button 
-                      onClick={clearFilters}
-                      className="btn-gradient"
-                      data-testid="button-clear-filters"
-                    >
-                      Clear All Filters & Browse All
-                    </Button>
-                    
-                    <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                      <Button 
-                        variant="outline" 
-                        onClick={() => setLocation('/ai-travel')}
-                        data-testid="button-try-ai-travel"
-                      >
-                        Try AI Travel Planner
-                      </Button>
-                      <Button 
-                        variant="outline" 
-                        onClick={() => setLocation('/create-experience')}
-                        data-testid="button-create-your-own"
-                      >
-                        Create Your Own Experience
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <h3 className="text-2xl font-semibold text-gray-900 mb-2">
-                    No experiences available yet
-                  </h3>
-                  <p className="text-gray-600 mb-6">
-                    Be the first to create an amazing experience for our community!
-                  </p>
-                  
-                  <div className="space-y-4">
-                    <Button 
-                      onClick={() => setLocation('/create-experience')}
-                      className="btn-gradient"
-                      data-testid="button-create-first-experience"
-                    >
-                      Create the First Experience
-                    </Button>
-                    
-                    <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                      <Button 
-                        variant="outline" 
-                        onClick={() => setLocation('/ai-travel')}
-                        data-testid="button-explore-ai-travel"
-                      >
-                        Explore AI Travel Planner
-                      </Button>
-                      <Button 
-                        variant="outline" 
-                        onClick={() => setLocation('/creator/profile-setup')}
-                        data-testid="button-become-creator"
-                      >
-                        Become a Creator
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
+        <div className="mt-10 flex justify-center">
+          <Button
+            className="h-12 rounded-full px-7 text-base font-bold"
+            onClick={() => setLocation("/create-experience")}
+            data-testid="events-start-your-own"
+          >
+            <Plus className="mr-1.5 h-5 w-5" /> Start your own
+          </Button>
+        </div>
+      </main>
     </div>
   );
 }

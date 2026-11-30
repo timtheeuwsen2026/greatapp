@@ -32,7 +32,7 @@ export default function CollabInvitePage() {
   const [, navigate] = useLocation();
   const { isAuthenticated } = useAuth();
 
-  const { data, isLoading, isError } = useQuery<{
+  const { data, isLoading, isError, refetch } = useQuery<{
     invite: { id: string; partnerType: string; status: string; email: string | null };
     idea: {
       id: string;
@@ -78,6 +78,25 @@ export default function CollabInvitePage() {
     },
   });
 
+  // Saying no opens the slot to others straight away (Tim, 29 Nov).
+  const decline = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/collab/invites/${token}/decline`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Invite declined", description: "Thanks for letting them know." });
+      refetch();
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Could not decline that",
+        description: error?.message || "Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-gray-50">
@@ -113,6 +132,7 @@ export default function CollabInvitePage() {
 
   const { invite, idea, posterName } = data;
   const alreadyAccepted = invite.status === "accepted";
+  const declined = invite.status === "declined";
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -207,20 +227,35 @@ export default function CollabInvitePage() {
               <p className="mt-5 text-sm text-gray-600" data-testid="text-collab-invite-accepted">
                 You've already accepted this one — it's on your Partner Home.
               </p>
+            ) : declined ? (
+              <p className="mt-5 text-sm text-gray-600" data-testid="text-collab-invite-declined">
+                You declined this one. The organiser can now offer it to others.
+              </p>
             ) : idea.status !== "open" ? (
               <p className="mt-5 text-sm text-gray-600">
                 This idea is no longer open. It may already have found its match.
               </p>
             ) : isAuthenticated ? (
-              <Button
-                className="mt-5 w-full"
-                disabled={accept.isPending}
-                onClick={() => accept.mutate()}
-                data-testid="button-accept-collab-invite"
-              >
-                {accept.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                I'm in — let's talk
-              </Button>
+              <>
+                <Button
+                  className="mt-5 w-full"
+                  disabled={accept.isPending}
+                  onClick={() => accept.mutate()}
+                  data-testid="button-accept-collab-invite"
+                >
+                  {accept.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  I'm in — let's talk
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="mt-2 w-full"
+                  disabled={decline.isPending}
+                  onClick={() => decline.mutate()}
+                  data-testid="button-decline-collab-invite"
+                >
+                  No thanks
+                </Button>
+              </>
             ) : (
               <div className="mt-5">
                 <Button

@@ -211,6 +211,10 @@ export default function PostCollabIdeaModal({
     estimatedStart: form.estimatedStart || null,
     estimatedEnd: form.estimatedEnd || null,
     photoUrl: form.photoUrl || null,
+    // Slots invited to someone specific stay out of the match emails until
+    // that partner answers (Tim, 29 Nov).
+    directInviteTypes: seekingTypes.filter((typeId) => modeFor(typeId).direct
+      && (sourceFor(typeId) === "platform" ? !!invitePicks[typeId]?.id : !!inviteEmails[typeId])),
   });
 
   /**

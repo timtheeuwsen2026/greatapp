@@ -85,7 +85,7 @@ export function resolvePartnerAccess(input: PartnerAccessInput): PartnerAccess {
         onboardingHref: "/creator/profile-setup",
         title: "Finish your creator profile first",
         message:
-          "The builder, the revenue calculator and the Partners tab open once your profile "
+          "The builder, the revenue calculator and Deals open once your profile "
           + "is complete and approved. It takes a couple of minutes.",
       };
     }
@@ -126,7 +126,7 @@ export function resolvePartnerAccess(input: PartnerAccessInput): PartnerAccess {
       onboardingHref: "/venues/new",
       title: "List your space first",
       message:
-        "Deal types, the Partners tab and matching open once your space is listed and "
+        "Deal types, Deals and matching open once your space is listed and "
         + "approved. Start with what kind of space you're listing.",
     };
   }

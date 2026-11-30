@@ -9,7 +9,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
-import AddressAutocomplete from "@/components/AddressAutocomplete";
+import ActivityPicker from "@/components/ActivityPicker";
+import { categoryLabel, isActivity } from "@shared/eventCategories";
+import PlaceFinder from "@/components/PlaceFinder";
 import DayPickerField from "@/components/CreateFlow/DayPickerField";
 import { CollabDirectInvite } from "@/components/PostCollabIdeaModal";
 import { SharedPhotoUpload, PhotoPreview } from "@/components/SharedPhotoUpload";
@@ -19,10 +21,10 @@ import {
   IDEA_INTERESTS,
   IDEA_INTERESTS_MAX,
   IDEA_INTEREST_OTHER_MAX,
-  IDEA_LEVELS,
   IDEA_LINE_MAX,
   IDEA_NEEDS,
   IDEA_NOTE_MAX,
+  IDEA_REPEATS,
   IDEA_TITLE_MAX,
   PEOPLE_EARN_OPTIONS,
   SLOT_TEXT_MAX,
@@ -75,7 +77,7 @@ function stepsFor(needs: IdeaNeedId[] | null): StepId[] {
 
 const EYEBROW: Record<string, string> = {
   basics: "Create experience",
-  audience: "Details",
+  audience: "Activity",
   needs: "Partners",
   review: "Review",
 };
@@ -85,6 +87,7 @@ const NEED_SCREEN: Record<IdeaNeedId, { heading: string; sub: string }> = {
   community: { heading: "Bring people", sub: "A community, a run club or your own followers." },
   sponsor: { heading: "Find a sponsor", sub: "What would help, and what they get back." },
   service_provider: { heading: "Find a service provider", sub: "A photographer, a DJ, a coach." },
+  promoter: { heading: "Find people who promote it", sub: "Affiliates share your link and earn on every ticket they sell." },
 };
 
 const DATE_MODES: Array<{ id: ConceptDateMode; label: string }> = [
@@ -99,7 +102,7 @@ const DAY_PREFERENCES: Array<{ id: ConceptDayPreference; label: string }> = [
   { id: "any", label: "Any day" },
 ];
 
-type GreatVenue = { id: string; name: string; city?: string | null; location?: string | null };
+type GreatVenue = { id: string; name: string; city?: string | null; location?: string | null; latitude?: string | number | null; longitude?: string | number | null };
 
 function Chip({
   selected, onClick, children, testId, hint,
@@ -249,6 +252,11 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
     patch({ needs: order });
   };
 
+  // Picks from the 8 interests of 66.46 in an idea saved before (not activities, not "Something else").
+  const legacyInterests = input.interests.filter((id) => id !== "other" && !isActivity(id));
+  const legacyInterestLabel = (id: string) =>
+    IDEA_INTERESTS.find((entry) => entry.id === id)?.label ?? categoryLabel(id) ?? id;
+
   const toggleInterest = (id: IdeaInput["interests"][number]) => {
     const current = input.interests;
     if (current.includes(id)) {
@@ -273,13 +281,21 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
     retry: false,
   });
 
+  // Venues on Great in the place's city first (board BuildWhere): the place
+  // stays the creator's own pin until a venue is linked.
   const placeText = input.place.trim().toLowerCase();
+  const placeCityText = (input.placeCity ?? "").trim().toLowerCase();
   const venueMatches = useMemo(() => {
     if (input.linkedVenueId || placeText.length < 2) return [];
     return (venues ?? [])
-      .filter((venue) => `${venue.name} ${venue.city ?? ""}`.toLowerCase().includes(placeText))
+      .filter((venue) => {
+        const name = `${venue.name} ${venue.city ?? ""}`.toLowerCase();
+        return placeText.includes(String(venue.name ?? "").toLowerCase())
+          || name.includes(placeText)
+          || (!!placeCityText && String(venue.city ?? "").toLowerCase() === placeCityText);
+      })
       .slice(0, 4);
-  }, [venues, placeText, input.linkedVenueId]);
+  }, [venues, placeText, placeCityText, input.linkedVenueId]);
   const linkedVenue = input.linkedVenueId
     ? (venues ?? []).find((venue) => venue.id === input.linkedVenueId)
     : undefined;
@@ -300,8 +316,8 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
    * An invite that already exists is never sent again; a posting that already
    * exists is updated, not duplicated. Returns the answers with what came back.
    */
-  const sendSlots = async (id: string, answers: IdeaInput) => {
-    const payload = buildCollabIdeaPayload(answers, id);
+  const sendSlots = async (id: string, answers: IdeaInput, options: { openToPeople?: boolean } = {}) => {
+    const payload = buildCollabIdeaPayload(answers, id, options);
     let collabIdeaId = answers.collabIdeaId;
     let invited = 0;
     let failedInvites = 0;
@@ -434,6 +450,36 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
     }
   };
 
+  /**
+   * "Post idea" (Tim, 29 Nov): the idea goes on Events under "Ideas looking for
+   * people", and on the Collab board for every partner still needed. The
+   * organiser lands on Plan, where it is listed with who's in.
+   */
+  const onPostIdea = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const id = await saveDraft();
+      setDraftId(id);
+      const sent = await sendSlots(id, input, { openToPeople: true });
+      setInput(sent.answers);
+      await saveDraft(sent.answers);
+      const parts = [
+        "People can now say I'm in on Events.",
+        sent.listed ? "Partners see it on the Collab board." : null,
+        sent.invited > 0 ? `${sent.invited} ${sent.invited === 1 ? "invite" : "invites"} created.` : null,
+        sent.failedInvites > 0 ? `${sent.failedInvites} ${sent.failedInvites === 1 ? "invite" : "invites"} could not be created. Open the idea and send again.` : null,
+      ].filter(Boolean);
+      toast({ title: "Idea posted", description: parts.join(" ") });
+      navigate("/plan", { replace: true });
+    } catch (error) {
+      failSave(error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const onSaveAsDraft = async () => {
     if (saving) return;
     setSaving(true);
@@ -460,11 +506,9 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
   };
 
   const slot = currentNeed ? (input.slots[currentNeed] ?? emptySlot(currentNeed)) : null;
-  const toPost = needsToPost(input);
   const concept = buildConcept(input);
-  const continueLabel = stepId === "review"
-    ? (toPost.length > 0 ? "Send and keep building" : "Keep building")
-    : "Continue";
+  // The last page (Tim, 29 Nov): Post idea first, building the full event second.
+  const continueLabel = stepId === "review" ? "Build the full event now" : "Continue";
 
   if (!loaded) {
     return (
@@ -481,7 +525,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          void onContinue();
+          void (stepId === "review" ? onPostIdea() : onContinue());
         }}
         className="mx-auto flex min-h-screen w-full max-w-xl flex-col px-5 pb-6 pt-5 sm:px-8"
       >
@@ -695,17 +739,41 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                 )}
               </div>
 
+              {/* Repeat (Tim, 29 Nov). */}
+              <div>
+                <p className="text-base font-semibold">Repeat</p>
+                <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Repeat">
+                  {IDEA_REPEATS.map((option) => (
+                    <Chip
+                      key={option.id}
+                      selected={input.repeat === option.id}
+                      onClick={() => patch({ repeat: option.id })}
+                      testId={`idea-repeat-${option.id}`}
+                    >
+                      {option.label}
+                    </Chip>
+                  ))}
+                </div>
+              </div>
+
               <div>
                 <Label htmlFor="idea-place" className="text-base font-semibold">Where?</Label>
-                <div className="mt-2">
-                  <AddressAutocomplete
-                    id="idea-place"
-                    value={input.place}
-                    placeholder="Search a place or area"
-                    className="h-12 rounded-xl text-base"
-                    // Typing again means the place is no longer the venue that was picked.
-                    onChange={(value) => patch({ place: value, linkedVenueId: null })}
-                    data-testid="idea-place"
+                {/* Any place on the map (Tim, 27 Nov, point 1; board U5b): search
+                    OpenStreetMap or drop a pin. The city comes from the place. */}
+                <div className="mt-2" id="idea-place">
+                  <PlaceFinder
+                    value={input.place ? { label: input.place, city: input.placeCity, lat: input.placeLat, lng: input.placeLng } : null}
+                    cityHint={input.placeCity}
+                    placeholder="Search a place, a park, an address"
+                    // A new place means it is no longer the venue that was picked.
+                    onChange={(place) => patch({
+                      place: place?.label ?? "",
+                      placeCity: place?.city ?? null,
+                      placeLat: place?.lat ?? null,
+                      placeLng: place?.lng ?? null,
+                      linkedVenueId: null,
+                    })}
+                    testIdPrefix="idea-place"
                   />
                 </div>
                 <FieldError message={errors.place} testId="idea-error-place" />
@@ -741,6 +809,9 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                               onClick={() =>
                                 patch({
                                   place: [venue.name, venue.city].filter(Boolean).join(", "),
+                                  placeCity: venue.city ?? null,
+                                  placeLat: Number.isFinite(Number(venue.latitude)) && venue.latitude != null ? Number(venue.latitude) : null,
+                                  placeLng: Number.isFinite(Number(venue.longitude)) && venue.longitude != null ? Number(venue.longitude) : null,
                                   linkedVenueId: venue.id,
                                 })
                               }
@@ -768,25 +839,52 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
             <section aria-labelledby="idea-audience-heading" className="space-y-7">
               <div>
                 <h1 id="idea-audience-heading" className="text-4xl font-extrabold leading-tight tracking-tight text-gray-950">
-                  Who is it for?
+                  What do you want to do?
                 </h1>
-                <p className="mt-3 text-lg text-gray-600">Partners use this to see if your idea fits them.</p>
+                <p className="mt-3 text-lg text-gray-600">Pick the activity and how many people.</p>
               </div>
 
               <div>
-                <p className="text-base font-semibold">Interests <span className="font-normal text-gray-500">(pick 1 to {IDEA_INTERESTS_MAX})</span></p>
-                <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Interests">
-                  {IDEA_INTERESTS.map((interest) => (
-                    <Chip
-                      key={interest.id}
-                      selected={input.interests.includes(interest.id)}
-                      onClick={() => toggleInterest(interest.id)}
-                      hint={interest.hint}
-                      testId={`idea-interest-${interest.id}`}
-                    >
-                      {interest.label}
-                    </Chip>
-                  ))}
+                <p className="text-base font-semibold">What kind of activity? <span className="font-normal text-gray-500">(pick 1 to {IDEA_INTERESTS_MAX})</span></p>
+                <p className="mt-1 text-sm text-gray-500">Pick a group, then the activity. The first one is the label on your event.</p>
+                {/* The same 7 groups and ~60 activities as the builder, cards,
+                    Events filter and search (Tim, 27 Nov, board A1). */}
+                {/* Picks from the old list of 8 (an idea saved before) stay
+                    visible and removable; they still count towards the 3. */}
+                {legacyInterests.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="idea-legacy-interests">
+                    <span className="text-xs text-gray-500">From before:</span>
+                    {legacyInterests.map((id) => (
+                      <Chip
+                        key={id}
+                        selected
+                        onClick={() => patch({ interests: input.interests.filter((entry) => entry !== id) })}
+                        testId={`idea-legacy-interest-${id}`}
+                      >
+                        {legacyInterestLabel(id)} ×
+                      </Chip>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-3">
+                  <ActivityPicker
+                    value={input.interests.filter((id) => isActivity(id))}
+                    max={IDEA_INTERESTS_MAX - (input.interests.length - input.interests.filter((id) => isActivity(id)).length)}
+                    onChange={(next) => {
+                      setErrors((existing) => ({ ...existing, interests: undefined }));
+                      patch({ interests: [...next, ...input.interests.filter((id) => !isActivity(id))] });
+                    }}
+                    testIdPrefix="idea-interest"
+                  />
+                </div>
+                <div className="mt-3">
+                  <Chip
+                    selected={input.interests.includes("other")}
+                    onClick={() => toggleInterest("other")}
+                    testId="idea-interest-other-toggle"
+                  >
+                    Something else
+                  </Chip>
                 </div>
                 <FieldError message={errors.interests} testId="idea-error-interests" />
                 {input.interests.includes("other") && (
@@ -804,52 +902,38 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                     <FieldError message={errors.interestOther} testId="idea-error-interest-other" />
                   </div>
                 )}
-                <p className="mt-2 text-sm text-gray-500">The exact activity goes in the title and description.</p>
-              </div>
-
-              <div>
-                <p className="text-base font-semibold">Level</p>
-                <div className="mt-2 grid grid-cols-3 rounded-xl bg-gray-200/70 p-1" role="group" aria-label="Level">
-                  {IDEA_LEVELS.map((level) => (
-                    <button
-                      key={level.id}
-                      type="button"
-                      aria-pressed={input.level === level.id}
-                      onClick={() => patch({ level: level.id })}
-                      className={cn(
-                        "rounded-lg py-2.5 text-sm font-medium transition-colors",
-                        input.level === level.id ? "bg-white text-primary shadow-sm" : "text-gray-600 hover:text-gray-900",
-                      )}
-                      data-testid={`idea-level-${level.id}`}
-                    >
-                      {level.label}
-                    </button>
-                  ))}
-                </div>
               </div>
 
               <div>
                 <p className="text-base font-semibold">How many people?</p>
-                <div className="mt-2 flex items-center gap-3">
-                  <Input
-                    inputMode="numeric"
-                    aria-label="Smallest group"
-                    value={String(input.groupSizeMin ?? "")}
-                    onChange={(event) => patch({ groupSizeMin: event.target.value })}
-                    className="h-12 rounded-xl text-base"
-                    aria-invalid={!!errors.groupSizeMin || undefined}
-                    data-testid="idea-group-min"
-                  />
-                  <span className="text-gray-600">to</span>
-                  <Input
-                    inputMode="numeric"
-                    aria-label="Biggest group"
-                    value={String(input.groupSizeMax ?? "")}
-                    onChange={(event) => patch({ groupSizeMax: event.target.value })}
-                    className="h-12 rounded-xl text-base"
-                    aria-invalid={!!errors.groupSizeMax || undefined}
-                    data-testid="idea-group-max"
-                  />
+                {/* Minimum and Maximum, with their labels (Tim, 29 Nov: the boxes were empty). */}
+                <div className="mt-2 grid grid-cols-2 gap-3">
+                  <div>
+                    <Label htmlFor="idea-group-min" className="text-sm text-gray-600">Minimum</Label>
+                    <Input
+                      id="idea-group-min"
+                      inputMode="numeric"
+                      placeholder="e.g. 6"
+                      value={String(input.groupSizeMin ?? "")}
+                      onChange={(event) => patch({ groupSizeMin: event.target.value })}
+                      className="mt-1 h-12 rounded-xl text-base"
+                      aria-invalid={!!errors.groupSizeMin || undefined}
+                      data-testid="idea-group-min"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="idea-group-max" className="text-sm text-gray-600">Maximum</Label>
+                    <Input
+                      id="idea-group-max"
+                      inputMode="numeric"
+                      placeholder="e.g. 20"
+                      value={String(input.groupSizeMax ?? "")}
+                      onChange={(event) => patch({ groupSizeMax: event.target.value })}
+                      className="mt-1 h-12 rounded-xl text-base"
+                      aria-invalid={!!errors.groupSizeMax || undefined}
+                      data-testid="idea-group-max"
+                    />
+                  </div>
                 </div>
                 <FieldError message={errors.groupSizeMin} testId="idea-error-group-min" />
                 <FieldError message={errors.groupSizeMax} testId="idea-error-group-max" />
@@ -1023,6 +1107,27 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                 </>
               )}
 
+              {currentNeed === "promoter" && (
+                <div>
+                  <Label htmlFor="idea-promoter-pct" className="text-base font-semibold">
+                    What they earn per ticket
+                  </Label>
+                  <div className="mt-2 flex items-center gap-2">
+                    <Input
+                      id="idea-promoter-pct"
+                      inputMode="decimal"
+                      value={slot.commissionPct ?? ""}
+                      onChange={(event) => patchSlot("promoter", { commissionPct: event.target.value as unknown as number })}
+                      className="h-12 w-28 rounded-xl text-base"
+                      data-testid="idea-promoter-pct"
+                    />
+                    <span className="text-base text-gray-700">%</span>
+                  </div>
+                  <FieldError message={slotErrors.commissionPct} testId="idea-error-promoter-pct" />
+                  <p className="mt-1.5 text-sm text-gray-500">Of each ticket sold through their link. It comes out of your share.</p>
+                </div>
+              )}
+
               {currentNeed === "sponsor" && (
                 <>
                   <div>
@@ -1169,10 +1274,32 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                   Check your idea
                 </h1>
                 <p className="mt-3 text-lg text-gray-600">
-                  {toPost.length > 0
-                    ? "We post it and send the invites, then you keep building."
-                    : "Next you build the event. Everything here is already filled in."}
+                  Post it and see who's in, or build the full event now. Nothing is lost either way.
                 </p>
+              </div>
+
+              {/* The cover image, at the top of the last page (Tim, 27 Nov,
+                  point 1): it was at the very bottom, under "Anything else?". */}
+              <div data-testid="idea-review-photo">
+                <p className="text-base font-semibold">Cover photo <span className="font-normal text-gray-500">(optional)</span></p>
+                <p className="text-sm text-gray-500">It shows on the Collab board and becomes your event's cover.</p>
+                <div className="mt-2">
+                  {input.photoUrl ? (
+                    <PhotoPreview src={input.photoUrl} alt="" onRemove={() => patch({ photoUrl: "" })} className="h-48" />
+                  ) : (
+                    <SharedPhotoUpload
+                      onUploadComplete={(url) => patch({ photoUrl: absoluteUrl(url) })}
+                      maxFileSize={10 * 1024 * 1024}
+                      multiple={false}
+                      className="min-h-[140px]"
+                    >
+                      <div className="p-6 text-center text-sm text-gray-500">
+                        <ImageIcon className="mx-auto mb-2 h-8 w-8 text-gray-400" />
+                        Add a photo. A wide one works best.
+                      </div>
+                    </SharedPhotoUpload>
+                  )}
+                </div>
               </div>
 
               <div className="divide-y rounded-2xl border bg-white" data-testid="idea-review-summary">
@@ -1187,7 +1314,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                     {input.place.trim() ? ` · ${input.place.trim()}` : ""}
                   </span>
                 </ReviewRow>
-                <ReviewRow label="For" onEdit={() => goTo("audience")} testId="idea-review-for">
+                <ReviewRow label="Activity" onEdit={() => goTo("audience")} testId="idea-review-for">
                   {describeIdeaFor(concept) ?? "Not said"}
                 </ReviewRow>
                 <ReviewRow label="Looking for" onEdit={() => goTo("needs")} testId="idea-review-needs">
@@ -1217,26 +1344,6 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                 />
               </div>
 
-              <div>
-                <p className="text-base font-semibold">Photo <span className="font-normal text-gray-500">(optional)</span></p>
-                <div className="mt-2">
-                  {input.photoUrl ? (
-                    <PhotoPreview src={input.photoUrl} alt="" onRemove={() => patch({ photoUrl: "" })} className="h-40" />
-                  ) : (
-                    <SharedPhotoUpload
-                      onUploadComplete={(url) => patch({ photoUrl: absoluteUrl(url) })}
-                      maxFileSize={10 * 1024 * 1024}
-                      multiple={false}
-                      className="min-h-[120px]"
-                    >
-                      <div className="p-6 text-center text-sm text-gray-500">
-                        <ImageIcon className="mx-auto mb-2 h-8 w-8 text-gray-400" />
-                        Add a photo. It becomes your event's cover.
-                      </div>
-                    </SharedPhotoUpload>
-                  )}
-                </div>
-              </div>
             </section>
           )}
         </div>
@@ -1245,7 +1352,18 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
           <p role="alert" className="mt-4 text-sm text-red-600" data-testid="idea-save-error">{saveError}</p>
         )}
 
-        <div className="mt-6 flex gap-3">
+        {stepId === "review" && (
+          <Button
+            type="submit"
+            disabled={saving}
+            className="mt-6 h-14 w-full rounded-2xl text-base font-semibold"
+            data-testid="idea-post"
+          >
+            {saving ? "Saving…" : "Post idea"}
+          </Button>
+        )}
+
+        <div className={cn("flex gap-3", stepId === "review" ? "mt-3" : "mt-6")}>
           {stepIndex > 0 && (
             <Button
               type="button"
@@ -1259,7 +1377,9 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
             </Button>
           )}
           <Button
-            type="submit"
+            type={stepId === "review" ? "button" : "submit"}
+            variant={stepId === "review" ? "outline" : "default"}
+            onClick={stepId === "review" ? () => void onContinue() : undefined}
             disabled={saving}
             className={cn("h-14 rounded-2xl text-base font-semibold", stepIndex > 0 ? "flex-[2]" : "w-full")}
             data-testid="idea-continue"
@@ -1318,7 +1438,7 @@ function describeSlot(need: IdeaNeedId, slot: IdeaSlot | undefined): string {
     need === "venue" && slot.dealPreferences.length
       ? slot.dealPreferences.map((id) => COLLAB_DEAL_PREFERENCES.find((deal) => deal.id === id)?.label ?? id).join(", ")
       : null,
-    need === "community" ? describePeopleEarn(slot) : null,
+    need === "community" || need === "promoter" ? describePeopleEarn(slot) : null,
     need === "sponsor" ? slot.need : null,
     need === "sponsor" && slot.giveBack ? `you give back: ${slot.giveBack}` : null,
     need === "service_provider" ? slot.service : null,

@@ -4794,3 +4794,6 @@ export const userNotices = pgTable(
 
 export type UserNotice = typeof userNotices.$inferSelect;
 export type InsertUserNotice = typeof userNotices.$inferInsert;
+
+// Phones with the app, for personal notifications (shared/pushTokens.ts).
+export * from "./pushTokens";

@@ -55,6 +55,7 @@ import AdminTutorialVideos from "@/components/AdminTutorialVideos";
 import AdminFailedPayouts from "@/components/AdminFailedPayouts";
 import AdminDrafts from "@/components/AdminDrafts";
 import AdminStarterIdeas from "@/components/AdminStarterIdeas";
+import AdminPushNotifications from "@/components/AdminPushNotifications";
 import AdminPaymentDifferences from "@/components/AdminPaymentDifferences";
 import AdminPayoutOverview from "@/components/AdminPayoutOverview";
 import { CityMenu } from "@/components/CityMenu";
@@ -831,7 +832,12 @@ export default function AdminDashboard() {
             <TabsTrigger value="venue-offers">Venue Offers</TabsTrigger>
             <TabsTrigger value="venue-calendars">Venue Calendars</TabsTrigger>
             <TabsTrigger value="content">Content</TabsTrigger>
+            <TabsTrigger value="notifications" data-testid="tab-admin-notifications">Notifications</TabsTrigger>
           </TabsList>
+
+          <TabsContent value="notifications" className="space-y-6">
+            <AdminPushNotifications />
+          </TabsContent>
 
           <TabsContent value="experiences" className="space-y-6">
             <div className="flex justify-between items-center">

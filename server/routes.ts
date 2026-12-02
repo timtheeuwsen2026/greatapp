@@ -36,6 +36,7 @@ import { registerAccountDeletionRoutes } from "./accountDeletion";
 import { registerActivityFeedRoutes } from "./activityFeed";
 import { registerProfileAndSlotRoutes } from "./profilesAndSlots";
 import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
+import { registerPushRoutes } from "./pushRoutes";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
 import { dealRooms, dealRoomMessages, dealRoomReads } from "@shared/schema";
 import type { Booking, CreatorProfile, Experience } from "@shared/schema";
@@ -2316,6 +2317,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerAccountDeletionRoutes(app);
   registerActivityFeedRoutes(app, db);
   registerProfileAndSlotRoutes(app);
+  registerPushRoutes(app, { isAdmin: checkIsAdmin });
 
   app.get('/email-assets/email_logo.png', (_req, res) => {
     const sourceLogoPath = path.resolve(process.cwd(), 'client', 'public', 'assets', 'email_logo.png');

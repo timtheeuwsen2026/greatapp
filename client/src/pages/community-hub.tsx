@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import Navigation from "@/components/navigation";
+import { ReportBlockMenu } from "@/components/ReportBlockMenu";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -679,6 +680,15 @@ export default function CommunityHub() {
                                   <span className="text-xs text-gray-500">
                                     {new Date(message.createdAt).toLocaleTimeString()}
                                   </span>
+                                  {isAuthenticated && message.userId !== user?.id && (
+                                    <ReportBlockMenu
+                                      targetType="group_message"
+                                      targetId={message.id}
+                                      userId={message.userId}
+                                      userName={message.user?.firstName}
+                                      className="ml-auto text-gray-500"
+                                    />
+                                  )}
                                 </div>
                                 <p className="text-sm text-gray-700 mt-1">{message.content}</p>
                               </div>

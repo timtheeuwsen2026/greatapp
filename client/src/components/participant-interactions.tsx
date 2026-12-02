@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { ChatTeaser } from "@/components/ChatTeaser";
+import { ReportBlockMenu } from "@/components/ReportBlockMenu";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -347,6 +348,15 @@ export function ParticipantInteractions({ experienceId, isCreator = false }: Par
                               <Bell className="h-3 w-3 mr-1" />
                               Announcement
                             </Badge>
+                          )}
+                          {message.userId !== user?.id && (
+                            <ReportBlockMenu
+                              targetType="event_message"
+                              targetId={message.id}
+                              userId={message.userId}
+                              userName={message.user?.firstName}
+                              className="ml-auto text-gray-500"
+                            />
                           )}
                         </div>
                         <p className="text-sm text-gray-700 mt-1">{message.message}</p>

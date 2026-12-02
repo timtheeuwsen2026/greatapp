@@ -1,6 +1,9 @@
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Lightbulb } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
+import { isAdminUser } from "@/lib/authUtils";
+import { canHostEvents } from "@shared/partnerAccess";
 
 /**
  * One row of Collab Ideas on the homepage.
@@ -26,8 +29,13 @@ export default function CollabIdeasStrip({ city }: { city?: string | null } = {}
     retry: false,
   });
 
+  // Participants do not see the Collab board (Tim, 2 Dec). A signed-out
+  // visitor still does: they are often the venue owner an idea is looking for.
+  const { user } = useAuth();
+  const hiddenForParticipant = !!user && !canHostEvents({ role: user.role, isAdmin: isAdminUser(user) });
+
   const count = Number(data?.openCount || 0);
-  if (count <= 0) return null;
+  if (count <= 0 || hiddenForParticipant) return null;
 
   return (
     <section id="collab-ideas-strip" data-testid="collab-ideas-strip">

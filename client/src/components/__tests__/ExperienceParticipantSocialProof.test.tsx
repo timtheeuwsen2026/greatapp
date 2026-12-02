@@ -64,4 +64,36 @@ describe("ExperienceParticipantSocialProof", () => {
     expect(screen.getByText("2 joined").textContent).toBe("2 joined");
     expect(screen.queryAllByTestId("open-avatar-placeholder")).toHaveLength(0);
   });
+
+  // Tim, 2 Dec: "1/5 joined" beside two avatars. Faces plus "+N" always add up
+  // to the number.
+  it("never shows more faces than the joined count", () => {
+    render(
+      <ExperienceParticipantSocialProof
+        joinedCount={1}
+        participants={[
+          { avatarUrl: "https://example.com/tim.jpg", firstName: "Tim", displayName: null },
+          { avatarUrl: "https://example.com/ana.jpg", firstName: "Ana", displayName: null },
+        ]}
+      />,
+    );
+
+    expect(screen.getByAltText("Tim")).toBeTruthy();
+    expect(screen.queryByAltText("Ana")).toBeNull();
+    expect(screen.queryByText(/^\+/)).toBeNull();
+    expect(screen.getByText("1 joined").textContent).toBe("1 joined");
+  });
+
+  it("shows guests on one booking as +N, so faces and number agree", () => {
+    render(
+      <ExperienceParticipantSocialProof
+        joinedCount={3}
+        participants={[{ avatarUrl: "https://example.com/tim.jpg", firstName: "Tim", displayName: null }]}
+      />,
+    );
+
+    expect(screen.getByAltText("Tim")).toBeTruthy();
+    expect(screen.getByText("+2")).toBeTruthy();
+    expect(screen.getByText("3 joined").textContent).toBe("3 joined");
+  });
 });

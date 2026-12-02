@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { ImageIcon, MapPin, X } from "lucide-react";
+import { MapPin, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +11,12 @@ import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import ActivityPicker from "@/components/ActivityPicker";
 import { categoryLabel, isActivity } from "@shared/eventCategories";
+import { DATE_OPTIONS_MAX } from "@shared/ideaDates";
+import { AddPhotoSlot, IdeaCardFace } from "@/components/events/IdeaCard";
+import { useAuth } from "@/hooks/useAuth";
+import { readPlaceFromSearch } from "@/lib/placeHandoff";
+import { isAdminUser } from "@/lib/authUtils";
+import { canHostEvents } from "@shared/partnerAccess";
 import PlaceFinder from "@/components/PlaceFinder";
 import DayPickerField from "@/components/CreateFlow/DayPickerField";
 import { CollabDirectInvite } from "@/components/PostCollabIdeaModal";
@@ -24,7 +30,6 @@ import {
   IDEA_LINE_MAX,
   IDEA_NEEDS,
   IDEA_NOTE_MAX,
-  IDEA_REPEATS,
   IDEA_TITLE_MAX,
   PEOPLE_EARN_OPTIONS,
   SLOT_TEXT_MAX,
@@ -47,7 +52,6 @@ import {
   validateIdeaNeeds,
   validateIdeaSlot,
   type ConceptDateMode,
-  type ConceptDayPreference,
   type IdeaErrors,
   type IdeaInput,
   type IdeaNeedId,
@@ -90,17 +94,14 @@ const NEED_SCREEN: Record<IdeaNeedId, { heading: string; sub: string }> = {
   promoter: { heading: "Find people who promote it", sub: "Affiliates share your link and earn on every ticket they sell." },
 };
 
+// When? (Tim, 30 Nov; board L1b): no "No idea yet" any more, and no Repeat
+// here (Repeat lives in the event builder, page 6).
 const DATE_MODES: Array<{ id: ConceptDateMode; label: string }> = [
   { id: "exact", label: "Exact date" },
+  { id: "options", label: "Several options" },
   { id: "period", label: "Period" },
-  { id: "open", label: "No idea yet" },
 ];
 
-const DAY_PREFERENCES: Array<{ id: ConceptDayPreference; label: string }> = [
-  { id: "weekdays", label: "Weekdays" },
-  { id: "weekends", label: "Weekends" },
-  { id: "any", label: "Any day" },
-];
 
 type GreatVenue = { id: string; name: string; city?: string | null; location?: string | null; latitude?: string | number | null; longitude?: string | number | null };
 
@@ -168,8 +169,18 @@ function absoluteUrl(url: string): string {
 export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?: string | null } = {}) {
   const [, navigate] = useLocation();
   const { toast } = useToast();
+  const { user } = useAuth();
+  // Anyone can post an idea; making it a (paid) event is for hosts (Tim, 30 Nov, point 5).
+  const canMakeEvent = canHostEvents({ role: (user as any)?.role, isAdmin: isAdminUser(user) });
   const [stepId, setStepId] = useState<StepId>("basics");
-  const [input, setInput] = useState<IdeaInput>(EMPTY_IDEA);
+  // "Add to my event" from Places near you (ST4) hands over a place in the address.
+  const [input, setInput] = useState<IdeaInput>(() => {
+    if (initialDraftId || typeof window === "undefined") return EMPTY_IDEA;
+    const handed = readPlaceFromSearch(window.location.search);
+    return handed
+      ? { ...EMPTY_IDEA, place: handed.place, placeCity: handed.placeCity, placeLat: handed.placeLat, placeLng: handed.placeLng, linkedVenueId: handed.venueId ?? null }
+      : EMPTY_IDEA;
+  });
   const [errors, setErrors] = useState<IdeaErrors>({});
   const [slotErrors, setSlotErrors] = useState<SlotErrors>({});
   const [draftId, setDraftId] = useState<string | null>(initialDraftId);
@@ -226,6 +237,8 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
     setErrors((current) => {
       const next = { ...current };
       for (const key of Object.keys(changes)) delete (next as Record<string, unknown>)[key];
+      // The rows of Several options and Period share one message.
+      if ("optionRows" in changes || "periodRows" in changes) delete next.dateOptions;
       return next;
     });
   };
@@ -244,6 +257,19 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
       return next;
     });
   };
+
+  // When? rows (board L1b). The first period row is also the idea's period.
+  const periodRows = input.periodRows?.length
+    ? input.periodRows.map((row, index) => index === 0 ? { start: row.start || input.periodStart, end: row.end || input.periodEnd } : row)
+    : [{ start: input.periodStart, end: input.periodEnd }];
+  const setOptionRow = (index: number, changes: Partial<IdeaInput["optionRows"][number]>) =>
+    patch({ optionRows: input.optionRows.map((row, at) => (at === index ? { ...row, ...changes } : row)) });
+  const removeOptionRow = (index: number) => patch({ optionRows: input.optionRows.filter((_, at) => at !== index) });
+  const setPeriodRow = (index: number, changes: Partial<IdeaInput["periodRows"][number]>) => {
+    const rows = periodRows.map((row, at) => (at === index ? { ...row, ...changes } : row));
+    patch({ periodRows: rows, periodStart: rows[0].start, periodEnd: rows[0].end });
+  };
+  const removePeriodRow = (index: number) => patch({ periodRows: periodRows.filter((_, at) => at !== index) });
 
   const toggleNeed = (need: IdeaNeedId) => {
     const current = input.needs ?? [];
@@ -471,8 +497,9 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
         sent.invited > 0 ? `${sent.invited} ${sent.invited === 1 ? "invite" : "invites"} created.` : null,
         sent.failedInvites > 0 ? `${sent.failedInvites} ${sent.failedInvites === 1 ? "invite" : "invites"} could not be created. Open the idea and send again.` : null,
       ].filter(Boolean);
-      toast({ title: "Idea posted", description: parts.join(" ") });
-      navigate("/plan", { replace: true });
+      toast({ title: "Your idea is live", description: parts.join(" ") });
+      // Straight to the idea (board U7): the link to share, who is in, the dates.
+      navigate(sent.answers.collabIdeaId ? `/ideas/${sent.answers.collabIdeaId}` : "/plan", { replace: true });
     } catch (error) {
       failSave(error);
     } finally {
@@ -507,8 +534,9 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
 
   const slot = currentNeed ? (input.slots[currentNeed] ?? emptySlot(currentNeed)) : null;
   const concept = buildConcept(input);
+  const firstPickedActivity = input.interests.find((id) => isActivity(id)) ?? null;
   // The last page (Tim, 29 Nov): Post idea first, building the full event second.
-  const continueLabel = stepId === "review" ? "Build the full event now" : "Continue";
+  const continueLabel = stepId === "review" ? "Make it an event" : "Continue";
 
   if (!loaded) {
     return (
@@ -691,69 +719,100 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                   </div>
                 )}
 
-                {input.dateMode === "period" && (
-                  <div className="mt-3 space-y-3">
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <DayPickerField
-                          value={input.periodStart}
-                          min={today}
-                          placeholder="From"
-                          invalid={!!errors.periodStart}
-                          onChange={(day) => patch({ periodStart: day })}
-                          data-testid="idea-period-start"
+                {input.dateMode === "options" && (
+                  <div className="mt-3 space-y-3" data-testid="idea-options">
+                    {input.optionRows.map((row, index) => (
+                      <div key={index} className="flex items-center gap-2" data-testid={`idea-option-${index + 1}`}>
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-sm font-bold text-primary">{index + 1}</span>
+                        <div className="min-w-0 flex-1">
+                          <DayPickerField
+                            value={row.start}
+                            min={today}
+                            placeholder="Day"
+                            invalid={!!errors.dateOptions && !row.start}
+                            onChange={(day) => setOptionRow(index, { start: day })}
+                            data-testid={`idea-option-${index + 1}-day`}
+                          />
+                        </div>
+                        <Input
+                          type="time"
+                          aria-label={`Option ${index + 1} time`}
+                          value={row.time}
+                          onChange={(event) => setOptionRow(index, { time: event.target.value })}
+                          className="h-12 w-[7.75rem] shrink-0 rounded-xl px-2 text-base"
+                          data-testid={`idea-option-${index + 1}-time`}
                         />
-                        <FieldError message={errors.periodStart} testId="idea-error-period-start" />
+                        {input.optionRows.length > 2 && (
+                          <button type="button" onClick={() => removeOptionRow(index)} className="rounded p-1 text-gray-400 hover:text-gray-700" aria-label={`Remove option ${index + 1}`}>
+                            <X className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
-                      <div>
-                        <DayPickerField
-                          value={input.periodEnd}
-                          min={input.periodStart || today}
-                          placeholder="To"
-                          invalid={!!errors.periodEnd}
-                          onChange={(day) => patch({ periodEnd: day })}
-                          data-testid="idea-period-end"
-                        />
-                        <FieldError message={errors.periodEnd} testId="idea-error-period-end" />
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {DAY_PREFERENCES.map((preference) => (
-                        <Chip
-                          key={preference.id}
-                          selected={input.dayPreference === preference.id}
-                          onClick={() => patch({ dayPreference: preference.id })}
-                          testId={`idea-day-${preference.id}`}
-                        >
-                          {preference.label}
-                        </Chip>
-                      ))}
+                    ))}
+                    {input.optionRows.length < DATE_OPTIONS_MAX && (
+                      <button type="button" onClick={() => patch({ optionRows: [...input.optionRows, { start: "", time: "" }] })} className="text-sm font-semibold text-primary hover:underline" data-testid="idea-option-add">
+                        + Add another option
+                      </button>
+                    )}
+                    <FieldError message={errors.dateOptions} testId="idea-error-date-options" />
+                    <div className="rounded-xl bg-indigo-50 px-4 py-3 text-sm text-gray-700">
+                      <p className="font-semibold text-gray-900">People pick the dates that work for them</p>
+                      <p className="mt-0.5">When someone says I'm in, they tick the dates they can do. That is the vote. When enough people are in, you pick the best date.</p>
                     </div>
                   </div>
                 )}
 
-                {input.dateMode === "open" && (
-                  <p className="mt-3 text-sm text-gray-500" data-testid="idea-open-date-note">
-                    That's fine. You'll pick the exact date in the builder, and you need one before you can publish.
-                  </p>
+                {input.dateMode === "period" && (
+                  <div className="mt-3 space-y-3" data-testid="idea-periods">
+                    {periodRows.map((row, index) => (
+                      <div key={index} className="flex items-start gap-2" data-testid={`idea-period-${index + 1}`}>
+                        {periodRows.length > 1 && (
+                          <span className="mt-2.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-sm font-bold text-primary">{index + 1}</span>
+                        )}
+                        <div className="grid min-w-0 flex-1 grid-cols-2 gap-3">
+                          <div>
+                            <DayPickerField
+                              value={row.start}
+                              min={today}
+                              placeholder="From"
+                              invalid={index === 0 ? !!errors.periodStart : !!errors.dateOptions && !row.start}
+                              onChange={(day) => setPeriodRow(index, { start: day })}
+                              data-testid={index === 0 ? "idea-period-start" : `idea-period-${index + 1}-start`}
+                            />
+                            {index === 0 && <FieldError message={errors.periodStart} testId="idea-error-period-start" />}
+                          </div>
+                          <div>
+                            <DayPickerField
+                              value={row.end}
+                              min={row.start || today}
+                              placeholder="To"
+                              invalid={index === 0 ? !!errors.periodEnd : !!errors.dateOptions && !row.end}
+                              onChange={(day) => setPeriodRow(index, { end: day })}
+                              data-testid={index === 0 ? "idea-period-end" : `idea-period-${index + 1}-end`}
+                            />
+                            {index === 0 && <FieldError message={errors.periodEnd} testId="idea-error-period-end" />}
+                          </div>
+                        </div>
+                        {index > 0 && (
+                          <button type="button" onClick={() => removePeriodRow(index)} className="mt-3 rounded p-1 text-gray-400 hover:text-gray-700" aria-label={`Remove period ${index + 1}`}>
+                            <X className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {periodRows.length < DATE_OPTIONS_MAX && (
+                      <button type="button" onClick={() => patch({ periodRows: [...periodRows, { start: "", end: "" }] })} className="text-sm font-semibold text-primary hover:underline" data-testid="idea-period-add">
+                        + Add another period
+                      </button>
+                    )}
+                    <FieldError message={errors.dateOptions} testId="idea-error-date-options" />
+                    <p className="text-sm text-gray-500">
+                      {periodRows.length > 1
+                        ? "People tick the periods they can do when they say I'm in. You pick the best one."
+                        : "For a retreat or a trip. Add more periods to let people vote."}
+                    </p>
+                  </div>
                 )}
-              </div>
-
-              {/* Repeat (Tim, 29 Nov). */}
-              <div>
-                <p className="text-base font-semibold">Repeat</p>
-                <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Repeat">
-                  {IDEA_REPEATS.map((option) => (
-                    <Chip
-                      key={option.id}
-                      selected={input.repeat === option.id}
-                      onClick={() => patch({ repeat: option.id })}
-                      testId={`idea-repeat-${option.id}`}
-                    >
-                      {option.label}
-                    </Chip>
-                  ))}
-                </div>
               </div>
 
               <div>
@@ -1274,32 +1333,48 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                   Check your idea
                 </h1>
                 <p className="mt-3 text-lg text-gray-600">
-                  Post it and see who's in, or build the full event now. Nothing is lost either way.
+                  Check your card and the details, then post.
                 </p>
               </div>
 
-              {/* The cover image, at the top of the last page (Tim, 27 Nov,
-                  point 1): it was at the very bottom, under "Anything else?". */}
-              <div data-testid="idea-review-photo">
-                <p className="text-base font-semibold">Cover photo <span className="font-normal text-gray-500">(optional)</span></p>
-                <p className="text-sm text-gray-500">It shows on the Collab board and becomes your event's cover.</p>
+              {/* Your card, exactly as it shows in the swipe cards (Tim, 30 Nov;
+                  board L4), with "+ Add photo" inside it. */}
+              <div data-testid="idea-review-card">
+                <p className="text-base font-semibold">Your card <span className="font-normal text-gray-500">(preview, you can still change everything)</span></p>
                 <div className="mt-2">
-                  {input.photoUrl ? (
-                    <PhotoPreview src={input.photoUrl} alt="" onRemove={() => patch({ photoUrl: "" })} className="h-48" />
-                  ) : (
-                    <SharedPhotoUpload
-                      onUploadComplete={(url) => patch({ photoUrl: absoluteUrl(url) })}
-                      maxFileSize={10 * 1024 * 1024}
-                      multiple={false}
-                      className="min-h-[140px]"
-                    >
-                      <div className="p-6 text-center text-sm text-gray-500">
-                        <ImageIcon className="mx-auto mb-2 h-8 w-8 text-gray-400" />
-                        Add a photo. A wide one works best.
+                  <IdeaCardFace
+                    compact
+                    idea={{
+                      title: input.title.trim(),
+                      photoUrl: input.photoUrl || null,
+                      activity: firstPickedActivity,
+                      category: null,
+                      place: input.place.trim() ? input.place.split(",")[0].trim() : null,
+                      city: input.placeCity,
+                      dateOptions: buildCollabIdeaPayload(input, null, { openToPeople: true })?.dateOptions ?? [],
+                      groupSizeMin: concept.groupSizeMin,
+                      groupSizeMax: concept.groupSizeMax,
+                      activityLine: describeIdeaFor(concept),
+                      joinCount: 0,
+                    }}
+                    photoSlot={input.photoUrl ? (
+                      <div className="relative">
+                        <PhotoPreview src={input.photoUrl} alt="" onRemove={() => patch({ photoUrl: "" })} className="h-36 rounded-none" />
                       </div>
-                    </SharedPhotoUpload>
-                  )}
+                    ) : (
+                      <SharedPhotoUpload
+                        onUploadComplete={(url) => patch({ photoUrl: absoluteUrl(url) })}
+                        maxFileSize={10 * 1024 * 1024}
+                        multiple={false}
+                        className="rounded-none border-0"
+                      >
+                        <AddPhotoSlot>+ Add photo</AddPhotoSlot>
+                      </SharedPhotoUpload>
+                    )}
+                    footer={<span className="rounded-full border-2 border-primary px-3 py-1 text-sm font-bold text-primary" aria-hidden="true">I'm in</span>}
+                  />
                 </div>
+                <p className="mt-1.5 text-xs text-gray-500">The photo is optional. It shows on your card and the Collab board.</p>
               </div>
 
               <div className="divide-y rounded-2xl border bg-white" data-testid="idea-review-summary">
@@ -1376,7 +1451,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
               Back
             </Button>
           )}
-          <Button
+          {(stepId !== "review" || canMakeEvent) && <Button
             type={stepId === "review" ? "button" : "submit"}
             variant={stepId === "review" ? "outline" : "default"}
             onClick={stepId === "review" ? () => void onContinue() : undefined}
@@ -1385,7 +1460,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
             data-testid="idea-continue"
           >
             {saving ? "Saving…" : continueLabel}
-          </Button>
+          </Button>}
         </div>
         {stepId === "review" && (
           <button

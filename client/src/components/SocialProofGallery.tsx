@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Users, Plane } from "lucide-react";
 import { Link } from "wouter";
+import { avatarRowFor } from "@shared/groupCount";
 
 interface SocialProofParticipant {
   userId?: string | null;
@@ -100,8 +101,10 @@ export function SocialProofGallery({ experienceId, compact = false, className = 
 
   const avatarSize = compact ? "h-7 w-7 text-xs" : "h-9 w-9 text-sm";
   const maxDisplay = compact ? 3 : 5;
-  const shown = participants.slice(0, maxDisplay);
-  const remaining = Math.max(0, totalCount - shown.length);
+  // Faces plus "+N" always add up to the joined count (Tim, 2 Dec).
+  const row = avatarRowFor(totalCount, participants.length, maxDisplay);
+  const shown = participants.slice(0, row.shown);
+  const remaining = row.extra;
 
   const countLabel =
     totalCount === 1

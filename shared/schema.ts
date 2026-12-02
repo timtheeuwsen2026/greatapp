@@ -396,6 +396,10 @@ export const experienceDrafts = pgTable("experience_drafts", {
   // and the Dates step showed a green tick while the checklist demanded them.
   startTime: varchar("start_time"),
   endTime: varchar("end_time"),
+  /** Repeat (Tim, 30 Nov; board BuildDate): every repeat becomes its own event on publish. */
+  repeat: varchar("repeat", { length: 20 }),
+  /** The last day a repeat may fall on. */
+  repeatUntil: timestamp("repeat_until"),
   maxParticipants: integer("max_participants").default(10),
 
   // Step 5: Location & Venue
@@ -2311,6 +2315,18 @@ export const collabIdeas = pgTable("collab_ideas", {
    * which is the partner board.
    */
   openToPeople: boolean("open_to_people").notNull().default(false),
+  /**
+   * The dates people can vote on (Tim, 30 Nov; boards L1b, U8, SW4): 1 to 4
+   * moments ("2026-12-02T19:00") or periods ("2026-12-02" to "2026-12-06").
+   * See @shared/ideaDates. Empty for an idea with no date yet.
+   */
+  dateOptions: jsonb("date_options").$type<Array<{ id: string; start: string; end?: string | null; time?: string | null }>>().default([]),
+  /** The option the owner picked once enough people were in (board SW4). */
+  chosenOptionId: varchar("chosen_option_id", { length: 40 }),
+  /** A platform starter idea (boards ST1, ST2): no host until someone takes it. */
+  isStarter: boolean("is_starter").notNull().default(false),
+  /** Who took a starter idea and hosts it now. Null while it has no host. */
+  hostUserId: varchar("host_user_id").references(() => users.id),
 
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
@@ -2324,6 +2340,8 @@ export const ideaJoins = pgTable(
     id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
     collabIdeaId: varchar("collab_idea_id").references(() => collabIdeas.id, { onDelete: "cascade" }).notNull(),
     userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+    /** The date options this person can do: their vote (board U8). */
+    pickedOptionIds: jsonb("picked_option_ids").$type<string[]>().default([]),
     createdAt: timestamp("created_at").defaultNow(),
   },
   (table) => ({
@@ -2599,6 +2617,43 @@ export const venueFlashDeals = pgTable("venue_flash_deals", {
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
+
+/**
+ * A venue's open slot (Tim, 2 Dec, board PF4): what it opens, on which
+ * weekdays, the time, spots, price per person and who it is open to, repeated
+ * every week for a number of weeks. Rules and wording: @shared/venueOpenSlots.
+ * Booking one sends a request in a deal room; nothing is held or charged.
+ */
+export const venueOpenSlots = pgTable(
+  "venue_open_slots",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    venueId: varchar("venue_id")
+      .references(() => venues.id, { onDelete: "cascade" })
+      .notNull(),
+    createdBy: varchar("created_by").references(() => users.id).notNull(),
+    title: varchar("title", { length: 120 }).notNull(),
+    /** "mon" … "sun". */
+    weekdays: text("weekdays").array().notNull().default(sql`'{}'::text[]`),
+    startTime: varchar("start_time", { length: 5 }).notNull(),
+    endTime: varchar("end_time", { length: 5 }).notNull(),
+    spots: integer("spots").notNull(),
+    /** Per person; null or 0 is free. */
+    pricePerPerson: decimal("price_per_person", { precision: 10, scale: 2 }),
+    currency: varchar("currency", { length: 3 }).notNull().default("EUR"),
+    /** bookings | group | exchange | sponsor */
+    openTo: text("open_to").array().notNull().default(sql`'{bookings}'::text[]`),
+    startsOn: date("starts_on", { mode: "string" }).notNull(),
+    repeatWeeks: integer("repeat_weeks").notNull().default(1),
+    /** published | draft | withdrawn */
+    status: varchar("status", { length: 20 }).notNull().default("published"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (table) => [index("venue_open_slots_venue_idx").on(table.venueId)],
+);
+
+export type VenueOpenSlot = typeof venueOpenSlots.$inferSelect;
 
 // Amenities table - facilities and features (Wi-Fi, sauna, pool, etc.)
 export const amenities = pgTable("amenities", {

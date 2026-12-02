@@ -15,6 +15,8 @@ import { apiRequest } from "@/lib/queryClient";
 import CopyableLink from "@/components/CopyableLink";
 import PartnerPeople from "@/components/PartnerPeople";
 import { useAuth } from "@/hooks/useAuth";
+import { isAdminUser } from "@/lib/authUtils";
+import { canHostEvents } from "@shared/partnerAccess";
 import {
   Handshake, Loader2, MessageSquare, Shield, Users,
 } from "lucide-react";
@@ -57,7 +59,9 @@ type PartnerEvent = {
 export default function PartnerHome() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
+  // Participants do not see the Collab board (Tim, 2 Dec).
+  const showCollabBoard = canHostEvents({ role: user?.role, isAdmin: isAdminUser(user) });
   const [messageFor, setMessageFor] = useState<PartnerEvent | null>(null);
   const [messageBody, setMessageBody] = useState("");
 
@@ -173,11 +177,13 @@ export default function PartnerHome() {
                 accept, your own link to share with your people, and how many of
                 them came. An organiser adding you as a partner is what fills it.
               </p>
-              <div className="mt-6 flex justify-center gap-2">
-                <Link href="/collab-opportunities">
-                  <Button variant="outline">Browse Collab Opportunities</Button>
-                </Link>
-              </div>
+              {showCollabBoard && (
+                <div className="mt-6 flex justify-center gap-2">
+                  <Link href="/collab-opportunities">
+                    <Button variant="outline">Browse Collab Opportunities</Button>
+                  </Link>
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>

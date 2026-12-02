@@ -134,6 +134,7 @@ export default function AuthPage() {
       service_provider: "/service-provider-dashboard",
       promoter: "/promoter",
       participant: "/experiences",
+      admin: "/admin",
     };
     navigate(destinations[userRole] ?? "/");
   }
@@ -180,10 +181,16 @@ export default function AuthPage() {
         return;
       }
 
-      const res = await fetch("/api/auth/user", {
-        headers: { Authorization: `Bearer ${data.session!.access_token}` },
+      // Through the shared auth state, not a fetch of our own: the next page
+      // reads the account from there, and an admin landing on /admin before
+      // it had arrived was refused and sent home — the full dashboard only
+      // appeared after a refresh.
+      const dbUser = await refreshUser().catch(async () => {
+        const res = await fetch("/api/auth/user", {
+          headers: { Authorization: `Bearer ${data.session!.access_token}` },
+        });
+        return res.ok ? await res.json() : null;
       });
-      const dbUser = res.ok ? await res.json() : null;
       redirectAfterAuth(dbUser?.role ?? "participant");
     } finally {
       setLoading(false);

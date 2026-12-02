@@ -27,7 +27,13 @@ export function ExperienceParticipantSocialProof({
   // RealParticipantAvatars hides anonymous/test accounts and renders nothing when it
   // filters them all out. Pre-filter with the same rule so we can fall back below
   // instead of rendering an empty avatar row.
-  const namedParticipants = safeParticipants.filter((participant) => !isAnonymousParticipant(participant));
+  // Never more faces than the number says have joined (Tim, 2 Dec: "1/5
+  // joined" beside two avatars). The server picks both by one rule now; this
+  // keeps the card honest even if a preview and a count come from different
+  // moments.
+  const namedParticipants = safeParticipants
+    .filter((participant) => !isAnonymousParticipant(participant))
+    .slice(0, safeJoinedCount);
 
   // Preview data can be missing even when people HAVE joined — the server strips
   // test/qa/anonymous accounts and anyone without a profile row. In that case show one
@@ -44,6 +50,7 @@ export function ExperienceParticipantSocialProof({
       {namedParticipants.length > 0 ? (
         <RealParticipantAvatars
           participants={namedParticipants}
+          totalCount={safeJoinedCount}
           maxDisplay={maxDisplay}
           size="md"
           showBorder

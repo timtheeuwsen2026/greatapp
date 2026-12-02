@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { routeFunction, routeResponse } from '../../tests/routeHarness';
 import { adminDraftItems } from '../adminDrafts';
 import { venueSubmitProblems } from '@shared/venueSubmitReadiness';
+import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE } from '@shared/partnerAccess';
 
 // Tim could see that people had made an account, never what they had started:
 // a draft is invisible until its owner submits it. Admins now see every
@@ -109,6 +110,7 @@ describe('an admin finishing someone else\'s event draft', () => {
       syncPartnersForExperience,
       notifyCreatorEventSubmittedForReview: async () => {},
       getAppBaseUrl: () => 'https://great',
+      canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE,
     }, 'post');
     const response = routeResponse();
     await route({ params: { id: 'd1' }, body: {} }, response);

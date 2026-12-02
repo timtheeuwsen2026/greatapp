@@ -34,7 +34,8 @@ import { registerOGRoutes } from "./og";
 import { registerAppLinkRoutes } from "./appLinks";
 import { registerAccountDeletionRoutes } from "./accountDeletion";
 import { registerActivityFeedRoutes } from "./activityFeed";
-import { resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
+import { registerProfileAndSlotRoutes } from "./profilesAndSlots";
+import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
 import { dealRooms, dealRoomMessages, dealRoomReads } from "@shared/schema";
 import type { Booking, CreatorProfile, Experience } from "@shared/schema";
@@ -229,6 +230,10 @@ import { registerBookingFinalizer } from "./bookingFinalizer";
 import { summarizeCreatorEarnings } from "./creatorEarnings";
 import { summariseOrganiserMoney } from "./organiserMoney";
 import { registerIdeaRoutes, registerSavedEventRoutes } from "./ideaJoins";
+import { registerStarterIdeaRoutes } from "./starterIdeas";
+import { registerCollabBoardCardRoutes } from "./collabBoardCards";
+import { sanitiseDateOptions } from "@shared/ideaDates";
+import { isEventRepeat, repeatDays } from "@shared/eventRepeat";
 import { countsAsBooked, eventMoneyState, isCountedTestBooking } from "@shared/organiserMoney";
 import { persistInlineImageFields } from "./inlineImages";
 import { isActivePostCheckoutBooking } from "./referralBookingRules";
@@ -1051,6 +1056,9 @@ function parseCollabIdeaBody(body: any): { error?: string; values: Record<string
       // must not put an invite-only posting back on the board.
       ...(forPeopleOnly ? { listed: false } : typeof body?.listed === "boolean" ? { listed: body.listed } : {}),
       ...(typeof body?.openToPeople === "boolean" ? { openToPeople: body.openToPeople } : {}),
+      // The dates people vote on (30 Nov, board L1b). Only when sent, so an
+      // edit from the old Collab form never wipes them.
+      ...(Array.isArray(body?.dateOptions) ? { dateOptions: sanitiseDateOptions(body.dateOptions) } : {}),
     },
   };
 }
@@ -2307,6 +2315,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerAppLinkRoutes(app);
   registerAccountDeletionRoutes(app);
   registerActivityFeedRoutes(app, db);
+  registerProfileAndSlotRoutes(app);
 
   app.get('/email-assets/email_logo.png', (_req, res) => {
     const sourceLogoPath = path.resolve(process.cwd(), 'client', 'public', 'assets', 'email_logo.png');
@@ -3897,6 +3906,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // venue's calendar held the wrong date.
       if (parsedBody.startDate) parsedBody.startDate = toCalendarDate(parsedBody.startDate);
       if (parsedBody.endDate) parsedBody.endDate = toCalendarDate(parsedBody.endDate);
+      // Repeat (30 Nov, board BuildDate).
+      if (parsedBody.repeat !== undefined) parsedBody.repeat = isEventRepeat(parsedBody.repeat) ? parsedBody.repeat : null;
+      if (parsedBody.repeatUntil !== undefined) {
+        const until = parsedBody.repeatUntil ? new Date(parsedBody.repeatUntil) : null;
+        parsedBody.repeatUntil = until && !isNaN(until.getTime()) ? until : null;
+      }
       if (parsedBody.mvgDeadline) {
         const date = new Date(parsedBody.mvgDeadline);
         parsedBody.mvgDeadline = !isNaN(date.getTime()) ? date : null;
@@ -3956,6 +3971,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const date = new Date(updateData.mvgDeadline);
           updateData.mvgDeadline = !isNaN(date.getTime()) ? date : null;
         }
+      }
+      // Repeat (30 Nov, board BuildDate): a known value, and a real last day.
+      if (updateData.repeat !== undefined) {
+        updateData.repeat = isEventRepeat(updateData.repeat) ? updateData.repeat : null;
+      }
+      if (updateData.repeatUntil !== undefined) {
+        const until = updateData.repeatUntil ? new Date(updateData.repeatUntil) : null;
+        updateData.repeatUntil = until && !isNaN(until.getTime()) ? until : null;
       }
       
       // An admin finishing someone else's draft saves it as that draft's owner,
@@ -4076,6 +4099,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // venue's calendar held the wrong date.
       if (parsedBody.startDate) parsedBody.startDate = toCalendarDate(parsedBody.startDate);
       if (parsedBody.endDate) parsedBody.endDate = toCalendarDate(parsedBody.endDate);
+      // Repeat (30 Nov, board BuildDate).
+      if (parsedBody.repeat !== undefined) parsedBody.repeat = isEventRepeat(parsedBody.repeat) ? parsedBody.repeat : null;
+      if (parsedBody.repeatUntil !== undefined) {
+        const until = parsedBody.repeatUntil ? new Date(parsedBody.repeatUntil) : null;
+        parsedBody.repeatUntil = until && !isNaN(until.getTime()) ? until : null;
+      }
       if (parsedBody.mvgDeadline) {
         const date = new Date(parsedBody.mvgDeadline);
         parsedBody.mvgDeadline = !isNaN(date.getTime()) ? date : null;
@@ -4159,6 +4188,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // venue's calendar held the wrong date.
       if (parsedBody.startDate) parsedBody.startDate = toCalendarDate(parsedBody.startDate);
       if (parsedBody.endDate) parsedBody.endDate = toCalendarDate(parsedBody.endDate);
+      // Repeat (30 Nov, board BuildDate).
+      if (parsedBody.repeat !== undefined) parsedBody.repeat = isEventRepeat(parsedBody.repeat) ? parsedBody.repeat : null;
+      if (parsedBody.repeatUntil !== undefined) {
+        const until = parsedBody.repeatUntil ? new Date(parsedBody.repeatUntil) : null;
+        parsedBody.repeatUntil = until && !isNaN(until.getTime()) ? until : null;
+      }
       if (parsedBody.mvgDeadline) {
         const date = new Date(parsedBody.mvgDeadline);
         parsedBody.mvgDeadline = !isNaN(date.getTime()) ? date : null;
@@ -4387,6 +4422,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // venue's calendar held the wrong date.
       if (parsedBody.startDate) parsedBody.startDate = toCalendarDate(parsedBody.startDate);
       if (parsedBody.endDate) parsedBody.endDate = toCalendarDate(parsedBody.endDate);
+      // Repeat (30 Nov, board BuildDate).
+      if (parsedBody.repeat !== undefined) parsedBody.repeat = isEventRepeat(parsedBody.repeat) ? parsedBody.repeat : null;
+      if (parsedBody.repeatUntil !== undefined) {
+        const until = parsedBody.repeatUntil ? new Date(parsedBody.repeatUntil) : null;
+        parsedBody.repeatUntil = until && !isNaN(until.getTime()) ? until : null;
+      }
       if (parsedBody.mvgDeadline) {
         const date = new Date(parsedBody.mvgDeadline);
         parsedBody.mvgDeadline = !isNaN(date.getTime()) ? date : null;
@@ -5268,6 +5309,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Publish using the latest submitted form values, while preserving ownership.
       draft = { ...draft, ...req.body, creatorId: draft.creatorId };
+
+      // A participant may post a free idea, never a paid event (Tim, 2 Dec).
+      // The owner's role decides, since the event and its payouts are theirs.
+      if (hasPaidTickets(draft as any)) {
+        const owner = await storage.getUser(ownerId);
+        if (!canHostEvents({ role: owner?.role })) {
+          return res.status(403).json({ message: PAID_EVENT_HOSTS_ONLY_MESSAGE, code: "paid_event_hosts_only" });
+        }
+      }
       
       // Validate draft against publication requirements
       const validation = validateDraftForPublication(draft, {
@@ -5329,6 +5379,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.error("Venue offer notice failed:", error?.message || error));
       }
 
+      // Repeat (Tim, 30 Nov; board BuildDate): every repeat is its own event,
+      // so people book day by day. The copies carry the event, its tickets and
+      // its times; partners, venue offers and invites stay on the first one.
+      const repeats: string[] = [];
+      try {
+        const draftRepeat = (draft as any).repeat;
+        const firstDay = experience.startDate ? new Date(experience.startDate).toISOString().slice(0, 10) : null;
+        const untilDay = (draft as any).repeatUntil ? new Date((draft as any).repeatUntil).toISOString().slice(0, 10) : null;
+        if (firstDay && isEventRepeat(draftRepeat)) {
+          const lengthMs = experience.endDate && experience.startDate
+            ? new Date(experience.endDate).getTime() - new Date(experience.startDate).getTime()
+            : 0;
+          for (const day of repeatDays(firstDay, draftRepeat, untilDay)) {
+            const start = new Date(`${day}T${new Date(experience.startDate!).toISOString().slice(11)}`);
+            const copySlug = await resolveUniqueExperienceSlug(`${experienceData.title} ${day}`);
+            const copy = await storage.createExperience({
+              ...experienceData,
+              slug: copySlug,
+              startDate: start,
+              endDate: new Date(start.getTime() + lengthMs),
+            } as any);
+            repeats.push(copy.id);
+          }
+        }
+      } catch (repeatError) {
+        console.error("Published, but not every repeat could be made:", repeatError);
+      }
+
       // The idea's Collab posting now belongs to the event; it stays open,
       // since publishing is allowed while deals are still open (28.4).
       await storage.linkCollabIdeasToExperience(draftId, experience.id).catch((error) =>
@@ -5340,10 +5418,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const shareableLink = `${getAppBaseUrl(req)}/experiences/${experience.id}`;
       
       res.status(201).json({
-        message: "Experience submitted for approval",
+        message: repeats.length ? `Experience submitted for approval, with ${repeats.length} repeats` : "Experience submitted for approval",
         experience,
         shareableLink,
-        id: experience.id
+        id: experience.id,
+        repeatIds: repeats,
       });
       
     } catch (error) {
@@ -5356,6 +5435,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/experiences", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
+
+      if (hasPaidTickets(req.body)) {
+        const creator = await storage.getUser(userId);
+        if (!canHostEvents({ role: creator?.role, isAdmin: await checkIsAdmin(req) })) {
+          return res.status(403).json({ message: PAID_EVENT_HOSTS_ONLY_MESSAGE, code: "paid_event_hosts_only" });
+        }
+      }
       
       // Convert date strings to Date objects
       const startDate = req.body.startDate ? new Date(req.body.startDate) : null;
@@ -5415,6 +5501,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Admins moderate live listings, so they edit as well as read.
       if (!experience || (experience.creatorId !== userId && !(await checkIsAdmin(req)))) {
         return res.status(403).json({ message: "Unauthorized" });
+      }
+
+      // A participant's free event cannot be edited into a paid one.
+      const body = req.body || {};
+      const touchesPrice = ["ticketSkus", "price", "pricePerPerson"].some((key) =>
+        Object.prototype.hasOwnProperty.call(body, key));
+      if (touchesPrice && hasPaidTickets({ ...(experience as any), ...body })) {
+        const owner = experience.creatorId ? await storage.getUser(experience.creatorId) : undefined;
+        if (!canHostEvents({ role: owner?.role })) {
+          return res.status(403).json({ message: PAID_EVENT_HOSTS_ONLY_MESSAGE, code: "paid_event_hosts_only" });
+        }
       }
 
       const updated = await storage.updateExperience(req.params.id, req.body);
@@ -8257,6 +8354,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // venue's calendar held the wrong date.
       if (parsedBody.startDate) parsedBody.startDate = toCalendarDate(parsedBody.startDate);
       if (parsedBody.endDate) parsedBody.endDate = toCalendarDate(parsedBody.endDate);
+      // Repeat (30 Nov, board BuildDate).
+      if (parsedBody.repeat !== undefined) parsedBody.repeat = isEventRepeat(parsedBody.repeat) ? parsedBody.repeat : null;
+      if (parsedBody.repeatUntil !== undefined) {
+        const until = parsedBody.repeatUntil ? new Date(parsedBody.repeatUntil) : null;
+        parsedBody.repeatUntil = until && !isNaN(until.getTime()) ? until : null;
+      }
       if (parsedBody.mvgDeadline) {
         const date = new Date(parsedBody.mvgDeadline);
         parsedBody.mvgDeadline = !isNaN(date.getTime()) ? date : null;
@@ -8312,6 +8415,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           success: false,
           message: "Trip draft not found" 
         });
+      }
+      // A trip always has a price, so it is a paid event: hosts only.
+      const tripOwner = await storage.getUser(userId);
+      if (!canHostEvents({ role: tripOwner?.role, isAdmin: await checkIsAdmin(req) })) {
+        return res.status(403).json({ success: false, message: PAID_EVENT_HOSTS_ONLY_MESSAGE, code: "paid_event_hosts_only" });
       }
       
       // Basic validation for submission
@@ -12915,6 +13023,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Ideas looking for people and "I'm in" (Tim, 29 Nov; boards U2f, PL1).
   registerIdeaRoutes(app);
   registerSavedEventRoutes(app);
+  // Starter ideas (boards ST1, ST2) and the Collab board as cards (ST3).
+  registerStarterIdeaRoutes(app, { checkIsAdmin });
+  registerCollabBoardCardRoutes(app);
 
   app.get("/api/collab/ideas/open-count", async (req: any, res) => {
     try {

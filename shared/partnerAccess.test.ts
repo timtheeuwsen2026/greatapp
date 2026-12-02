@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { resolvePartnerAccess, shouldAutoApproveCreator } from "./partnerAccess";
+import { canHostEvents, hasPaidTickets, resolvePartnerAccess, shouldAutoApproveCreator } from "./partnerAccess";
 
 /**
  * The gap Tim flagged: switching an account's role was the whole check, so a
@@ -101,5 +101,42 @@ describe("shouldAutoApproveCreator — creator approval switched off", () => {
     expect(shouldAutoApproveCreator({
       before: null, after: { completed: true, approved: true }, approvalRequired: false,
     })).toBe(false);
+  });
+});
+
+// Tim, 2 Dec: a participant can start an idea (free, with "I'm in"), never a paid event.
+describe("canHostEvents", () => {
+  it("is every account except a participant", () => {
+    for (const role of ["creator", "venue_provider", "promoter", "service_provider", "admin"]) {
+      expect(canHostEvents({ role })).toBe(true);
+    }
+    expect(canHostEvents({ role: "participant" })).toBe(false);
+    expect(canHostEvents({ role: null })).toBe(false);
+    expect(canHostEvents(null)).toBe(false);
+  });
+
+  it("lets an admin host whatever role the account carries", () => {
+    expect(canHostEvents({ role: "participant", isAdmin: true })).toBe(true);
+  });
+});
+
+describe("hasPaidTickets", () => {
+  it("treats free RSVP tickets as free, even with a stale price on them", () => {
+    expect(hasPaidTickets({ ticketSkus: [{ pricingMode: "free_rsvp", pricePerPerson: 25 }] })).toBe(false);
+    expect(hasPaidTickets({ ticketSkus: [{ pricingMode: "fixed", pricePerPerson: 0 }] })).toBe(false);
+  });
+
+  it("treats a priced ticket, a deposit, pay-what-you-want or an add-on as paid", () => {
+    expect(hasPaidTickets({ ticketSkus: [{ pricingMode: "free_rsvp" }, { pricingMode: "fixed", pricePerPerson: 10 }] })).toBe(true);
+    expect(hasPaidTickets({ ticketSkus: [{ pricePerPerson: 0, depositPerPerson: 5 }] })).toBe(true);
+    expect(hasPaidTickets({ ticketSkus: [{ pricingMode: "pwyw", pricePerPerson: 0 }] })).toBe(true);
+    expect(hasPaidTickets({ ticketSkus: [{ pricePerPerson: 0, addonEnabled: true }] })).toBe(true);
+  });
+
+  it("falls back to the event price when there are no ticket types", () => {
+    expect(hasPaidTickets({ price: "0.00" })).toBe(false);
+    expect(hasPaidTickets({ pricePerPerson: "12.50" })).toBe(true);
+    expect(hasPaidTickets({})).toBe(false);
+    expect(hasPaidTickets(null)).toBe(false);
   });
 });

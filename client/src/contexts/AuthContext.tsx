@@ -130,7 +130,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (event === "SIGNED_IN" || event === "USER_UPDATED") {
           // Real identity change — refetch DB user and bust cached data
           const previousUserId = currentUserRef.current?.id;
-          const dbUser = await fetchDbUser(session.access_token) ?? null;
+          // Signed in, account not here yet: that is "loading", not "signed
+          // out". Pages that check the role (the admin dashboard above all)
+          // otherwise refused the admin in this gap and sent them away, and
+          // the full dashboard only appeared after a refresh.
+          if (!currentUserRef.current) setUser(undefined);
+          let dbUser: User | null = null;
+          try {
+            dbUser = await fetchDbUser(session.access_token) ?? null;
+          } catch (error) {
+            console.error("Unable to load the signed-in account:", error);
+            dbUser = currentUserRef.current;
+          }
           const nextUserId = dbUser?.id;
           handledTokenRef.current = session.access_token;
           setCurrentUser(dbUser);

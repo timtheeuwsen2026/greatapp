@@ -54,6 +54,7 @@ import type { Venue, Experience, ServiceProvider } from "@shared/schema";
 import AdminTutorialVideos from "@/components/AdminTutorialVideos";
 import AdminFailedPayouts from "@/components/AdminFailedPayouts";
 import AdminDrafts from "@/components/AdminDrafts";
+import AdminStarterIdeas from "@/components/AdminStarterIdeas";
 import AdminPaymentDifferences from "@/components/AdminPaymentDifferences";
 import AdminPayoutOverview from "@/components/AdminPayoutOverview";
 import { CityMenu } from "@/components/CityMenu";
@@ -825,6 +826,7 @@ export default function AdminDashboard() {
             <TabsTrigger value="creator-approvals">Creator Approvals</TabsTrigger>
             <TabsTrigger value="venues">Venues</TabsTrigger>
             <TabsTrigger value="drafts" data-testid="tab-admin-drafts">Drafts</TabsTrigger>
+            <TabsTrigger value="starter-ideas" data-testid="tab-admin-starter-ideas">Starter ideas</TabsTrigger>
             <TabsTrigger value="payments" data-testid="tab-admin-payments">Payments</TabsTrigger>
             <TabsTrigger value="venue-offers">Venue Offers</TabsTrigger>
             <TabsTrigger value="venue-calendars">Venue Calendars</TabsTrigger>
@@ -2105,6 +2107,11 @@ export default function AdminDashboard() {
           {/* Copy and media that would otherwise need a deploy to change. */}
           <TabsContent value="drafts" className="space-y-6">
             <AdminDrafts />
+          </TabsContent>
+
+          {/* Platform starter ideas with no host until someone takes them (board ST1). */}
+          <TabsContent value="starter-ideas" className="space-y-6">
+            <AdminStarterIdeas />
           </TabsContent>
 
           <TabsContent value="payments" className="space-y-6">

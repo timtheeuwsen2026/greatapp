@@ -50,6 +50,7 @@ import ProtectedRoute from "@/components/ProtectedRoute";
 import { VenueAvailabilityManager } from "@/components/VenueAvailabilityManager";
 import { DigitalHandshakeContract } from "@/components/DigitalHandshakeContract";
 import { VenueFlashDeals } from "@/components/VenueFlashDeals";
+import { VenueOpenSlots } from "@/components/VenueOpenSlots";
 import { VenueIcalSync } from "@/components/VenueIcalSync";
 import {
   COUNTER_SENT_STATUS_LABEL,
@@ -1592,6 +1593,10 @@ function VenueDashboardContent() {
 
           <TabsContent value="availability" className="space-y-6">
             <div className="space-y-6">
+              {/* Open a slot on one sheet (board PF4). */}
+              {venues.length > 0 && (
+                <VenueOpenSlots venues={venues.map((venue: any) => ({ id: venue.id, name: venue.name, approved: venue.approved }))} />
+              )}
               {venues.length === 0 ? (
                 <Card>
                   <CardContent className="text-center py-12">

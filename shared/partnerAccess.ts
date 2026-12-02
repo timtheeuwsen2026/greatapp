@@ -159,3 +159,72 @@ export function shouldAutoApproveCreator(input: {
   if (!input.after?.completed || input.after.approved) return false;
   return input.before?.completed !== true;
 }
+
+/**
+ * Who may host an event: build it in the event builder, sell tickets, run it
+ * from the organiser dashboard and use the Collab board (Tim, 2 Dec).
+ *
+ * Every account except a participant. A participant can still start an idea
+ * (free, with "I'm in") — any signed-in account can — but cannot turn it into
+ * a paid event. This is the role check only; the deal tooling behind it is
+ * still gated by resolvePartnerAccess (onboarding and approval).
+ *
+ * Used by the server (refusing a participant's paid publish) and the browser
+ * (hiding "Make it an event", the builder door and the Collab board), so both
+ * make the same decision.
+ */
+export function canHostEvents(
+  user: { role?: string | null; isAdmin?: boolean | null } | null | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.isAdmin) return true;
+  const role = String(user.role ?? "");
+  return role === "admin" || isPartnerRole(role);
+}
+
+/** Said to a participant who tries to publish a paid event. */
+export const PAID_EVENT_HOSTS_ONLY_MESSAGE =
+  "Participants can post free ideas that people join with \"I'm in\". To sell tickets, "
+  + "switch your account to organiser, venue or promoter first.";
+
+type PricedTicket = {
+  pricingMode?: string | null;
+  pricePerPerson?: number | string | null;
+  minPrice?: number | string | null;
+  suggestedPrice?: number | string | null;
+  depositPerPerson?: number | string | null;
+  addonEnabled?: boolean | null;
+};
+
+const positive = (value: unknown) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0;
+};
+
+/**
+ * Does this event (a draft or a create/edit payload) charge anyone?
+ *
+ * With ticket types, any ticket that is not a free RSVP and asks for money
+ * (a price, a minimum, a deposit, pay-what-you-want or an add-on) makes it
+ * paid. Without ticket types, the event-level price decides.
+ */
+export function hasPaidTickets(event: {
+  ticketSkus?: unknown;
+  pricePerPerson?: number | string | null;
+  price?: number | string | null;
+} | null | undefined): boolean {
+  if (!event) return false;
+  const skus = Array.isArray(event.ticketSkus) ? (event.ticketSkus as PricedTicket[]) : [];
+  if (skus.length > 0) {
+    return skus.some((sku) => {
+      if (!sku || sku.pricingMode === "free_rsvp") return false;
+      return sku.pricingMode === "pwyw"
+        || sku.pricingMode === "combi"
+        || sku.addonEnabled === true
+        || positive(sku.pricePerPerson)
+        || positive(sku.minPrice)
+        || positive(sku.depositPerPerson);
+    });
+  }
+  return positive(event.pricePerPerson) || positive(event.price);
+}

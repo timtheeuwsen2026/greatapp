@@ -13,6 +13,8 @@ const navigate = vi.fn();
 
 vi.mock('@/lib/queryClient', () => ({ apiRequest: (...args: any[]) => apiRequest(...args) }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
+// A host: "Make it an event" is shown (participants only get Post idea).
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1', role: 'creator' }, isAuthenticated: true }) }));
 vi.mock('wouter', () => ({ useLocation: () => ['/create-experience', navigate] }));
 // The real picker is a popover calendar; a native field keeps the test about the
 // flow and still hands back the same YYYY-MM-DD strings.
@@ -87,7 +89,7 @@ describe('Create experience — screen 1, idea, date, place', () => {
   it('opens on the idea question with three ways to say when', () => {
     renderFlow();
     expect(screen.getByRole('heading', { name: 'What are you thinking of?' })).toBeInTheDocument();
-    for (const mode of ['exact', 'period', 'open']) expect(screen.getByTestId(`idea-mode-${mode}`)).toBeInTheDocument();
+    for (const mode of ['exact', 'options', 'period']) expect(screen.getByTestId(`idea-mode-${mode}`)).toBeInTheDocument();
     expect(screen.queryByTestId('idea-back')).not.toBeInTheDocument();
   });
 
@@ -102,26 +104,44 @@ describe('Create experience — screen 1, idea, date, place', () => {
   it('will not continue without a title, and saves nothing', async () => {
     const user = userEvent.setup();
     renderFlow();
-    await user.click(screen.getByTestId('idea-mode-open'));
+    fireEvent.change(screen.getByTestId('idea-exact-start'), { target: { value: '2026-10-31' } });
     await user.click(screen.getByTestId('idea-continue'));
 
     expect(screen.getByTestId('idea-error-title')).toBeInTheDocument();
     expect(apiRequest).not.toHaveBeenCalledWith('POST', '/api/experience-drafts', expect.anything());
   });
 
-  it('lets the date stay open, saving the event with no date', async () => {
+  it('offers several dates people vote on, instead of No idea yet (board L1b)', async () => {
     const user = userEvent.setup();
     renderFlow();
     await fillTitle(user);
-    await user.click(screen.getByTestId('idea-mode-open'));
-    expect(screen.getByTestId('idea-open-date-note')).toHaveTextContent(/need one before you can publish/);
+    expect(screen.queryByTestId('idea-mode-open')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('idea-repeat-weekly')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('idea-mode-options'));
+    fireEvent.change(screen.getByTestId('idea-option-1-day'), { target: { value: '2026-12-02' } });
+    await user.click(screen.getByTestId('idea-continue'));
+    expect(screen.getByTestId('idea-error-date-options')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('idea-option-1-time'), { target: { value: '19:00' } });
+    fireEvent.change(screen.getByTestId('idea-option-2-day'), { target: { value: '2026-12-05' } });
+    await user.click(screen.getByTestId('idea-option-add'));
+    fireEvent.change(screen.getByTestId('idea-option-3-day'), { target: { value: '2026-12-06' } });
     await user.click(screen.getByTestId('idea-continue'));
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'What do you want to do?' })).toBeInTheDocument());
     const [method, url, payload] = lastDraftCall();
     expect([method, url]).toEqual(['POST', '/api/experience-drafts']);
+    // No one date yet: the options travel in the concept, the vote decides.
     expect(payload).toMatchObject({ title: 'Halloween coffee rave', startDate: null, endDate: null });
-    expect(payload.concept).toMatchObject({ stage: 'concept', dateMode: 'open' });
+    expect(payload.concept).toMatchObject({
+      stage: 'concept',
+      dateMode: 'options',
+      dateOptions: [
+        { id: 'o1', start: '2026-12-02', time: '19:00' },
+        { id: 'o2', start: '2026-12-05', time: null },
+        { id: 'o3', start: '2026-12-06', time: null },
+      ],
+    });
   });
 
   it('asks for the date in Exact date mode, then saves it as the event date', async () => {
@@ -157,9 +177,6 @@ describe('Create experience — screen 1, idea, date, place', () => {
     renderFlow();
     await fillTitle(user);
     await user.click(screen.getByTestId('idea-mode-period'));
-    // Any day is selected until they say otherwise.
-    expect(screen.getByTestId('idea-day-any')).toHaveAttribute('aria-pressed', 'true');
-    await user.click(screen.getByTestId('idea-day-weekends'));
 
     await user.click(screen.getByTestId('idea-continue'));
     expect(screen.getByTestId('idea-error-period-start')).toBeInTheDocument();
@@ -173,15 +190,17 @@ describe('Create experience — screen 1, idea, date, place', () => {
     const payload = lastDraftCall()[2];
     expect(payload.startDate).toBeNull();
     expect(payload.concept).toMatchObject({
-      dateMode: 'period', periodStart: '2026-10-25', periodEnd: '2026-11-01', dayPreference: 'weekends',
+      dateMode: 'period', periodStart: '2026-10-25', periodEnd: '2026-11-01',
     });
+    // One period is a date range, not a vote.
+    expect(payload.concept.dateOptions).toBeUndefined();
   });
 
   it('finds any place on the map, offers the Great venue there, and links the one picked', async () => {
     const user = userEvent.setup();
     renderFlow();
     await fillTitle(user);
-    await user.click(screen.getByTestId('idea-mode-open'));
+    fireEvent.change(screen.getByTestId('idea-exact-start'), { target: { value: '2026-10-31' } });
 
     await user.type(screen.getByTestId('idea-place-search'), 'Jard');
     await user.click(await screen.findByTestId('idea-place-result-0'));
@@ -201,7 +220,7 @@ describe('Create experience — screen 1, idea, date, place', () => {
     const user = userEvent.setup();
     renderFlow();
     await fillTitle(user);
-    await user.click(screen.getByTestId('idea-mode-open'));
+    fireEvent.change(screen.getByTestId('idea-exact-start'), { target: { value: '2026-10-31' } });
     await user.type(screen.getByTestId('idea-place-search'), 'Jard');
     await user.click(await screen.findByTestId('idea-place-result-0'));
     await user.click(await screen.findByTestId('idea-venue-venue-1'));
@@ -223,7 +242,7 @@ describe('Create experience — screen 1, idea, date, place', () => {
     const user = userEvent.setup();
     renderFlow();
     await fillTitle(user);
-    await user.click(screen.getByTestId('idea-mode-open'));
+    fireEvent.change(screen.getByTestId('idea-exact-start'), { target: { value: '2026-10-31' } });
     await user.type(screen.getByTestId('idea-place-search'), 'Barcelo');
     await user.click(await screen.findByTestId('idea-place-result-1'));
     await user.click(screen.getByTestId('idea-continue'));
@@ -237,7 +256,7 @@ describe('Create experience — screen 1, idea, date, place', () => {
 
 async function toScreenTwo(user: ReturnType<typeof userEvent.setup>) {
   await fillTitle(user);
-  await user.click(screen.getByTestId('idea-mode-open'));
+  fireEvent.change(screen.getByTestId('idea-exact-start'), { target: { value: '2026-10-31' } });
   await user.click(screen.getByTestId('idea-continue'));
   await screen.findByRole('heading', { name: 'What do you want to do?' });
 }
@@ -368,7 +387,7 @@ describe('Create experience — screen 2, who is it for', () => {
     await user.click(screen.getByTestId('idea-back'));
 
     expect(screen.getByTestId('idea-title')).toHaveValue('Halloween coffee rave');
-    expect(screen.getByTestId('idea-mode-open')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('idea-exact-start')).toHaveValue('2026-10-31');
 
     await user.click(screen.getByTestId('idea-continue'));
     await screen.findByRole('heading', { name: 'What do you want to do?' });
@@ -412,7 +431,7 @@ describe('Create experience — screen 3, what do you still need', () => {
 
     await screen.findByRole('heading', { name: 'Check your idea' });
     expect(screen.getByTestId('idea-post')).toHaveTextContent('Post idea');
-    expect(screen.getByTestId('idea-continue')).toHaveTextContent('Build the full event now');
+    expect(screen.getByTestId('idea-continue')).toHaveTextContent('Make it an event');
     await user.click(screen.getByTestId('idea-continue'));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/event-builder/draft-1', { replace: true }));
     expect(collabCalls()).toHaveLength(0);
@@ -527,7 +546,7 @@ describe('Create experience — review, send and keep building', () => {
     const user = userEvent.setup();
     renderFlow();
     await toReviewWithVenueAndPeople(user);
-    expect(screen.getByTestId('idea-continue')).toHaveTextContent('Build the full event now');
+    expect(screen.getByTestId('idea-continue')).toHaveTextContent('Make it an event');
     await user.type(screen.getByTestId('idea-note'), 'We bring the speakers.');
     await user.click(screen.getByTestId('idea-continue'));
 
@@ -649,7 +668,7 @@ describe('Create experience — reopening a draft', () => {
     renderWithDraft('draft-x');
     expect(await screen.findByTestId('idea-save-error')).toHaveTextContent(/couldn't open that idea/);
     await fillTitle(user);
-    await user.click(screen.getByTestId('idea-mode-open'));
+    fireEvent.change(screen.getByTestId('idea-exact-start'), { target: { value: '2026-10-31' } });
     await user.click(screen.getByTestId('idea-continue'));
     await screen.findByRole('heading', { name: 'What do you want to do?' });
     expect(apiRequest.mock.calls.some(([m, u]) => m === 'PUT' && u === '/api/experience-drafts/draft-x')).toBe(false);
@@ -661,7 +680,7 @@ describe('Create experience — keyboard and small things', () => {
   it('continues when Enter is pressed in the title', async () => {
     const user = userEvent.setup();
     renderFlow();
-    await user.click(screen.getByTestId('idea-mode-open'));
+    fireEvent.change(screen.getByTestId('idea-exact-start'), { target: { value: '2026-10-31' } });
     await user.type(screen.getByTestId('idea-title'), 'Halloween coffee rave{Enter}');
     await screen.findByRole('heading', { name: 'What do you want to do?' });
   });
@@ -669,9 +688,10 @@ describe('Create experience — keyboard and small things', () => {
   it('does not submit when a button other than Continue is pressed', async () => {
     const user = userEvent.setup();
     renderFlow();
+    await user.click(screen.getByTestId('idea-mode-options'));
+    await user.click(screen.getByTestId('idea-option-add'));
     await user.click(screen.getByTestId('idea-mode-period'));
-    await user.click(screen.getByTestId('idea-day-weekends'));
-    await user.click(screen.getByTestId('idea-mode-open'));
+    await user.click(screen.getByTestId('idea-period-add'));
     expect(apiRequest).not.toHaveBeenCalledWith('POST', '/api/experience-drafts', expect.anything());
   });
 
@@ -683,7 +703,7 @@ describe('Create experience — keyboard and small things', () => {
     const user = userEvent.setup();
     renderFlow();
     await fillTitle(user);
-    await user.click(screen.getByTestId('idea-mode-open'));
+    fireEvent.change(screen.getByTestId('idea-exact-start'), { target: { value: '2026-10-31' } });
     await user.click(screen.getByTestId('idea-continue'));
     await screen.findByTestId('idea-save-error');
 
@@ -701,7 +721,7 @@ describe('Create experience — saving', () => {
     const user = userEvent.setup();
     renderFlow();
     await fillTitle(user);
-    await user.click(screen.getByTestId('idea-mode-open'));
+    fireEvent.change(screen.getByTestId('idea-exact-start'), { target: { value: '2026-10-31' } });
     await user.click(screen.getByTestId('idea-continue'));
 
     expect(await screen.findByTestId('idea-save-error')).toBeInTheDocument();
@@ -721,7 +741,7 @@ describe('Create experience — saving', () => {
     const user = userEvent.setup();
     renderFlow();
     await fillTitle(user);
-    await user.click(screen.getByTestId('idea-mode-open'));
+    fireEvent.change(screen.getByTestId('idea-exact-start'), { target: { value: '2026-10-31' } });
     await user.click(screen.getByTestId('idea-continue'));
     await user.click(screen.getByTestId('idea-continue'));
 
@@ -738,7 +758,7 @@ describe('Create experience — saving', () => {
     const user = userEvent.setup();
     renderFlow();
     await fillTitle(user);
-    await user.click(screen.getByTestId('idea-mode-open'));
+    fireEvent.change(screen.getByTestId('idea-exact-start'), { target: { value: '2026-10-31' } });
     await user.click(screen.getByTestId('idea-continue'));
 
     expect(await screen.findByTestId('idea-save-error')).toBeInTheDocument();

@@ -1,0 +1,383 @@
+import type { Express } from "express";
+import { and, asc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { db } from "./db";
+import {
+  creatorProfiles,
+  experiencePartners,
+  experiences,
+  promoterProfiles,
+  sponsorProfiles,
+  users,
+  venueOpenSlots,
+  venues,
+} from "@shared/schema";
+import { localToday, openSlotInputSchema, slotIsCurrent } from "@shared/venueOpenSlots";
+import { isBrandPromoter } from "@shared/partnerProfiles";
+import { isAuthenticated } from "./supabaseAuth";
+
+/**
+ * Venue open slots (board PF4) and the public community and brand profiles
+ * (boards PF2, PF3 and PF5). The venue page itself reads /api/v/:slug.
+ *
+ * Only what each account chose to show is returned: names, pictures, the
+ * field they work in, what they look for and offer. Never an email, a payout
+ * detail or a phone number. Test accounts are left out, as on the Activity feed.
+ */
+
+function signedInId(req: any): string | null {
+  return req.user?.claims?.sub || req.user?.id || null;
+}
+
+async function isAdmin(userId: string): Promise<boolean> {
+  const [user] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
+  return user?.role === "admin";
+}
+
+/** An event anyone may see, from today on. */
+function publicUpcoming() {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return and(
+    inArray(experiences.status, ["approved", "published"]),
+    or(isNull(experiences.hiddenFromPublic), eq(experiences.hiddenFromPublic, false)),
+    isNull(experiences.archivedAt),
+    gte(experiences.startDate, today),
+  );
+}
+
+/** What an event row on a profile needs (EventRow in eventBits). */
+const EVENT_FIELDS = {
+  id: experiences.id,
+  slug: experiences.slug,
+  title: experiences.title,
+  creatorId: experiences.creatorId,
+  coverImageUrl: experiences.coverImageUrl,
+  gallery: experiences.gallery,
+  category: experiences.category,
+  activity: experiences.activity,
+  startDate: experiences.startDate,
+  endDate: experiences.endDate,
+  startTime: experiences.startTime,
+  location: experiences.location,
+  city: experiences.city,
+  ticketSkus: experiences.ticketSkus,
+  price: experiences.price,
+  pricePerPerson: experiences.pricePerPerson,
+  currency: experiences.currency,
+  maxParticipants: experiences.maxParticipants,
+  currentParticipants: experiences.currentParticipants,
+};
+
+const COMMUNITY_FIELDS = {
+  userId: creatorProfiles.userId,
+  displayName: creatorProfiles.displayName,
+  profilePhoto: creatorProfiles.profilePhoto,
+  tagline: creatorProfiles.tagline,
+  bio: creatorProfiles.bio,
+  expertiseTags: creatorProfiles.expertiseTags,
+  location: creatorProfiles.location,
+  city: creatorProfiles.city,
+  category: creatorProfiles.category,
+  categoryOther: creatorProfiles.categoryOther,
+  lookingFor: creatorProfiles.lookingFor,
+  lookingForOther: creatorProfiles.lookingForOther,
+  openToPerks: creatorProfiles.openToPerks,
+  openToPromoters: creatorProfiles.openToPromoters,
+  socialLinks: creatorProfiles.socialLinks,
+};
+
+const SPONSOR_FIELDS = {
+  userId: sponsorProfiles.userId,
+  displayName: sponsorProfiles.displayName,
+  logoUrl: sponsorProfiles.logoUrl,
+  sponsorCategories: sponsorProfiles.sponsorCategories,
+  targetAudience: sponsorProfiles.targetAudience,
+  offering: sponsorProfiles.offering,
+  offerDescription: sponsorProfiles.offerDescription,
+  openToContact: sponsorProfiles.openToContact,
+};
+
+const PROMOTER_FIELDS = {
+  userId: promoterProfiles.userId,
+  displayName: promoterProfiles.displayName,
+  profilePhoto: promoterProfiles.profilePhoto,
+  bio: promoterProfiles.bio,
+  promoterType: promoterProfiles.promoterType,
+  promoterTypeOther: promoterProfiles.promoterTypeOther,
+  city: promoterProfiles.city,
+  category: promoterProfiles.category,
+  categoryOther: promoterProfiles.categoryOther,
+  promotesCategories: promoterProfiles.promotesCategories,
+  typicalReach: promoterProfiles.typicalReach,
+  openToCommissionDeals: promoterProfiles.openToCommissionDeals,
+};
+
+const notTestAccount = () => or(isNull(users.testAccount), eq(users.testAccount, false));
+
+async function upcomingEventsBy(creatorIds: string[], limitEach: number) {
+  if (!creatorIds.length) return new Map<string, any[]>();
+  const rows = await db
+    .select(EVENT_FIELDS)
+    .from(experiences)
+    .where(and(inArray(experiences.creatorId, creatorIds), publicUpcoming()))
+    .orderBy(asc(experiences.startDate))
+    .limit(2000);
+  const byCreator = new Map<string, any[]>();
+  for (const row of rows) {
+    const list = byCreator.get(row.creatorId) ?? [];
+    list.push(row);
+    byCreator.set(row.creatorId, list);
+  }
+  if (limitEach > 0) byCreator.forEach((list, key) => byCreator.set(key, list.slice(0, limitEach)));
+  return byCreator;
+}
+
+/** The public slots of approved venues that still have a day to come. */
+async function currentSlots(venueId?: string) {
+  const rows = await db
+    .select({ slot: venueOpenSlots })
+    .from(venueOpenSlots)
+    .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))
+    .where(and(
+      eq(venueOpenSlots.status, "published"),
+      eq(venues.approved, true),
+      venueId ? eq(venueOpenSlots.venueId, venueId) : undefined,
+    ))
+    .orderBy(asc(venueOpenSlots.startsOn))
+    .limit(1000);
+  const today = localToday();
+  return rows.map(({ slot }) => slot).filter((slot) => slotIsCurrent(slot, today));
+}
+
+export function registerProfileAndSlotRoutes(app: Express) {
+  // ── Venue open slots ──────────────────────────────────────────────────────
+
+  app.get("/api/venue-open-slots", async (req: any, res) => {
+    try {
+      const venueId = req.query?.venueId ? String(req.query.venueId) : undefined;
+      res.json(await currentSlots(venueId));
+    } catch (error) {
+      console.error("Error loading open slots:", error);
+      res.status(500).json({ message: "Failed to load open slots" });
+    }
+  });
+
+  app.get("/api/venue-open-slots/mine", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = signedInId(req);
+      if (!userId) return res.status(401).json({ message: "Unauthorized" });
+      const rows = await db
+        .select({ slot: venueOpenSlots, venueName: venues.name, venueSlug: venues.slug })
+        .from(venueOpenSlots)
+        .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))
+        .where(and(eq(venues.createdBy, userId), ne(venueOpenSlots.status, "withdrawn")))
+        .orderBy(asc(venueOpenSlots.startsOn));
+      res.json(rows.map(({ slot, venueName, venueSlug }) => ({ ...slot, venueName, venueSlug })));
+    } catch (error) {
+      console.error("Error loading own open slots:", error);
+      res.status(500).json({ message: "Failed to load your open slots" });
+    }
+  });
+
+  app.post("/api/venue-open-slots", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = signedInId(req);
+      if (!userId) return res.status(401).json({ message: "Unauthorized" });
+      const parsed = openSlotInputSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.issues[0]?.message || "Check the slot details" });
+      }
+      const input = parsed.data;
+      const [venue] = await db.select().from(venues).where(eq(venues.id, input.venueId)).limit(1);
+      if (!venue) return res.status(404).json({ message: "Venue not found" });
+      if (venue.createdBy !== userId && !(await isAdmin(userId))) {
+        return res.status(403).json({ message: "Only the venue can open a slot here" });
+      }
+      const [slot] = await db
+        .insert(venueOpenSlots)
+        .values({
+          venueId: venue.id,
+          createdBy: userId,
+          title: input.title,
+          weekdays: input.weekdays,
+          startTime: input.startTime,
+          endTime: input.endTime,
+          spots: input.spots,
+          pricePerPerson: input.pricePerPerson == null ? null : String(input.pricePerPerson),
+          currency: input.currency,
+          openTo: input.openTo,
+          startsOn: input.startsOn,
+          repeatWeeks: input.repeatWeeks,
+          status: input.status,
+        })
+        .returning();
+      res.status(201).json(slot);
+    } catch (error) {
+      console.error("Error opening a slot:", error);
+      res.status(500).json({ message: "Failed to open that slot" });
+    }
+  });
+
+  app.patch("/api/venue-open-slots/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = signedInId(req);
+      if (!userId) return res.status(401).json({ message: "Unauthorized" });
+      const status = String(req.body?.status || "");
+      if (!["published", "draft", "withdrawn"].includes(status)) {
+        return res.status(400).json({ message: "Choose publish, draft or withdraw" });
+      }
+      const [row] = await db
+        .select({ slot: venueOpenSlots, ownerId: venues.createdBy })
+        .from(venueOpenSlots)
+        .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))
+        .where(eq(venueOpenSlots.id, req.params.id))
+        .limit(1);
+      if (!row) return res.status(404).json({ message: "Slot not found" });
+      if (row.ownerId !== userId && !(await isAdmin(userId))) {
+        return res.status(403).json({ message: "Only the venue can change this slot" });
+      }
+      const [updated] = await db
+        .update(venueOpenSlots)
+        .set({ status, updatedAt: new Date() })
+        .where(eq(venueOpenSlots.id, row.slot.id))
+        .returning();
+      res.json(updated);
+    } catch (error) {
+      console.error("Error updating a slot:", error);
+      res.status(500).json({ message: "Failed to update that slot" });
+    }
+  });
+
+  // ── Communities ───────────────────────────────────────────────────────────
+
+  app.get("/api/profiles/communities", async (_req, res) => {
+    try {
+      const rows = await db
+        .select(COMMUNITY_FIELDS)
+        .from(creatorProfiles)
+        .innerJoin(users, eq(users.id, creatorProfiles.userId))
+        .where(and(eq(creatorProfiles.completed, true), notTestAccount()))
+        .limit(500);
+      const events = await upcomingEventsBy(rows.map((row) => row.userId), 0);
+      const list = rows.map((row) => {
+        const upcoming = events.get(row.userId) ?? [];
+        const { bio: _bio, socialLinks: _links, ...card } = row;
+        return {
+          ...card,
+          upcomingCount: upcoming.length,
+          nextEvent: upcoming[0]
+            ? { id: upcoming[0].id, slug: upcoming[0].slug, title: upcoming[0].title, startDate: upcoming[0].startDate }
+            : null,
+        };
+      });
+      // Communities with something coming up first, then by name.
+      list.sort((a, b) =>
+        (b.upcomingCount > 0 ? 1 : 0) - (a.upcomingCount > 0 ? 1 : 0)
+        || String(a.displayName).localeCompare(String(b.displayName)));
+      res.json(list);
+    } catch (error) {
+      console.error("Error loading communities:", error);
+      res.status(500).json({ message: "Failed to load communities" });
+    }
+  });
+
+  app.get("/api/profiles/communities/:userId", async (req, res) => {
+    try {
+      const [row] = await db
+        .select(COMMUNITY_FIELDS)
+        .from(creatorProfiles)
+        .innerJoin(users, eq(users.id, creatorProfiles.userId))
+        .where(and(eq(creatorProfiles.userId, req.params.userId), eq(creatorProfiles.completed, true), notTestAccount()))
+        .limit(1);
+      if (!row) return res.status(404).json({ message: "Community not found" });
+      const events = await upcomingEventsBy([row.userId], 0);
+      const upcoming = events.get(row.userId) ?? [];
+      const links = (row.socialLinks || {}) as { website?: string; instagram?: string };
+      res.json({
+        ...row,
+        socialLinks: { website: links.website || null, instagram: links.instagram || null },
+        upcomingCount: upcoming.length,
+        events: upcoming.slice(0, 6),
+      });
+    } catch (error) {
+      console.error("Error loading a community:", error);
+      res.status(500).json({ message: "Failed to load that community" });
+    }
+  });
+
+  // ── Brands (a sponsor profile, a brand promoter, or both) ─────────────────
+
+  async function loadBrands(userId?: string) {
+    const [sponsors, promoters] = await Promise.all([
+      db
+        .select(SPONSOR_FIELDS)
+        .from(sponsorProfiles)
+        .innerJoin(users, eq(users.id, sponsorProfiles.userId))
+        .where(and(
+          eq(sponsorProfiles.completed, true),
+          or(isNull(sponsorProfiles.openToContact), eq(sponsorProfiles.openToContact, true)),
+          notTestAccount(),
+          userId ? eq(sponsorProfiles.userId, userId) : undefined,
+        ))
+        .limit(500),
+      db
+        .select(PROMOTER_FIELDS)
+        .from(promoterProfiles)
+        .innerJoin(users, eq(users.id, promoterProfiles.userId))
+        .where(and(
+          eq(promoterProfiles.completed, true),
+          eq(promoterProfiles.promoterType, "brand"),
+          notTestAccount(),
+          userId ? eq(promoterProfiles.userId, userId) : undefined,
+        ))
+        .limit(500),
+    ]);
+    const byUser = new Map<string, { userId: string; sponsor: any; promoter: any }>();
+    for (const sponsor of sponsors) byUser.set(sponsor.userId, { userId: sponsor.userId, sponsor, promoter: null });
+    for (const promoter of promoters.filter(isBrandPromoter)) {
+      const entry = byUser.get(promoter.userId) ?? { userId: promoter.userId, sponsor: null, promoter: null };
+      entry.promoter = promoter;
+      byUser.set(promoter.userId, entry);
+    }
+    return Array.from(byUser.values()).map((entry) => ({
+      ...entry,
+      displayName: entry.sponsor?.displayName || entry.promoter?.displayName || "Brand",
+      photo: entry.sponsor?.logoUrl || entry.promoter?.profilePhoto || null,
+    }));
+  }
+
+  app.get("/api/profiles/brands", async (_req, res) => {
+    try {
+      const list = await loadBrands();
+      list.sort((a, b) => a.displayName.localeCompare(b.displayName));
+      res.json(list);
+    } catch (error) {
+      console.error("Error loading brands:", error);
+      res.status(500).json({ message: "Failed to load brands" });
+    }
+  });
+
+  app.get("/api/profiles/brands/:userId", async (req, res) => {
+    try {
+      const [brand] = await loadBrands(req.params.userId);
+      if (!brand) return res.status(404).json({ message: "Brand not found" });
+      // "Seen at": public events where they are a confirmed partner.
+      const seenAt = await db
+        .select({ id: experiences.id, slug: experiences.slug, title: experiences.title, startDate: experiences.startDate })
+        .from(experiencePartners)
+        .innerJoin(experiences, eq(experiencePartners.experienceId, experiences.id))
+        .where(and(
+          eq(experiencePartners.partnerUserId, brand.userId),
+          eq(experiencePartners.status, "confirmed"),
+          inArray(experiences.status, ["approved", "published"]),
+          or(isNull(experiences.hiddenFromPublic), eq(experiences.hiddenFromPublic, false)),
+        ))
+        .orderBy(sql`${experiences.startDate} DESC`)
+        .limit(6);
+      res.json({ ...brand, seenAt });
+    } catch (error) {
+      console.error("Error loading a brand:", error);
+      res.status(500).json({ message: "Failed to load that brand" });
+    }
+  });
+}

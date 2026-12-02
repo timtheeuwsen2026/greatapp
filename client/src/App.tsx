@@ -19,6 +19,7 @@ import { OrganiserShell } from "@/components/dashboard/OrganiserShell";
 import DashboardEventOrders from "@/pages/dashboard-event-orders";
 import DashboardOrders from "@/pages/dashboard-orders";
 import PlanPage from "@/pages/plan";
+import IdeaPage from "@/pages/idea-page";
 import DashboardAsPartner from "@/pages/dashboard-as-partner";
 import VenueDealAgreement from "@/pages/venue-deal-agreement";
 import ServiceProviderDashboard from "@/pages/service-provider-dashboard";
@@ -75,6 +76,7 @@ import EventCheckIn from "@/pages/event-check-in";
 import VenueHome from "@/pages/venue-home";
 import PartnerHome from "@/pages/partner-home";
 import CollabOpportunities from "@/pages/collab-opportunities";
+import PlacesNearYou from "@/pages/places-near-you";
 import CollabInvitePage from "@/pages/collab-invite";
 import EventPartnerInvitePage from "@/pages/event-partner-invite";
 import BookingSuccess from "@/pages/booking-success";
@@ -89,6 +91,7 @@ import EventBuilderPage from "@/pages/event-builder";
 import CreateExperiencePage from "@/pages/create-experience";
 import ReservationsDashboard from "@/pages/reservations";
 import PublicVenuePage from "@/pages/public-venue-page";
+import { BrandProfilePage, CommunityProfilePage } from "@/pages/partner-profile";
 import PublicEventPage from "@/pages/public-event-page";
 import About from "@/pages/about";
 import AdminAPIConsole from "@/pages/admin-api-console";
@@ -206,6 +209,8 @@ function Router() {
       <Route path="/dashboard/events">{() => <Redirect to="/creator-dashboard?tab=experiences" replace />}</Route>
       {/* Plan tab of the app (board PL1): tickets, ideas you're in on, drafts. */}
       <Route path="/plan" component={PlanPage} />
+      {/* One idea: I'm in with dates, or the owner's view (boards SW2, U8, SW4). */}
+      <Route path="/ideas/:id" component={IdeaPage} />
       <Route path="/dashboard/as-partner" component={DashboardAsPartner} />
       {/* Promote and Settings open inside the organiser menu, which stays visible (27 Nov, point 5). */}
       <Route path="/dashboard/promote">{() => <OrganiserShell><PromoterDashboard /></OrganiserShell>}</Route>
@@ -258,6 +263,8 @@ function Router() {
           so there is no gate here beyond being signed in. */}
       <Route path="/partner" component={PartnerHome} />
       <Route path="/collab-opportunities" component={CollabOpportunities} />
+      {/* Places near you from OpenStreetMap (board ST4). */}
+      <Route path="/places" component={PlacesNearYou} />
       {/* B2B negotiation, deliberately not under /messages: that inbox is
           the event's participant chat and this is two businesses agreeing money. */}
       <Route path="/deal-rooms/:id" component={DealRoomsPage} />
@@ -272,6 +279,8 @@ function Router() {
       <Route path="/service/profile-setup" component={ServiceProviderSetup} />
       <Route path="/venues" component={Venues} />
       <Route path="/v/:slug" component={PublicVenuePage} />
+      <Route path="/communities/:userId" component={CommunityProfilePage} />
+      <Route path="/brands/:userId" component={BrandProfilePage} />
       <Route path="/e/:slugOrId" component={PublicEventPage} />
       <Route path="/services" component={Services} />
       

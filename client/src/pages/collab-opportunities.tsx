@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Navigation from "@/components/navigation";
@@ -14,7 +14,10 @@ import CollabIdeaDetailDialog from "@/components/CollabIdeaDetailDialog";
 import { IDEA_FLOW_HREF } from "@/pages/create-experience";
 import CollabListingCard, { type CollabListing } from "@/components/CollabListingCard";
 import PartnerToolingGate from "@/components/PartnerToolingGate";
+import CollabBoardCards from "@/components/CollabBoardCards";
 import { useAuth } from "@/hooks/useAuth";
+import { isAdminUser } from "@/lib/authUtils";
+import { canHostEvents } from "@shared/partnerAccess";
 import { Handshake, Plus, Sparkles, History } from "lucide-react";
 
 type Opportunity = CollabListing & { posterId?: string; status?: string; canManage?: boolean };
@@ -49,7 +52,19 @@ export default function CollabOpportunities() {
   const [openIdeaId, setOpenIdeaId] = useState<string | null>(null);
   const [showPast, setShowPast] = useState(false);
   const [, navigate] = useLocation();
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
+  // The Collab board is for organisers, venues, brands and communities (Tim,
+  // 2 Dec). A participant posts ideas and joins them from Events instead.
+  const isParticipant = !authLoading && !!user && !canHostEvents({ role: user.role, isAdmin: isAdminUser(user) });
+
+  useEffect(() => {
+    if (!isParticipant) return;
+    toast({
+      title: "The Collab board is for hosts",
+      description: "It's where organisers, venues and brands find each other. Your ideas and the ones you're in are in My plans.",
+    });
+    navigate("/plan", { replace: true });
+  }, [isParticipant, navigate, toast]);
 
   const { data, isLoading, isError, refetch, isRefetching } = useQuery<{
     ready: Opportunity[];
@@ -165,14 +180,16 @@ export default function CollabOpportunities() {
     }
   };
 
+  if (isParticipant) return null;
+
   return (
     <div className="min-h-screen bg-gray-50">
       <Navigation />
 
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        <div className="flex items-start justify-between gap-4 mb-8">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10">
+        <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 flex items-center gap-2">
               <Handshake className="h-7 w-7 text-indigo-600" />
               Collab Opportunities
             </h1>
@@ -195,7 +212,7 @@ export default function CollabOpportunities() {
             account the same way the Partners tab does. */}
         <PartnerToolingGate>
           <Tabs defaultValue="posted">
-            <TabsList className="mb-6">
+            <TabsList className="mb-6 h-auto w-full flex-wrap justify-start sm:w-auto">
               <TabsTrigger value="posted" data-testid="tab-collab-posted">
                 Posted
                 {ready.length + forming.length > 0 && (
@@ -210,6 +227,10 @@ export default function CollabOpportunities() {
                 {suggestions.length > 0 && (
                   <Badge variant="secondary" className="ml-2">{suggestions.length}</Badge>
                 )}
+              </TabsTrigger>
+              {/* Board ST3: communities and places as cards, one-tap request. */}
+              <TabsTrigger value="cards" data-testid="tab-collab-cards">
+                Places and communities
               </TabsTrigger>
             </TabsList>
 
@@ -415,6 +436,10 @@ export default function CollabOpportunities() {
                 These are suggestions, not requests — nobody is waiting on an answer.
                 Anything with someone waiting is under Posted.
               </p>
+            </TabsContent>
+
+            <TabsContent value="cards">
+              <CollabBoardCards />
             </TabsContent>
           </Tabs>
         </PartnerToolingGate>

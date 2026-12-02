@@ -1,45 +1,74 @@
-import { useParams, useLocation } from "wouter";
+import { useMemo, useState } from "react";
+import { Link, useLocation, useParams } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
-import {
-  Carousel,
-  CarouselContent,
-  CarouselItem,
-  CarouselNext,
-  CarouselPrevious,
-} from "@/components/ui/carousel";
-import {
-  MapPin, Users, Globe, Instagram, Sparkles, Calendar, DollarSign,
-  Phone, Mail, Facebook, Youtube, Video, Bed, Clock, FileText,
-  Shield, Star, ChevronRight, Building, Coffee
-} from "lucide-react";
-import type { Venue, Experience } from "@shared/schema";
-import { format } from "date-fns";
+import { Globe, Instagram, Mail, Phone, Plus } from "lucide-react";
+import type { Experience, Venue } from "@shared/schema";
 import { normalizeImageUrl } from "@/lib/utils";
-import Navigation from "@/components/navigation";
+import { useAuth } from "@/hooks/useAuth";
 import { ReviewSummary } from "@/components/ReviewSummary";
+import { EventRow } from "@/components/events/eventBits";
+import {
+  BookRow,
+  ChipList,
+  InfoCard,
+  InfoRow,
+  ProfileFrame,
+  ProfileHeader,
+  Section,
+  WeekStrip,
+  primaryButton,
+  secondaryButton,
+  smallButton,
+} from "@/components/profiles/ProfileBits";
+import { SlotBookSheet } from "@/components/profiles/SlotBookSheet";
+import { useOpenDealRoom } from "@/components/profiles/partnerActions";
+import {
+  collabLabels,
+  formatSlotDay,
+  formatSlotPrice,
+  formatSlotTime,
+  localToday,
+  upcomingSlotDates,
+  weekStrip,
+  type OpenSlot,
+} from "@shared/venueOpenSlots";
+import { categoryLabels, groupSizeLabel, venueTypeLabel } from "@shared/partnerProfiles";
+import { TRIP_LENGTH_PREFERENCES, VIBE_PREFERENCES, formatQuietSlots } from "@shared/partnerTaxonomy";
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-function fmt(amount: number | string | null | undefined, currency = "EUR") {
-  const num = typeof amount === "string" ? parseFloat(amount) : (amount ?? 0);
-  if (!num || isNaN(num)) return null;
-  const symbols: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
-  return `${symbols[currency.toUpperCase()] ?? currency + " "}${num.toFixed(0)}`;
+/**
+ * A venue's public page (Tim, 2 Dec, board PF1): the same layout as an event
+ * and as the community and brand pages — name and type on the left, a square
+ * photo top right, then what you can book (open slots), when it is open, what
+ * the venue is open to, what it is good for, and Book a spot / Collab at the
+ * bottom. Every section comes from a field the venue filled in; an empty one
+ * is left out.
+ */
+
+function coverOf(venue: any): string | null {
+  const fromJson = Array.isArray(venue?.coverImages) ? venue.coverImages.find((entry: any) => entry?.url)?.url : null;
+  return venue?.coverImageUrl || fromJson || (venue?.galleryImages || [])[0] || venue?.logoUrl || null;
 }
 
-function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <h2 className="text-xl font-semibold mb-3">{children}</h2>;
+function shortDate(value: string): string {
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
 export default function PublicVenuePage() {
   const { slug } = useParams();
   const [, setLocation] = useLocation();
+  const { user } = useAuth();
+  const { open: openRoom, pending: collabPending } = useOpenDealRoom();
+  const [bookKey, setBookKey] = useState<string | null>(null);
+  const [bookOpen, setBookOpen] = useState(false);
 
   const { data: venue, isLoading, error } = useQuery<Venue>({
     queryKey: [`/api/v/${slug}`],
+  });
+
+  const { data: slots = [] } = useQuery<OpenSlot[]>({
+    queryKey: ["/api/venue-open-slots", { venueId: venue?.id }],
+    enabled: !!venue?.id,
   });
 
   const { data: allExperiences = [] } = useQuery<Experience[]>({
@@ -47,435 +76,301 @@ export default function PublicVenuePage() {
     enabled: !!venue?.id,
   });
 
-  const upcomingExperiences = allExperiences
-    .filter((exp) => new Date(exp.startDate) > new Date())
-    .sort((a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime());
+  const today = localToday();
+  const bookDates = useMemo(() => upcomingSlotDates(slots, today, 6), [slots, today]);
+  const strip = useMemo(() => weekStrip(slots, today), [slots, today]);
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-background" data-testid="loading-venue-page">
-        <Navigation />
-        <div className="container mx-auto px-4 py-8">
-          <div className="animate-pulse space-y-8">
-            <div className="h-96 bg-muted rounded-lg" data-testid="skeleton-hero" />
-            <div className="h-12 bg-muted rounded w-1/2" />
-            <div className="h-24 bg-muted rounded" />
+      <ProfileFrame testId="loading-venue-page">
+        <div className="animate-pulse space-y-4">
+          <div className="flex justify-between gap-3">
+            <div className="flex-1 space-y-2">
+              <div className="h-3 w-24 rounded bg-gray-200" />
+              <div className="h-7 w-2/3 rounded bg-gray-200" />
+              <div className="h-4 w-1/2 rounded bg-gray-200" />
+            </div>
+            <div className="h-[104px] w-[104px] rounded-[18px] bg-gray-200" data-testid="skeleton-hero" />
           </div>
+          <div className="h-24 rounded-xl bg-gray-200" />
         </div>
-      </div>
+      </ProfileFrame>
     );
   }
 
   if (error || !venue) {
     return (
-      <div className="min-h-screen bg-background" data-testid="error-venue-page">
-        <Navigation />
-        <div className="flex items-center justify-center min-h-[calc(100vh-64px)]">
-          <Card className="max-w-md w-full">
-            <CardContent className="pt-6 text-center">
-              <h2 className="text-2xl font-bold mb-2" data-testid="text-error-title">Venue Not Found</h2>
-              <p className="text-muted-foreground mb-4">
-                This venue doesn't exist or hasn't been approved yet.
-              </p>
-              <Button onClick={() => setLocation("/")}>Go Home</Button>
-            </CardContent>
-          </Card>
+      <ProfileFrame testId="error-venue-page">
+        <div className="rounded-2xl border bg-white p-8 text-center dark:bg-gray-900">
+          <h2 className="mb-2 text-2xl font-bold" data-testid="text-error-title">Venue not found</h2>
+          <p className="mb-4 text-gray-600">This venue doesn't exist or hasn't been approved yet.</p>
+          <button type="button" className={`${primaryButton} w-full`} onClick={() => setLocation("/venues")}>
+            See all venues
+          </button>
         </div>
-      </div>
+      </ProfileFrame>
     );
   }
 
-  const allImages = [
-    ...(venue.coverImageUrl ? [venue.coverImageUrl] : []),
-    ...(venue.galleryImages || []),
+  const v = venue as any;
+  const isOwner = !!user?.id && user.id === v.createdBy;
+  const isDaytime = v.venueType === "daytime";
+  const type = venueTypeLabel(v);
+  const place = v.friendlyAddress || v.city;
+  const capacity = Number(v.capacity) || 0;
+
+  const slotTitles = Array.from(new Set(slots.map((slot) => slot.title.trim()).filter(Boolean)));
+  const collab = collabLabels(slots);
+  const quietTimes = formatQuietSlots(v.quietSlots, 4);
+  const openPeriods = (Array.isArray(v.openPeriods) ? v.openPeriods : [])
+    .filter((period: any) => period?.endDate && period.endDate >= today)
+    .slice(0, 3)
+    .map((period: any) => `${shortDate(period.startDate)} to ${shortDate(period.endDate)}`);
+  const openToCollab = collab.length > 0 || !!quietTimes || openPeriods.length > 0;
+
+  const openTo = [
+    ...collab,
+    ...(v.openToPerks ? ["Perks or credits"] : []),
+    ...(v.openToPromoters ? ["Promoters"] : []),
   ];
-  const isDaytime = (venue as any).venueType === "daytime";
-  const currency = (venue.currency || "EUR").toUpperCase();
+  const bestFor = groupSizeLabel(v.preferredGroupMin, v.preferredGroupMax);
+  const tripLengths = (v.preferredTripLengths || [])
+    .map((id: string) => TRIP_LENGTH_PREFERENCES.find((entry) => entry.id === id)?.label)
+    .filter(Boolean)
+    .join(", ");
+  const showCollabCard = openTo.length > 0 || !!bestFor || !!quietTimes || openPeriods.length > 0 || !!tripLengths;
+
+  const goodFor = Array.from(new Set([
+    ...categoryLabels(v.preferredCreatorCategories),
+    ...(v.preferredVibes || []).map((id: string) => VIBE_PREFERENCES.find((entry) => entry.id === id)?.label).filter(Boolean),
+    ...(v.vibes || []),
+  ])) as string[];
+
+  const amenities = Array.from(new Set([...(v.amenities || []), ...(v.customAmenities || [])])) as string[];
+  const services = (Array.isArray(v.services) ? v.services : []).map((service: any) => service?.title).filter(Boolean) as string[];
+  const rooms = !isDaytime && Array.isArray(v.venueRoomTypes) ? v.venueRoomTypes : [];
+  const gallery = ((v.galleryImages || []) as string[]).filter((image) => image && image !== coverOf(v)).slice(0, 8);
+
+  const upcomingEvents = allExperiences
+    .filter((exp: any) => !exp.hiddenFromPublic && !exp.archivedAt)
+    .filter((exp) => new Date(exp.startDate) >= new Date(`${today}T00:00:00`))
+    .sort((a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime())
+    .slice(0, 5);
+
+  const startCollab = () =>
+    openRoom({
+      subjectType: "open_event",
+      subjectId: v.id,
+      counterpartId: v.createdBy,
+      title: `Collab with ${v.name}`,
+      venueId: v.id,
+    });
+
+  const book = (key?: string) => {
+    setBookKey(key ?? null);
+    setBookOpen(true);
+  };
+
+  const actions = (
+    <>
+      {bookDates.length > 0 && (
+        <button type="button" className={primaryButton} onClick={() => book()} data-testid="button-book-venue">
+          Book a spot
+        </button>
+      )}
+      {!isOwner && (
+        <button
+          type="button"
+          className={bookDates.length > 0 ? secondaryButton : primaryButton}
+          onClick={startCollab}
+          disabled={collabPending}
+          data-testid="button-collab-venue"
+        >
+          Collab
+        </button>
+      )}
+      {isOwner && (
+        <Link href="/venue-dashboard?tab=availability" className={bookDates.length > 0 ? secondaryButton : primaryButton} data-testid="link-open-slot">
+          <Plus className="mr-1.5 h-4 w-4" /> Open a slot
+        </Link>
+      )}
+    </>
+  );
 
   return (
-    <div className="min-h-screen bg-background">
-      <Navigation />
+    <ProfileFrame actions={actions} testId="public-venue-page">
+      <ProfileHeader
+        kicker={["VENUE", type.toUpperCase()].filter(Boolean).join(" · ")}
+        name={v.name}
+        nameTestId="text-venue-name"
+        subline={[place, capacity ? `up to ${capacity} people` : ""].filter(Boolean).join(" · ")}
+        photo={coverOf(v)}
+        chips={
+          <ChipList
+            items={[
+              ...(openToCollab ? [{ label: "Open to collab", tone: "green" as const }] : []),
+              ...slotTitles.slice(0, 3),
+            ]}
+          />
+        }
+      />
+      {v.tagline && <p className="-mt-2 text-sm italic text-gray-600 dark:text-gray-300">{v.tagline}</p>}
 
-      {/* ── Hero Image Carousel ── */}
-      <div className="relative h-[480px] bg-muted">
-        {allImages.length > 0 ? (
-          <Carousel className="w-full h-full">
-            <CarouselContent>
-              {allImages.map((image, i) => (
-                <CarouselItem key={i}>
-                  <div className="relative w-full h-[480px]">
-                    <img
-                      src={normalizeImageUrl(image) || ""}
-                      alt={`${venue.name} — photo ${i + 1}`}
-                      className="w-full h-full object-cover"
-                      data-testid={`img-gallery-${i}`}
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" />
-                  </div>
-                </CarouselItem>
-              ))}
-            </CarouselContent>
-            {allImages.length > 1 && (
-              <>
-                <CarouselPrevious className="left-4" />
-                <CarouselNext className="right-4" />
-              </>
-            )}
-          </Carousel>
-        ) : (
-          <div className="w-full h-full flex items-center justify-center bg-muted">
-            <Sparkles className="w-16 h-16 text-muted-foreground" />
+      {bookDates.length > 0 && (
+        <Section label="Book a spot" id="book" testId="section-book">
+          <div className="flex flex-col gap-2">
+            {bookDates.map((entry) => {
+              const key = `${entry.slot.id}|${entry.day}`;
+              return (
+                <BookRow
+                  key={key}
+                  testId={`book-row-${key}`}
+                  title={`${formatSlotDay(entry.day)} · ${formatSlotTime(entry.slot)}`}
+                  sub={`${entry.slot.title} · ${entry.slot.spots} ${entry.slot.spots === 1 ? "spot" : "spots"}`}
+                  price={formatSlotPrice(entry.slot.pricePerPerson, entry.slot.currency)}
+                  action={
+                    <button type="button" className={smallButton} onClick={() => book(key)}>
+                      Book
+                    </button>
+                  }
+                />
+              );
+            })}
           </div>
-        )}
+        </Section>
+      )}
 
-        {/* Overlay: name + location + tags */}
-        <div className="absolute bottom-0 left-0 right-0 p-8">
-          <div className="container mx-auto">
-            {venue.tagline && (
-              <p className="text-white/80 text-sm mb-1 italic">{venue.tagline}</p>
-            )}
-            <h1 className="text-4xl md:text-5xl font-bold text-white mb-2" data-testid="text-venue-name">
-              {venue.name}
-            </h1>
-            <div className="flex items-center gap-3 flex-wrap">
-              <div className="flex items-center gap-1.5 text-white/90">
-                <MapPin className="w-4 h-4" />
-                <span data-testid="text-venue-location">{venue.city}</span>
-              </div>
-              {isDaytime && (
-                <Badge className="bg-amber-500 text-white border-0">☀️ Daytime Space</Badge>
-              )}
-              {(venue.categories || []).slice(0, 3).map((cat: string) => (
-                <Badge key={cat} variant="secondary" className="bg-white/20 text-white border-0">
-                  {cat.replace(/_/g, " ")}
-                </Badge>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
+      {slots.length > 0 && strip.some((day) => day.spots > 0) && (
+        <Section label="Open this week">
+          <WeekStrip days={strip} />
+        </Section>
+      )}
 
-      {/* ── Page Body ── */}
-      <div className="container mx-auto px-4 py-10">
-        <div className="grid lg:grid-cols-3 gap-8">
+      {showCollabCard && (
+        <Section label="Open to collab" testId="section-collab">
+          <InfoCard>
+            <ChipList items={openTo} />
+            {bestFor && <InfoRow label="Best for" value={bestFor} />}
+            {quietTimes && <InfoRow label="Usual times" value={quietTimes} />}
+            {openPeriods.length > 0 && <InfoRow label="Open dates" value={openPeriods.join(", ")} />}
+            {tripLengths && <InfoRow label="Trip length" value={tripLengths} />}
+          </InfoCard>
+        </Section>
+      )}
 
-          {/* ── Main Column ── */}
-          <div className="lg:col-span-2 space-y-8">
+      {goodFor.length > 0 && (
+        <Section label="Good for">
+          <ChipList items={goodFor} />
+        </Section>
+      )}
 
-            {/* About */}
-            <section>
-              <SectionTitle>About This Venue</SectionTitle>
-              <p className="text-muted-foreground leading-relaxed whitespace-pre-wrap" data-testid="text-venue-description">
-                {venue.description}
-              </p>
-            </section>
+      <Section label="What can happen there">
+        <InfoCard>
+          {v.description && (
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-gray-700 dark:text-gray-300" data-testid="text-venue-description">
+              {v.description}
+            </p>
+          )}
+          {capacity > 0 && <InfoRow label="Capacity" value={`Up to ${capacity} people`} />}
+          {isDaytime && v.standingCapacity && <InfoRow label="Standing" value={v.standingCapacity} />}
+          {isDaytime && v.seatedCapacity && <InfoRow label="Seated" value={v.seatedCapacity} />}
+          {v.location && <InfoRow label="Where" value={v.location} />}
+          {rooms.map((room: any, index: number) => (
+            <InfoRow key={`${room.name}-${index}`} label={room.name || room.type || "Room"} value={`${room.quantity || 1} × sleeps ${room.capacity}`} />
+          ))}
+          {v.cancellationPolicy && <InfoRow label="Cancellation" value={v.cancellationPolicy} />}
+        </InfoCard>
+        {amenities.length > 0 && <ChipList items={amenities} tone="muted" />}
+        {services.length > 0 && <ChipList items={services} tone="muted" />}
+      </Section>
 
-            {/* Vibes */}
-            {(venue.vibes || []).length > 0 && (
-              <section>
-                <SectionTitle>Vibes</SectionTitle>
-                <div className="flex flex-wrap gap-2">
-                  {(venue.vibes as string[]).map((v) => (
-                    <Badge key={v} variant="outline" className="capitalize">
-                      {v.replace(/_/g, " ")}
-                    </Badge>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Amenities */}
-            {((venue.amenities || []).length > 0 || (venue.customAmenities || []).length > 0) && (
-              <section>
-                <SectionTitle>Amenities</SectionTitle>
-                <div className="flex flex-wrap gap-2">
-                  {[...(venue.amenities || []), ...(venue.customAmenities || [])].map((a: string, i) => (
-                    <Badge key={i} variant="secondary" data-testid={`badge-amenity-${i}`}>
-                      {a}
-                    </Badge>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Services (JSONB with pricing) */}
-            {(venue.services || []).length > 0 && (
-              <section>
-                <SectionTitle>Services & Add-ons</SectionTitle>
-                <div className="grid sm:grid-cols-2 gap-3">
-                  {(venue.services as any[]).map((svc, i) => (
-                    <div key={i} className="flex justify-between items-start p-3 rounded-lg border bg-card">
-                      <div>
-                        <p className="font-medium text-sm">{svc.title}</p>
-                        {svc.description && (
-                          <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{svc.description}</p>
-                        )}
-                        {svc.frequency && (
-                          <span className="text-xs text-muted-foreground">{svc.frequency.replace(/_/g, " ")}</span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Room Types (multi-day venues) */}
-            {!isDaytime && (venue.venueRoomTypes || []).length > 0 && (
-              <section>
-                <SectionTitle>Room Types</SectionTitle>
-                <div className="grid sm:grid-cols-2 gap-4">
-                  {(venue.venueRoomTypes as any[]).map((room, i) => (
-                    <Card key={i}>
-                      <CardContent className="pt-4 space-y-1">
-                        <div className="flex justify-between items-center">
-                          <span className="font-semibold">{room.name}</span>
-                          <Badge variant="outline">{room.type}</Badge>
-                        </div>
-                        <div className="flex items-center gap-1 text-sm text-muted-foreground">
-                          <Users className="w-3.5 h-3.5" />
-                          <span>Capacity: {room.capacity} · Qty: {room.quantity}</span>
-                        </div>
-                        {room.bedConfiguration && (
-                          <p className="text-xs text-muted-foreground">{room.bedConfiguration}</p>
-                        )}
-                        {room.description && (
-                          <p className="text-xs text-muted-foreground line-clamp-2">{room.description}</p>
-                        )}
-                        {/* No nightly rate — venue profiles are visual only.
-                            Commercial terms come from the creator's Target Deal. */}
-                      </CardContent>
-                    </Card>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* What people who actually went thought. The same reviews they
-                left on the event, rolled up to the venue that hosted it. */}
-            <section>
-              <ReviewSummary
-                endpoint={`/api/venues/${venue.id}/reviews`}
-                title="Reviews"
-                emptyText="No one has reviewed an event at this venue yet."
+      {gallery.length > 0 && (
+        <Section label="Photos">
+          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
+            {gallery.map((image, index) => (
+              <img
+                key={image}
+                src={normalizeImageUrl(image) || ""}
+                alt={`${v.name} photo ${index + 1}`}
+                className="h-28 w-28 shrink-0 rounded-xl object-cover"
+                loading="lazy"
+                data-testid={`img-gallery-${index}`}
               />
-            </section>
-
-            {/* House Rules */}
-            {venue.houseRules && (
-              <section>
-                <SectionTitle>House Rules</SectionTitle>
-                <div className="p-4 bg-muted/50 rounded-lg">
-                  <p className="text-sm text-muted-foreground whitespace-pre-wrap">{venue.houseRules}</p>
-                </div>
-              </section>
-            )}
-
-            {/* Video */}
-            {venue.videoUrl && (
-              <section>
-                <SectionTitle>Venue Video</SectionTitle>
-                <div className="aspect-video rounded-lg overflow-hidden border">
-                  <iframe
-                    src={venue.videoUrl.replace("watch?v=", "embed/")}
-                    className="w-full h-full"
-                    allowFullScreen
-                    title="Venue video"
-                  />
-                </div>
-              </section>
-            )}
-
-            {/* Upcoming Experiences */}
-            {upcomingExperiences.length > 0 && (
-              <section>
-                <SectionTitle>Upcoming Events at This Venue</SectionTitle>
-                <div className="space-y-3">
-                  {upcomingExperiences.map((exp) => (
-                    <Card
-                      key={exp.id}
-                      className="hover:shadow-md transition-shadow cursor-pointer"
-                      onClick={() => setLocation(`/experience/${exp.id}`)}
-                      data-testid={`card-experience-${exp.id}`}
-                    >
-                      <CardContent className="p-4 flex gap-4">
-                        {exp.coverImageUrl && (
-                          <img
-                            src={normalizeImageUrl(exp.coverImageUrl) || ""}
-                            alt={exp.title}
-                            className="w-20 h-20 object-cover rounded shrink-0"
-                          />
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <p className="font-semibold line-clamp-1">{exp.title}</p>
-                          {exp.shortDescription && (
-                            <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{exp.shortDescription}</p>
-                          )}
-                          <div className="flex items-center gap-3 mt-1.5 text-xs text-muted-foreground">
-                            <span className="flex items-center gap-1">
-                              <Calendar className="w-3.5 h-3.5" />
-                              {format(new Date(exp.startDate), "MMM d, yyyy")}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <Users className="w-3.5 h-3.5" />
-                              {exp.currentParticipants}/{exp.maxParticipants}
-                            </span>
-                            {exp.price && (
-                              <span className="font-semibold text-foreground">
-                                {fmt(exp.price, exp.currency || "EUR")}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0 self-center" />
-                      </CardContent>
-                    </Card>
-                  ))}
-                </div>
-              </section>
-            )}
+            ))}
           </div>
+        </Section>
+      )}
 
-          {/* ── Sidebar ── */}
-          <aside className="space-y-4">
+      {upcomingEvents.length > 0 && (
+        <Section label="Next events here">
+          <ul className="flex flex-col gap-2">
+            {upcomingEvents.map((event) => <EventRow key={event.id} event={event} />)}
+          </ul>
+        </Section>
+      )}
 
-            {/* Quick Facts */}
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base">Quick Info</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3 text-sm">
+      <section>
+        <ReviewSummary
+          endpoint={`/api/venues/${v.id}/reviews`}
+          title="Reviews"
+          emptyText="No one has reviewed an event at this venue yet."
+        />
+      </section>
 
-                {/* Capacity */}
-                <div className="flex items-start gap-3">
-                  <Users className="w-4 h-4 text-muted-foreground mt-0.5 shrink-0" />
-                  <div>
-                    <p className="text-xs text-muted-foreground">Max Capacity</p>
-                    <p className="font-medium">{venue.capacity} guests</p>
-                    {isDaytime && (venue as any).standingCapacity && (
-                      <p className="text-xs text-muted-foreground">
-                        Standing: {(venue as any).standingCapacity}
-                        {(venue as any).seatedCapacity ? ` · Seated: ${(venue as any).seatedCapacity}` : ""}
-                      </p>
-                    )}
-                  </div>
-                </div>
+      {v.houseRules && (
+        <Section label="House rules">
+          <InfoCard>
+            <p className="whitespace-pre-wrap text-sm text-gray-700 dark:text-gray-300">{v.houseRules}</p>
+          </InfoCard>
+        </Section>
+      )}
 
-                {/* Location */}
-                <div className="flex items-start gap-3">
-                  <MapPin className="w-4 h-4 text-muted-foreground mt-0.5 shrink-0" />
-                  <div>
-                    <p className="text-xs text-muted-foreground">Location</p>
-                    <p className="font-medium">{venue.location || venue.city}</p>
-                    {venue.region && <p className="text-xs text-muted-foreground">{venue.region}</p>}
-                  </div>
-                </div>
-
-                {/* No pricing block. Venues publish photos, capacity and
-                    amenities; the commercial terms are negotiated per event
-                    through the creator's Target Deal. */}
-
-                {/* Cancellation */}
-                {venue.cancellationPolicy && (
-                  <div className="flex items-center gap-3">
-                    <Shield className="w-4 h-4 text-muted-foreground shrink-0" />
-                    <div>
-                      <p className="text-xs text-muted-foreground">Cancellation</p>
-                      <p className="font-medium">{venue.cancellationPolicy}</p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Approval Mode */}
-                {venue.approvalMode && (
-                  <div className="flex items-center gap-3">
-                    <Star className="w-4 h-4 text-muted-foreground shrink-0" />
-                    <div>
-                      <p className="text-xs text-muted-foreground">Booking Mode</p>
-                      <p className="font-medium">{venue.approvalMode}</p>
-                    </div>
-                  </div>
-                )}
-
-                <Separator />
-
-                {/* Contact */}
-                {venue.contactPerson && (
-                  <div className="flex items-center gap-3">
-                    <Building className="w-4 h-4 text-muted-foreground shrink-0" />
-                    <div>
-                      <p className="text-xs text-muted-foreground">Contact</p>
-                      <p className="font-medium">{venue.contactPerson}</p>
-                    </div>
-                  </div>
-                )}
-                {venue.contactEmail && (
-                  <a href={`mailto:${venue.contactEmail}`} className="flex items-center gap-3 hover:text-primary transition-colors">
-                    <Mail className="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span className="truncate">{venue.contactEmail}</span>
-                  </a>
-                )}
-                {venue.contactPhone && (
-                  <a href={`tel:${venue.contactPhone}`} className="flex items-center gap-3 hover:text-primary transition-colors">
-                    <Phone className="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span>{venue.contactPhone}</span>
-                  </a>
-                )}
-                {venue.website && (
-                  <a href={venue.website} target="_blank" rel="noopener noreferrer"
-                    className="flex items-center gap-3 hover:text-primary transition-colors">
-                    <Globe className="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span className="truncate">Website</span>
-                  </a>
-                )}
-                {venue.instagram && (
-                  <a href={`https://instagram.com/${venue.instagram.replace("@", "")}`}
-                    target="_blank" rel="noopener noreferrer"
-                    className="flex items-center gap-3 hover:text-primary transition-colors">
-                    <Instagram className="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span>{venue.instagram}</span>
-                  </a>
-                )}
-                {venue.facebook && (
-                  <a href={venue.facebook} target="_blank" rel="noopener noreferrer"
-                    className="flex items-center gap-3 hover:text-primary transition-colors">
-                    <Facebook className="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span>Facebook</span>
-                  </a>
-                )}
-                {venue.youtube && (
-                  <a href={venue.youtube} target="_blank" rel="noopener noreferrer"
-                    className="flex items-center gap-3 hover:text-primary transition-colors">
-                    <Youtube className="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span>YouTube</span>
-                  </a>
-                )}
-                {venue.whatsapp && (
-                  <a href={`https://wa.me/${venue.whatsapp.replace(/\D/g, "")}`}
-                    target="_blank" rel="noopener noreferrer"
-                    className="flex items-center gap-3 hover:text-primary transition-colors">
-                    <Phone className="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span>WhatsApp</span>
-                  </a>
-                )}
-              </CardContent>
-            </Card>
-
-            {/* Terms CTA */}
-            {venue.termsAndConditionsUrl && (
-              <a href={venue.termsAndConditionsUrl} target="_blank" rel="noopener noreferrer"
-                className="flex items-center gap-2 text-sm text-muted-foreground hover:text-primary transition-colors px-1">
-                <FileText className="w-4 h-4 shrink-0" />
-                View Terms & Conditions
+      {(v.website || v.instagram || v.contactEmail || v.contactPhone) && (
+        <Section label="Contact">
+          <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+            {v.website && (
+              <a href={v.website} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 hover:text-primary">
+                <Globe className="h-4 w-4" /> Website
               </a>
             )}
+            {v.instagram && (
+              <a
+                href={`https://instagram.com/${String(v.instagram).replace("@", "")}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 hover:text-primary"
+              >
+                <Instagram className="h-4 w-4" /> {v.instagram}
+              </a>
+            )}
+            {v.contactEmail && (
+              <a href={`mailto:${v.contactEmail}`} className="inline-flex items-center gap-1.5 hover:text-primary">
+                <Mail className="h-4 w-4" /> Email
+              </a>
+            )}
+            {v.contactPhone && (
+              <a href={`tel:${v.contactPhone}`} className="inline-flex items-center gap-1.5 hover:text-primary">
+                <Phone className="h-4 w-4" /> {v.contactPhone}
+              </a>
+            )}
+          </div>
+          {v.termsAndConditionsUrl && (
+            <a href={v.termsAndConditionsUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-gray-500 underline">
+              Terms and conditions
+            </a>
+          )}
+        </Section>
+      )}
 
-            <Button className="w-full" size="lg" data-testid="button-book-venue">
-              Book This Venue
-            </Button>
-          </aside>
-        </div>
-      </div>
-    </div>
+      {bookDates.length > 0 && (
+        <SlotBookSheet
+          open={bookOpen}
+          onOpenChange={setBookOpen}
+          venue={{ id: v.id, name: v.name, createdBy: v.createdBy }}
+          dates={bookDates}
+          initialKey={bookKey}
+        />
+      )}
+    </ProfileFrame>
   );
 }

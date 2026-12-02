@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { ArrowLeft, Plus, Search } from "lucide-react";
 import Navigation from "@/components/navigation";
@@ -9,6 +9,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { useCity } from "@/hooks/useCity";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { EventDeck, type DeckItem } from "@/components/events/EventDeck";
+import { ideaWhenText, useIdeaJoin, type IdeaForCard } from "@/components/events/IdeaCard";
+import { firstDateOf } from "@shared/ideaDates";
 import { EventRow, dayOf, eventHref, placeOf, priceLabel, priceOf, spotsLeft, toneOf } from "@/components/events/eventBits";
 import { ALL_CITIES, LIVE_CITIES, cityOfEvent, inCity, liveCityByName } from "@shared/cities";
 import { searchEvents } from "@shared/eventSearch";
@@ -40,7 +42,7 @@ type View = "list" | "cards";
 type ResultTab = "all" | "events" | "ideas" | "communities";
 type QuickFilter = "weekend" | "near" | "free" | "open";
 
-type PublicIdea = {
+type PublicIdea = IdeaForCard & {
   id: string;
   title: string;
   city: string | null;
@@ -53,6 +55,7 @@ type PublicIdea = {
   joinedByMe: boolean;
   mine: boolean;
   description: string | null;
+  myPicks?: string[];
 };
 
 type Community = {
@@ -101,8 +104,15 @@ function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: numb
 const NEAR_KM = 5;
 
 function ideaWhen(idea: PublicIdea): string {
-  if (!idea.estimatedStart) return "Date not decided yet";
+  if (idea.dateOptions?.length) return ideaWhenText(idea);
+  if (!idea.estimatedStart) return "Date to be agreed";
   return new Date(idea.estimatedStart).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+}
+
+/** When an idea sorts among events: its first date, else far away. */
+function ideaSortTime(idea: PublicIdea): number {
+  const first = firstDateOf(idea.dateOptions) ?? idea.estimatedStart?.slice(0, 10);
+  return first ? new Date(`${first}T12:00:00Z`).getTime() : Number.MAX_SAFE_INTEGER;
 }
 
 function initials(name: string): string {
@@ -166,26 +176,27 @@ export default function Experiences() {
     retry: false,
   });
 
-  const join = useMutation({
-    mutationFn: async ({ idea, on }: { idea: PublicIdea; on: boolean }) =>
-      (await apiRequest(on ? "POST" : "DELETE", `/api/ideas/${idea.id}/join`)).json(),
-    onSuccess: (_result, { on }) => {
-      queryClient.invalidateQueries({ queryKey: [`/api/ideas/open${cityParam ? `?city=${encodeURIComponent(cityParam)}` : ""}`] });
-      queryClient.invalidateQueries({ queryKey: ["/api/ideas/joined"] });
-      toast({ title: on ? "You're in" : "Removed", description: on ? "It's on your Plan. The organiser sees you're in." : "It's no longer on your Plan." });
-    },
-    onError: (err: any) => toast({ title: "Not saved", description: err?.message || "Try again.", variant: "destructive" }),
-  });
-
+  // I'm in, with the dates that work (Tim, 30 Nov; board L1b).
+  const join = useIdeaJoin();
   const sayImIn = (idea: PublicIdea) => {
-    if (!isAuthenticated) {
-      window.location.href = `/login?returnTo=${encodeURIComponent("/experiences")}`;
+    // Already in: the idea page shows your dates and lets you change them.
+    if (idea.joinedByMe) {
+      setLocation(`/ideas/${idea.id}`);
       return;
     }
-    join.mutate({ idea, on: !idea.joinedByMe });
+    join.start(idea, isAuthenticated);
   };
 
   const saveEvent = async (item: DeckItem): Promise<boolean> => {
+    if (item.kind === "idea") {
+      // Already in, or your own: the idea page shows it (and your dates).
+      if (item.idea.mine || item.idea.joinedByMe) {
+        setLocation(`/ideas/${item.id}`);
+        return false;
+      }
+      sayImIn(item.idea as PublicIdea);
+      return true;
+    }
     if (!isAuthenticated) {
       toast({ title: "Log in to save", description: "Saved events go to your Plan once you're logged in." });
       return false;
@@ -278,7 +289,13 @@ export default function Experiences() {
     return days;
   }, [shownEvents]);
 
-  const deck: DeckItem[] = shownEvents.map((event) => ({ kind: "event", id: event.id, event }));
+  // Events and ideas in one deck, by date (Tim, 30 Nov: ideas belong in the swipe cards).
+  const deck: DeckItem[] = [
+    ...shownEvents.map((event) => ({ kind: "event" as const, id: event.id, event, at: eventStartsAt(event)?.getTime() ?? Number.MAX_SAFE_INTEGER })),
+    ...shownIdeas.map((idea) => ({ kind: "idea" as const, id: idea.id, idea, at: ideaSortTime(idea) })),
+  ]
+    .sort((a, b) => a.at - b.at)
+    .map(({ at: _at, ...item }) => item as DeckItem);
   const cityTitle = siteCity === ALL_CITIES ? "everywhere" : `in ${siteCity}`;
   const otherCities = LIVE_CITIES.filter((city) => city.name !== siteCity);
 
@@ -353,7 +370,8 @@ export default function Experiences() {
         } ${highlight ? "ring-2 ring-primary" : ""}`}
         data-testid={`idea-row-${idea.id}`}
       >
-        <div className="min-w-0">
+        {/* The whole row opens the idea (Tim, 30 Nov: only the small button worked). */}
+        <Link href={`/ideas/${idea.id}`} className="min-w-0 flex-1" data-testid={`idea-open-${idea.id}`}>
           {!dashed && <p className={`text-xs font-semibold ${tone.text}`}>Idea{label ? ` · ${label}` : ""}</p>}
           <p className="truncate font-bold text-gray-950 dark:text-white">{idea.title}</p>
           <p className="truncate text-xs text-gray-600 dark:text-gray-400">
@@ -363,14 +381,14 @@ export default function Experiences() {
               idea.posterFirstName,
             ].filter(Boolean).join(" · ")}
           </p>
-        </div>
+        </Link>
         {idea.mine ? (
           <span className="shrink-0 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-gray-600 dark:bg-gray-800">Your idea</span>
         ) : (
           <button
             type="button"
             onClick={() => sayImIn(idea)}
-            disabled={join.isPending}
+            disabled={join.pending}
             aria-pressed={idea.joinedByMe}
             className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold transition-colors ${
               idea.joinedByMe
@@ -544,6 +562,7 @@ export default function Experiences() {
             <p className="mt-6 text-sm text-gray-500">Type what you're looking for: an activity, a place, a community.</p>
           )}
         </main>
+        {join.dialog}
       </div>
     );
   }
@@ -672,6 +691,7 @@ export default function Experiences() {
           </Button>
         </div>
       </main>
+      {join.dialog}
     </div>
   );
 }

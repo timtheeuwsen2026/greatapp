@@ -1,4 +1,5 @@
 import { DEFAULT_TIME_ZONE, formatInZone } from "./eventTime";
+import { sumBookingTicketQuantity } from "./ticketDeduction";
 // Who counts towards a minimum group.
 //
 // Every paid booking is now charged at checkout, so a place in the group is a
@@ -29,6 +30,47 @@ export function countsTowardsGroup(booking: CountedBooking): boolean {
  */
 export function countsTowardsMinimum(booking: CountedBooking): boolean {
   return countsTowardsGroup(booking) && !booking.testPayment;
+}
+
+export type JoinedBooking = CountedBooking & {
+  userId?: string | null;
+  ticketQuantity?: number | string | null;
+};
+
+/**
+ * "N joined" and the faces next to it, from one rule (Tim, 2 Dec: an event
+ * showed "1/5 joined" beside two avatars).
+ *
+ * The number was the tickets of bookings that count towards the minimum, but
+ * the avatars came from three other queries that each picked bookings their
+ * own way: cancelled bookings, test bookings and checkouts never paid could
+ * all put a face up that the number did not count.
+ *
+ * The rule now: the bookings that count are those countsTowardsMinimum keeps
+ * (not cancelled, paid or settling, not a test booking). `count` is their
+ * tickets; `userIds` are the people who made them, once each, in booking
+ * order. The organiser is in it only if they booked a place themselves.
+ * Extra tickets on one booking are guests with no face of their own, so a
+ * row of avatars shows `userIds` and a "+N" for the rest of `count`.
+ */
+export function summariseJoined(bookings: JoinedBooking[]): { count: number; userIds: string[] } {
+  const counted = (Array.isArray(bookings) ? bookings : []).filter(countsTowardsMinimum);
+  const userIds: string[] = [];
+  for (const booking of counted) {
+    const userId = booking.userId ? String(booking.userId) : "";
+    if (userId && !userIds.includes(userId)) userIds.push(userId);
+  }
+  return { count: sumBookingTicketQuantity(counted), userIds };
+}
+
+/**
+ * How many faces to draw and the "+N" after them, so that the two always add
+ * up to the joined count. Never more faces than people counted.
+ */
+export function avatarRowFor(joinedCount: number, facesAvailable: number, maxDisplay: number): { shown: number; extra: number } {
+  const count = Math.max(0, Math.floor(Number(joinedCount) || 0));
+  const shown = Math.max(0, Math.min(Math.floor(facesAvailable) || 0, Math.floor(maxDisplay) || 0, count));
+  return { shown, extra: count - shown };
 }
 
 export function isPaidBooking(booking: CountedBooking): boolean {

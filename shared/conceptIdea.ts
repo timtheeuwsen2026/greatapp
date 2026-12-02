@@ -21,11 +21,27 @@
 
 import { ACTIVITIES, EVENT_CATEGORIES, activityLabel, currentCategory, isActivity } from "./eventCategories";
 import { toCalendarDateISO } from "./calendarDates";
+import {
+  DATE_OPTIONS_MAX,
+  DATE_OPTIONS_MIN,
+  describeDateOptionsLong,
+  sanitiseDateOptions,
+  type IdeaDateOption,
+} from "./ideaDates";
 
-export type ConceptDateMode = "exact" | "period" | "open";
+/**
+ * When? (Tim, 30 Nov; board L1b): Exact date | Several options | Period.
+ * "open" is no longer offered; ideas saved with it still read back.
+ */
+export type ConceptDateMode = "exact" | "options" | "period" | "open";
 export type ConceptDayPreference = "weekdays" | "weekends" | "any";
 
-export const CONCEPT_DATE_MODES: readonly ConceptDateMode[] = ["exact", "period", "open"];
+export const CONCEPT_DATE_MODES: readonly ConceptDateMode[] = ["exact", "options", "period", "open"];
+
+/** One row of "Several options": a day and a time. */
+export type IdeaOptionRow = { start: string; time: string };
+/** One row of "Period": a from and a to. */
+export type IdeaPeriodRow = { start: string; end: string };
 export const CONCEPT_DAY_PREFERENCES: readonly ConceptDayPreference[] = ["weekdays", "weekends", "any"];
 
 /** Suggestions only — the audience field takes any text. Kept for drafts made before the interests below. */
@@ -223,6 +239,11 @@ export interface ConceptIdea {
   dayPreference: ConceptDayPreference | null;
   /** Repeat (29 Nov). Absent on ideas saved before it, which read as once. */
   repeat?: IdeaRepeat | null;
+  /**
+   * The dates people vote on (30 Nov; board L1b): the moments of "Several
+   * options", or the periods of "Period". Absent for an exact date.
+   */
+  dateOptions?: IdeaDateOption[];
   audience: string | null;
   groupSizeMin: number | null;
   groupSizeMax: number | null;
@@ -264,6 +285,10 @@ export interface IdeaInput {
   periodEnd: string;
   dayPreference: ConceptDayPreference | null;
   repeat: IdeaRepeat;
+  /** "Several options": 2 to 4 rows. */
+  optionRows: IdeaOptionRow[];
+  /** "Period": 1 to 4 rows; the first is also periodStart and periodEnd. */
+  periodRows: IdeaPeriodRow[];
   place: string;
   /** The city of the place, from the place finder: never asked a second time. */
   placeCity: string | null;
@@ -296,6 +321,8 @@ export const EMPTY_IDEA: IdeaInput = {
   periodEnd: "",
   dayPreference: null,
   repeat: "none",
+  optionRows: [{ start: "", time: "" }, { start: "", time: "" }],
+  periodRows: [{ start: "", end: "" }],
   place: "",
   placeCity: null,
   placeLat: null,
@@ -376,10 +403,33 @@ export function localToday(now: Date = new Date()): string {
 }
 
 export type IdeaErrors = Partial<Record<
-  "title" | "oneLiner" | "exactStart" | "exactEnd" | "startTime" | "endTime" | "periodStart" | "periodEnd" | "place"
+  "title" | "oneLiner" | "exactStart" | "exactEnd" | "startTime" | "endTime" | "periodStart" | "periodEnd" | "dateOptions" | "place"
   | "audience" | "groupSizeMin" | "groupSizeMax" | "interests" | "interestOther" | "needs" | "note",
   string
 >>;
+
+/** The period rows, the first one kept in step with periodStart and periodEnd. */
+function periodRowsOf(input: Pick<IdeaInput, "periodStart" | "periodEnd" | "periodRows">): IdeaPeriodRow[] {
+  const rows = (input.periodRows ?? []).length ? [...input.periodRows] : [{ start: "", end: "" }];
+  rows[0] = { start: rows[0].start || input.periodStart || "", end: rows[0].end || input.periodEnd || "" };
+  return rows.slice(0, DATE_OPTIONS_MAX);
+}
+
+/**
+ * The options people vote on (board L1b): the moments of "Several options",
+ * or every period when there is more than one. An exact date, or one period,
+ * is not a vote.
+ */
+export function dateOptionsOf(input: IdeaInput): IdeaDateOption[] {
+  if (input.dateMode === "options") {
+    return sanitiseDateOptions((input.optionRows ?? []).filter((row) => row.start).map((row) => ({ start: row.start, time: row.time || null })));
+  }
+  if (input.dateMode === "period") {
+    const rows = periodRowsOf(input).filter((row) => row.start && row.end);
+    return rows.length > 1 ? sanitiseDateOptions(rows) : [];
+  }
+  return [];
+}
 
 /** Screen 1: idea, date, place. Only the title is required. */
 export function validateIdeaBasics(input: IdeaInput, today: string = localToday()): IdeaErrors {
@@ -399,7 +449,7 @@ export function validateIdeaBasics(input: IdeaInput, today: string = localToday(
 
   if (input.dateMode === "exact") {
     if (!isRealDay(input.exactStart)) {
-      errors.exactStart = "Pick the date, or choose Period or No idea yet.";
+      errors.exactStart = "Pick the date, or choose Several options or Period.";
     } else if (input.exactStart < today) {
       errors.exactStart = "That date is in the past.";
     }
@@ -418,13 +468,28 @@ export function validateIdeaBasics(input: IdeaInput, today: string = localToday(
     }
   }
 
+  if (input.dateMode === "options") {
+    const filled = (input.optionRows ?? []).filter((row) => row.start || row.time);
+    if (filled.some((row) => !isRealDay(row.start))) errors.dateOptions = "Pick a day for every option, or remove it.";
+    else if (filled.some((row) => row.start < today)) errors.dateOptions = "One of the days is in the past.";
+    else if (filled.some((row) => row.time && !TIME.test(row.time))) errors.dateOptions = "Use a time like 18:30.";
+    else if (filled.length < DATE_OPTIONS_MIN) errors.dateOptions = `Give ${DATE_OPTIONS_MIN} to ${DATE_OPTIONS_MAX} options people can pick from.`;
+    else if (filled.length > DATE_OPTIONS_MAX) errors.dateOptions = `Up to ${DATE_OPTIONS_MAX} options.`;
+  }
+
   if (input.dateMode === "period") {
-    if (!isRealDay(input.periodStart)) errors.periodStart = "Pick when the period starts.";
-    else if (input.periodStart < today) errors.periodStart = "That date is in the past.";
-    if (!isRealDay(input.periodEnd)) errors.periodEnd = "Pick when the period ends.";
-    else if (isRealDay(input.periodStart) && input.periodEnd < input.periodStart) {
+    const rows = periodRowsOf(input);
+    const [first, ...rest] = rows;
+    if (!isRealDay(first?.start)) errors.periodStart = "Pick when the period starts.";
+    else if (first.start < today) errors.periodStart = "That date is in the past.";
+    if (!isRealDay(first?.end)) errors.periodEnd = "Pick when the period ends.";
+    else if (isRealDay(first?.start) && first.end < first.start) {
       errors.periodEnd = "The end can't be before the start.";
     }
+    const extra = rest.filter((row) => row.start || row.end);
+    if (extra.some((row) => !isRealDay(row.start) || !isRealDay(row.end))) errors.dateOptions = "Give every period a from and a to, or remove it.";
+    else if (extra.some((row) => row.start < today)) errors.dateOptions = "One of the periods starts in the past.";
+    else if (extra.some((row) => row.end < row.start)) errors.dateOptions = "A period ends before it starts.";
   }
 
   return errors;
@@ -631,10 +696,11 @@ export function buildConcept(input: IdeaInput): ConceptIdea {
   return {
     stage: "concept",
     dateMode: input.dateMode,
-    periodStart: period && isRealDay(input.periodStart) ? input.periodStart : null,
-    periodEnd: period && isRealDay(input.periodEnd) ? input.periodEnd : null,
+    periodStart: period && isRealDay(periodRowsOf(input)[0].start) ? periodRowsOf(input)[0].start : null,
+    periodEnd: period && isRealDay(periodRowsOf(input)[0].end) ? periodRowsOf(input)[0].end : null,
     dayPreference: period ? (input.dayPreference ?? "any") : null,
     repeat: REPEAT_IDS.has(input.repeat) ? input.repeat : "none",
+    ...(dateOptionsOf(input).length ? { dateOptions: dateOptionsOf(input) } : {}),
     // Interests replace the typed audience; the line they make is kept in the old
     // field too, so every place that reads `audience` keeps showing something true.
     audience: interests.length
@@ -751,8 +817,18 @@ export function buildCollabIdeaPayload(input: IdeaInput, draftId: string | null,
 
   const exact = input.dateMode === "exact";
   const period = input.dateMode === "period";
-  const start = exact ? input.exactStart : period ? input.periodStart : null;
-  const end = exact ? (input.exactEnd || input.exactStart) : period ? input.periodEnd : null;
+  // The options people vote on (L1b); an exact date is one option, so the
+  // card and the idea page always read the same list.
+  const voteOptions = dateOptionsOf(input);
+  const dateOptions = voteOptions.length
+    ? voteOptions
+    : exact && isRealDay(input.exactStart)
+      ? sanitiseDateOptions([{ start: input.exactStart, end: input.exactEnd && input.exactEnd > input.exactStart ? input.exactEnd : null, time: input.startTime || null }])
+      : period && isRealDay(periodRowsOf(input)[0].start) && isRealDay(periodRowsOf(input)[0].end)
+        ? sanitiseDateOptions([periodRowsOf(input)[0]])
+        : [];
+  const start = dateOptions.length ? dateOptions.map((option) => option.start).sort()[0] : null;
+  const end = dateOptions.length ? dateOptions.map((option) => option.end || option.start).sort().slice(-1)[0] : null;
   const description = [input.oneLiner.trim(), input.note.trim()].filter(Boolean).join("\n\n");
 
   return {
@@ -772,6 +848,7 @@ export function buildCollabIdeaPayload(input: IdeaInput, draftId: string | null,
     photoUrl: input.photoUrl.trim() || null,
     listed: onBoard.length > 0,
     ...(options.openToPeople !== undefined ? { openToPeople: options.openToPeople } : {}),
+    dateOptions,
     experienceDraftId: draftId,
   };
 }
@@ -800,6 +877,14 @@ export function ideaInputFromDraft(draft: Record<string, any> | null | undefined
     periodEnd: concept.periodEnd ?? "",
     dayPreference: concept.dayPreference,
     repeat: concept.repeat ?? "none",
+    optionRows: concept.dateMode === "options" && concept.dateOptions?.length
+      ? concept.dateOptions.map((option) => ({ start: option.start, time: option.time ?? "" }))
+      : EMPTY_IDEA.optionRows,
+    periodRows: concept.dateMode === "period"
+      ? (concept.dateOptions?.length
+        ? concept.dateOptions.map((option) => ({ start: option.start, end: option.end ?? "" }))
+        : [{ start: concept.periodStart ?? "", end: concept.periodEnd ?? "" }])
+      : EMPTY_IDEA.periodRows,
     place: concept.place ?? String(draft.location ?? ""),
     placeCity: concept.placeCity ?? draft.city ?? null,
     placeLat: coordinate(concept.placeLat ?? draft.latitude, 90),
@@ -852,6 +937,7 @@ export function sanitiseConcept(raw: unknown): ConceptIdea | null {
     dayPreference: period ? (dayPreference ?? "any") : null,
     // Only when said, so an idea saved before Repeat reads back exactly as it was.
     ...(REPEAT_IDS.has(String(value.repeat)) ? { repeat: value.repeat as IdeaRepeat } : {}),
+    ...(sanitiseDateOptions(value.dateOptions).length ? { dateOptions: sanitiseDateOptions(value.dateOptions) } : {}),
     audience: cleanText(value.audience, IDEA_AUDIENCE_MAX),
     groupSizeMin: parseGroupSize(value.groupSizeMin),
     groupSizeMax: parseGroupSize(value.groupSizeMax),
@@ -976,6 +1062,8 @@ function describeOneDate(input: {
   }
 
   const concept = input.concept;
+  const options = describeDateOptionsLong(concept?.dateOptions);
+  if (options) return options;
   if (concept?.dateMode === "period") {
     const from = asDay(concept.periodStart);
     const to = asDay(concept.periodEnd);

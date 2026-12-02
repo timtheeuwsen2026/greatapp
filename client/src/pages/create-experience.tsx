@@ -3,10 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Hammer, Lightbulb } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { describeEventDate, isConceptDraft } from "@shared/conceptIdea";
+import { canHostEvents } from "@shared/partnerAccess";
 import Navigation from "@/components/navigation";
 import ProtectedRoute from "@/components/ProtectedRoute";
-import PartnerToolingGate, { usePartnerAccess } from "@/components/PartnerToolingGate";
 import IdeaFlow from "@/components/CreateFlow/IdeaFlow";
+import { useAuth } from "@/hooks/useAuth";
+import { isAdminUser } from "@/lib/authUtils";
 
 /** The idea phase lives at its own URL, so its Close button returns to the choice. */
 export const IDEA_FLOW_HREF = "/create-experience?start=idea";
@@ -24,34 +26,35 @@ export const IDEA_FLOW_HREF = "/create-experience?start=idea";
  * partners and only wanted the builder, so the choice is back, with the idea
  * phase rather than the old collab-board modal behind the first door.
  *
- * Open to any account the deal tooling is open to, whatever role it chose at
- * sign-up. Someone still waiting on approval, or who has not finished
- * onboarding, is told so here rather than after choosing.
+ * Any signed-in account can start an idea, a participant included (Tim, 2 Dec:
+ * free, with "I'm in"). The builder — paid tickets, deals — stays with the
+ * accounts that host events (canHostEvents), and the builder's own gate still
+ * explains onboarding or approval to a host who is not through it yet.
  */
 export default function CreateExperiencePage() {
-  const { data: access } = usePartnerAccess();
+  const { user } = useAuth();
   const search = new URLSearchParams(useSearch());
   const startIdea = search.get("start") === "idea";
-  // ?draft= reopens a saved idea where it stopped (Save as draft, or Change from the builder).
-  const content = startIdea ? <IdeaFlow draftId={search.get("draft")} /> : <CreateChoice />;
+  const canBuild = canHostEvents({ role: user?.role, isAdmin: isAdminUser(user) });
 
   // Signed-out visitors are sent to sign in and brought back here.
   return (
     <ProtectedRoute requiredRole="any">
-      {access?.canUseTooling && startIdea ? (
+      {startIdea ? (
         // The idea phase runs full screen, on its own.
-        content
+        // ?draft= reopens a saved idea where it stopped (Save as draft, or Change from the builder).
+        <IdeaFlow draftId={search.get("draft")} />
       ) : (
         <div className="min-h-screen bg-white dark:bg-gray-950">
           <Navigation />
-          <PartnerToolingGate>{content}</PartnerToolingGate>
+          <CreateChoice canBuild={canBuild} />
         </div>
       )}
     </ProtectedRoute>
   );
 }
 
-function CreateChoice() {
+function CreateChoice({ canBuild }: { canBuild: boolean }) {
   const [, navigate] = useLocation();
 
   return (
@@ -60,7 +63,9 @@ function CreateChoice() {
         <div className="mb-8 max-w-2xl">
           <h1 className="text-3xl font-bold text-gray-950 dark:text-white">Create an experience</h1>
           <p className="mt-3 text-base leading-7 text-gray-600 dark:text-gray-400">
-            Two ways in, depending on how far along you are.
+            {canBuild
+              ? "Two ways in, depending on how far along you are."
+              : "Post an idea for free. People who like it tap \"I'm in\"."}
           </p>
         </div>
 
@@ -83,6 +88,7 @@ function CreateChoice() {
             </p>
           </button>
 
+          {canBuild ? (
           <button
             type="button"
             onClick={() => navigate("/event-builder")}
@@ -99,6 +105,20 @@ function CreateChoice() {
               Go straight to the event builder you know: tickets, pricing, partners and publish.
             </p>
           </button>
+          ) : (
+            // A participant posts free ideas; selling tickets needs a host account.
+            <div
+              className="rounded-2xl border border-dashed border-gray-200 p-6 text-left dark:border-gray-800"
+              data-testid="create-paid-event-hosts-only"
+            >
+              <Hammer className="h-7 w-7 text-gray-300" />
+              <p className="mt-5 text-base font-semibold text-gray-700 dark:text-gray-300">Selling tickets?</p>
+              <p className="mt-2 text-sm leading-6 text-gray-500">
+                Paid events are for organisers, venues and promoters. You can switch your
+                account type in My account at any time.
+              </p>
+            </div>
+          )}
         </div>
 
         <p className="mt-6 text-sm text-gray-500">

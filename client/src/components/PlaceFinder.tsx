@@ -33,7 +33,7 @@ const CITY_CENTRES: Record<string, [number, number]> = {
 
 let leafletPromise: Promise<any> | null = null;
 /** Loads Leaflet once, from the CDN, the same way the old address field loaded Google. */
-function loadLeaflet(): Promise<any> {
+export function loadLeaflet(): Promise<any> {
   if (typeof window === "undefined") return Promise.reject(new Error("no window"));
   if ((window as any).L) return Promise.resolve((window as any).L);
   if (leafletPromise) return leafletPromise;

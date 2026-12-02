@@ -29,6 +29,7 @@ import { MultiChoiceField, PreferenceToggle } from "@/components/TaxonomyFields"
 import { QuietSlotGrid, PeriodListEditor } from "@/components/VenueOpenTime";
 import VenueAddonCatalogEditor from "@/components/VenueAddonCatalogEditor";
 import AddressAutocomplete from "@/components/AddressAutocomplete";
+import { readVenueClaim } from "@/lib/placeHandoff";
 import {
   PARTNER_CATEGORIES,
   TRIP_LENGTH_PREFERENCES,
@@ -414,6 +415,8 @@ export default function VenueProfileSetup() {
   const [servicesAndAmenitiesData, setServicesAndAmenitiesData] = useState<GroupedOptionsData | null>(null);
 
   const editVenueId = urlParams.get('edit');
+  // A place from "Places near you" being claimed by its owner (board ST4).
+  const claim = editVenueId ? { name: '', address: '', city: '' } : readVenueClaim(window.location.search);
   const requestedVenueType = urlParams.get('venueType') || urlParams.get('type');
   const initialVenueType: VenueProfileForm['venueType'] =
     requestedVenueType === 'daytime' ||
@@ -426,16 +429,16 @@ export default function VenueProfileSetup() {
   const form = useForm<VenueProfileForm>({
     resolver: zodResolver(venueProfileSchema),
     defaultValues: {
-      name: '',
+      name: claim.name,
       tagline: '',
-      city: '',
+      city: claim.city,
       description: '',
       venueType: initialVenueType,
       capacity: 1,
       standingCapacity: undefined,
       seatedCapacity: undefined,
-      location: '',
-      friendlyAddress: '',
+      location: [claim.address, claim.city].filter(Boolean).join(', '),
+      friendlyAddress: claim.address,
       logoUrl: '',
       website: '',
       instagram: '',

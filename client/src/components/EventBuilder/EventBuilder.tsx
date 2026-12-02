@@ -1,4 +1,5 @@
 import TicketAddonChoicesEditor from "./TicketAddonChoicesEditor";
+import { EVENT_REPEATS, repeatDays, type EventRepeat } from "@shared/eventRepeat";
 import { eventFeeRates } from "@shared/platformFees";
 import { CityField } from "@/components/CityField";
 import { cityOfEvent, detectLiveCity, normalizeCityName } from "@shared/cities";
@@ -241,6 +242,9 @@ const eventBuilderSchema = z.object({
   endDate: z.date().optional(),
   startTime: z.string().max(20, "Start time too long").optional().or(z.literal('')),
   endTime: z.string().max(20, "End time too long").optional().or(z.literal('')),
+  // Repeat (Tim, 30 Nov; board BuildDate): every repeat becomes its own event.
+  repeat: z.enum(["none", "weekly", "every_2_weeks", "monthly"]).optional().nullable(),
+  repeatUntil: z.date().optional().nullable(),
   maxParticipants: z.number().min(1, "Must allow at least 1 participant").max(200).optional(),
 
   // Step 4: Venue
@@ -1279,6 +1283,7 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
     if (data.startDate) data.startDate = new Date(data.startDate);
     if (data.endDate) data.endDate = new Date(data.endDate);
     if (data.mvgDeadline) data.mvgDeadline = new Date(data.mvgDeadline);
+    data.repeatUntil = data.repeatUntil ? new Date(data.repeatUntil) : null;
     if (data.itinerary) {
       data.itinerary = data.itinerary.map((day: any) => ({
         ...day,
@@ -1608,6 +1613,10 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
         // Single-day event start/end times (required for publishing one-day events)
         startTime: formData.startTime || '',
         endTime: formData.endTime || '',
+        repeat: formData.type === 'one-day' ? (formData.repeat || 'none') : 'none',
+        repeatUntil: formData.type === 'one-day' && formData.repeat && formData.repeat !== 'none' && formData.repeatUntil
+          ? toCalendarDateISO(format(formData.repeatUntil, 'yyyy-MM-dd'))
+          : null,
         mvgDeadline: formData.mvgDeadline,
         mvgDeadlineDays: formData.mvgDeadlineDays,
         mvgDeadlineHours: formData.mvgDeadlineHours ?? (Number.isFinite(formData.mvgDeadlineDays) ? formData.mvgDeadlineDays * 24 : 168),
@@ -2195,6 +2204,10 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
         // Single-day event start/end times (required for publishing one-day events)
         startTime: formData.startTime || '',
         endTime: formData.endTime || '',
+        repeat: formData.type === 'one-day' ? (formData.repeat || 'none') : 'none',
+        repeatUntil: formData.type === 'one-day' && formData.repeat && formData.repeat !== 'none' && formData.repeatUntil
+          ? toCalendarDateISO(format(formData.repeatUntil, 'yyyy-MM-dd'))
+          : null,
         mvgDeadline: formData.mvgDeadline,
         mvgDeadlineDays: formData.mvgDeadlineDays,
         mvgDeadlineHours: formData.mvgDeadlineHours ?? (Number.isFinite(formData.mvgDeadlineDays) ? formData.mvgDeadlineDays * 24 : 168),
@@ -3398,6 +3411,66 @@ function DatesStep({ form, editingExperienceId }: { form: any; editingExperience
           )}
         </div>
       </div>
+
+      {/* Repeat lives here, not in the idea builder (Tim, 30 Nov; board BuildDate). */}
+      {isSingleDayEvent && (
+        <div className="space-y-3" data-testid="builder-repeat">
+          <h3 className="text-lg font-semibold">Repeat</h3>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Repeat">
+            {EVENT_REPEATS.map((option) => {
+              const selected = (form.watch('repeat') || 'none') === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => form.setValue('repeat', option.id, { shouldDirty: true })}
+                  className={`rounded-full border px-4 py-2 text-sm font-medium ${selected ? 'border-primary bg-indigo-50 text-primary' : 'border-gray-300 bg-white text-gray-800 hover:border-indigo-300'}`}
+                  data-testid={`builder-repeat-${option.id}`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+          {(form.watch('repeat') || 'none') !== 'none' && (
+            <FormField
+              control={form.control}
+              name="repeatUntil"
+              render={({ field }) => (
+                <FormItem className="flex flex-col">
+                  <FormLabel>Until</FormLabel>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <FormControl>
+                        <Button variant="outline" className={`w-full pl-3 text-left font-normal sm:w-64 ${!field.value && "text-muted-foreground"}`} data-testid="button-repeat-until">
+                          {field.value ? format(field.value, "PPP") : <span>Pick the last day</span>}
+                          <Calendar className="ml-auto h-4 w-4 opacity-50" />
+                        </Button>
+                      </FormControl>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0" align="start">
+                      <CalendarComponent
+                        mode="single"
+                        selected={field.value ?? undefined}
+                        onSelect={(date) => field.onChange(date ?? null)}
+                        disabled={(date) => !startDate || date <= startDate}
+                        initialFocus
+                      />
+                    </PopoverContent>
+                  </Popover>
+                  <FormDescription>
+                    {startDate && field.value
+                      ? `${1 + repeatDays(format(startDate, 'yyyy-MM-dd'), (form.watch('repeat') || 'none') as EventRepeat, format(field.value, 'yyyy-MM-dd')).length} events. `
+                      : ""}
+                    Every repeat becomes its own event, so people can book day by day.
+                  </FormDescription>
+                </FormItem>
+              )}
+            />
+          )}
+        </div>
+      )}
 
       {/* Time Section */}
       <div className="space-y-6">

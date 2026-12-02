@@ -56,3 +56,46 @@ describe("what a buyer is told about a minimum group", () => {
     );
   });
 });
+
+// Tim, 2 Dec: "1/5 joined" beside two avatars. The faces and the number now
+// come from one rule.
+import { avatarRowFor, summariseJoined } from "./groupCount";
+
+describe("summariseJoined: the number and the faces", () => {
+  it("leaves out cancelled, test and failed bookings from both", () => {
+    const summary = summariseJoined([
+      { userId: "tim", status: "fully_paid" },
+      { userId: "ghost", status: "fully_paid", cancelledAt: "2026-12-01" },
+      { userId: "tester", status: "fully_paid", testPayment: true },
+      { userId: "failed", status: "failed" },
+    ]);
+    expect(summary).toEqual({ count: 1, userIds: ["tim"] });
+  });
+
+  it("shows one face per person, however many bookings they made", () => {
+    const summary = summariseJoined([
+      { userId: "tim", status: "fully_paid" },
+      { userId: "tim", status: "pending" },
+      { userId: "ana", status: "confirmed" },
+    ]);
+    expect(summary.userIds).toEqual(["tim", "ana"]);
+    expect(summary.count).toBe(3);
+  });
+
+  it("counts guests on one booking in the number, with no face of their own", () => {
+    const summary = summariseJoined([{ userId: "tim", status: "fully_paid", ticketQuantity: 3 }]);
+    expect(summary).toEqual({ count: 3, userIds: ["tim"] });
+  });
+});
+
+describe("avatarRowFor: faces plus +N add up to the count", () => {
+  it("never draws more faces than people joined", () => {
+    expect(avatarRowFor(1, 2, 3)).toEqual({ shown: 1, extra: 0 });
+    expect(avatarRowFor(0, 2, 3)).toEqual({ shown: 0, extra: 0 });
+  });
+
+  it("puts the rest of the count after the faces", () => {
+    expect(avatarRowFor(3, 1, 3)).toEqual({ shown: 1, extra: 2 });
+    expect(avatarRowFor(10, 6, 3)).toEqual({ shown: 3, extra: 7 });
+  });
+});

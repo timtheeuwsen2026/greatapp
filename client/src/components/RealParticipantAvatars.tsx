@@ -1,5 +1,6 @@
 import { Link } from "wouter";
 import { Plane } from "lucide-react";
+import { avatarRowFor } from "@shared/groupCount";
 
 interface ParticipantData {
   userId?: string;
@@ -15,6 +16,12 @@ interface RealParticipantAvatarsProps {
   showBorder?: boolean;
   showChattingLabel?: boolean;
   className?: string;
+  /**
+   * The event's "N joined". When given, the "+N" after the faces makes up the
+   * rest of it (guests on someone's booking, hidden accounts), so faces and
+   * number always agree; and never more faces than that number are drawn.
+   */
+  totalCount?: number;
 }
 
 export function isAnonymousParticipant(p: ParticipantData): boolean {
@@ -46,7 +53,8 @@ export function RealParticipantAvatars({
   size = "xl",
   showBorder = true,
   showChattingLabel = false,
-  className = ""
+  className = "",
+  totalCount,
 }: RealParticipantAvatarsProps) {
 
   const sizeClasses = {
@@ -62,10 +70,11 @@ export function RealParticipantAvatars({
   };
 
   const realParticipants = participants.filter(p => !isAnonymousParticipant(p));
-  const displayParticipants = realParticipants.slice(0, maxDisplay);
-  const remaining = Math.max(0, realParticipants.length - maxDisplay);
+  const row = avatarRowFor(totalCount ?? realParticipants.length, realParticipants.length, maxDisplay);
+  const displayParticipants = realParticipants.slice(0, row.shown);
+  const remaining = row.extra;
 
-  if (realParticipants.length === 0) {
+  if (displayParticipants.length === 0) {
     return null;
   }
 

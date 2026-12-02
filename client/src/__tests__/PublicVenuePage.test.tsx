@@ -10,6 +10,10 @@ vi.mock('wouter', () => ({
   Link: ({ children, href }: any) => <a href={href}>{children}</a>,
 }));
 
+vi.mock('@/components/navigation', () => ({ default: () => <nav /> }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: null, isAuthenticated: false, isLoading: false }) }));
+vi.mock('@/components/ReviewSummary', () => ({ ReviewSummary: () => null }));
+
 // Mock fetch
 global.fetch = vi.fn();
 
@@ -177,7 +181,7 @@ describe('PublicVenuePage', () => {
 
     // Check for upcoming events section
     await waitFor(() => {
-      expect(screen.getByText(/Upcoming Events/i)).toBeInTheDocument();
+      expect(screen.getByText(/Next events here/i)).toBeInTheDocument();
     });
     expect(screen.getByText('Yoga & Meditation Retreat')).toBeInTheDocument();
     expect(screen.getByText('Wellness Workshop')).toBeInTheDocument();
@@ -191,7 +195,7 @@ describe('PublicVenuePage', () => {
     renderComponent();
 
     await waitFor(() => {
-      expect(screen.getByTestId('text-error-title')).toHaveTextContent('Venue Not Found');
+      expect(screen.getByTestId('text-error-title')).toHaveTextContent('Venue not found');
     });
   });
 
@@ -247,5 +251,44 @@ describe('PublicVenuePage', () => {
 
     expect(websiteLink).toBeTruthy();
     expect(instagramLink).toBeTruthy();
+  });
+  it('shows open slots with a Book row and the week strip (board PF1)', async () => {
+    const today = new Date();
+    const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const slot = {
+      id: 'slot-1',
+      venueId: 'venue-1',
+      title: 'Day pass',
+      weekdays: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+      startTime: '09:00',
+      endTime: '18:00',
+      spots: 4,
+      pricePerPerson: '12.00',
+      currency: 'EUR',
+      openTo: ['bookings', 'group'],
+      startsOn: iso,
+      repeatWeeks: 1,
+      status: 'published',
+    };
+    (global.fetch as any).mockImplementation((url: string) => {
+      if (url.includes('/api/v/test-venue-slug')) {
+        return Promise.resolve({ ok: true, json: async () => mockVenue, status: 200 });
+      }
+      if (url.includes('/api/venue-open-slots')) {
+        return Promise.resolve({ ok: true, json: async () => [slot], status: 200 });
+      }
+      return Promise.resolve({ ok: true, json: async () => [], status: 200 });
+    });
+
+    renderComponent();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('section-book')).toBeInTheDocument();
+    });
+    expect(screen.getAllByText('€12').length).toBeGreaterThan(0);
+    expect(screen.getByTestId('week-strip')).toBeInTheDocument();
+    expect(screen.getAllByText('Open to collab').length).toBeGreaterThan(0);
+    expect(screen.getByText('A group that brings people')).toBeInTheDocument();
+    expect(screen.getByTestId('button-book-venue')).toHaveTextContent('Book a spot');
   });
 });

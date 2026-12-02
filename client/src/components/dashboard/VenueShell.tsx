@@ -101,7 +101,9 @@ export function VenueShell({ children }: { children: ReactNode }) {
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
       <Navigation />
       <div className="mx-auto flex max-w-7xl flex-col lg:flex-row">
-        {/* Left panel on a laptop; a row you can swipe on a phone. */}
+        {/* Left panel on a laptop. On a phone every item is on screen at once,
+            wrapped into rows: a sideways-scrolling row hid most of the menu
+            past the edge, so a phone seemed to have only a few sections. */}
         <nav
           aria-label="Dashboard"
           className="border-b bg-white px-4 py-3 dark:bg-gray-900 lg:min-h-[calc(100vh-4rem)] lg:w-60 lg:shrink-0 lg:border-b-0 lg:border-r lg:px-3 lg:py-5"
@@ -118,25 +120,25 @@ export function VenueShell({ children }: { children: ReactNode }) {
               </div>
             </div>
           )}
-          <ul className="-mx-4 flex gap-1 overflow-x-auto px-4 [scrollbar-width:none] lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0 [&::-webkit-scrollbar]:hidden">
+          <ul className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:flex lg:flex-col lg:gap-1">
             {VENUE_MENU.map((item) => {
               const Icon = item.icon;
               const active = isActive(item);
               const count = item.badge === "deals" ? dealsWaiting : 0;
               return (
-                <li key={item.label} className="shrink-0">
+                <li key={item.label} className="min-w-0">
                   <Link
                     href={item.href}
-                    className={`flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                    className={`flex h-full flex-col items-center justify-center gap-1 rounded-lg border px-1.5 py-2 text-center text-xs font-medium transition-colors lg:h-auto lg:flex-row lg:justify-start lg:gap-2.5 lg:whitespace-nowrap lg:border-0 lg:px-3 lg:py-2 lg:text-left lg:text-sm ${
                       active
-                        ? "bg-primary/10 text-primary"
-                        : "text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+                        ? "border-primary/30 bg-primary/10 text-primary"
+                        : "border-gray-200 text-gray-700 hover:bg-gray-100 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-gray-800"
                     }`}
                     aria-current={active ? "page" : undefined}
                     data-testid={`venue-menu-${item.label.toLowerCase().replace(/\s+/g, "-")}`}
                   >
                     <Icon className={`h-4 w-4 ${active ? "text-primary" : "text-gray-400"}`} />
-                    <span className="flex-1">{item.label}</span>
+                    <span className="max-w-full truncate lg:flex-1">{item.label}</span>
                     {count > 0 && (
                       <span className="ml-1 rounded-full bg-red-500 px-1.5 text-xs font-bold text-white" data-testid="venue-menu-deals-count">
                         {count}

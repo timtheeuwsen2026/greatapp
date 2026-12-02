@@ -93,13 +93,27 @@ describe('the /create-experience page', () => {
     expect(screen.queryByTestId('site-nav')).not.toBeInTheDocument();
   });
 
-  it('says why, inside the site navigation, to someone still waiting on approval', () => {
+  // Tim, 2 Dec: anyone signed in can start an idea (free, with "I'm in").
+  it.each([
+    ['a participant', 'participant', undefined],
+    ['a host still waiting on approval', 'creator', { canUseTooling: false, state: 'pending_review' }],
+  ])('opens the idea phase for %s', (_label, role, access) => {
+    authState = { user: { id: 'u1', role }, isAuthenticated: true, isLoading: false };
+    partnerAccess = access;
     search = 'start=idea';
-    partnerAccess = { canUseTooling: false, state: 'pending_review' };
     renderPage();
-    expect(screen.getByTestId('gate-notice')).toBeInTheDocument();
-    expect(screen.getByTestId('site-nav')).toBeInTheDocument();
-    expect(screen.queryByTestId('idea-flow')).not.toBeInTheDocument();
+    expect(screen.getByTestId('idea-flow')).toBeInTheDocument();
+    expect(screen.queryByTestId('gate-notice')).not.toBeInTheDocument();
+  });
+
+  it('offers a participant the idea, but not the builder for paid events', () => {
+    authState = { user: { id: 'u1', role: 'participant' }, isAuthenticated: true, isLoading: false };
+    partnerAccess = { canUseTooling: false, state: 'not_partner' };
+    renderPage();
+    expect(screen.getByTestId('button-create-have-idea')).toBeInTheDocument();
+    expect(screen.queryByTestId('button-create-ready-to-build')).not.toBeInTheDocument();
+    expect(screen.getByTestId('create-paid-event-hosts-only')).toBeInTheDocument();
+    expect(screen.queryByText('This is for creators, venues and promoters')).not.toBeInTheDocument();
   });
 
   it.each(['creator', 'venue_provider', 'promoter', 'service_provider'])(

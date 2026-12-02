@@ -1,6 +1,6 @@
 import { withoutEventFeeOverrides } from "@shared/platformFees";
 import { cityOfEvent, normalizeCityName } from "@shared/cities";
-import { countsTowardsMinimum, isPaidBooking } from "@shared/groupCount";
+import { countsTowardsMinimum, isPaidBooking, summariseJoined, GROUP_COUNTED_STATUSES } from "@shared/groupCount";
 import { invitedSlotHold } from "@shared/invitedSlotHold";
 import { withSanitisedConcept } from "@shared/conceptIdea";
 import { connectPartnerPromotion } from './partnerPromotionStorage';
@@ -795,29 +795,30 @@ export class DatabaseStorage implements IStorage {
 
     const experienceIds = experiencesList.map(e => e.id);
 
-    // Batch-load all bookings for these experiences
-    // Only include participants who have actually committed with payment
-    // Exclude raw "pending" (payment not started) and cancelled/failed statuses
+    // Batch-load the bookings behind each event's "N joined". The faces follow
+    // the same rule as the number (summariseJoined): not cancelled, paid or
+    // settling, not a test booking — so a card never shows more people than it
+    // says have joined (Tim, 2 Dec).
     const allBookings = await db
       .select({
         experienceId: bookings.experienceId,
         userId: bookings.userId,
+        status: bookings.status,
+        cancelledAt: bookings.cancelledAt,
+        testPayment: bookings.testPayment,
+        ticketQuantity: bookings.ticketQuantity,
       })
       .from(bookings)
       .where(
         and(
           inArray(bookings.experienceId, experienceIds),
-          or(
-            eq(bookings.status, "confirmed"),
-            eq(bookings.status, "deposit_authorized"),
-            eq(bookings.status, "deposit_paid"),
-            eq(bookings.status, "fully_paid")
-          )
+          inArray(bookings.status, [...GROUP_COUNTED_STATUSES] as any),
+          isNull(bookings.cancelledAt),
         )
       );
 
     // Get unique user IDs
-    const allUserIds = Array.from(new Set(allBookings.map(b => b.userId)));
+    const allUserIds = summariseJoined(allBookings as any).userIds;
     
     if (allUserIds.length === 0) {
       return experiencesList.map(exp => ({
@@ -871,7 +872,7 @@ export class DatabaseStorage implements IStorage {
 
     // Enrich each experience with participant previews
     return experiencesList.map(exp => {
-      const expBookings = allBookings.filter(b => b.experienceId === exp.id);
+      const joinedUserIds = summariseJoined(allBookings.filter(b => b.experienceId === exp.id) as any).userIds;
       const activeUsers = activeUsersByExperience.get(exp.id) || new Set();
       
       // Test account filter — exclude test/qa/anonymous users
@@ -880,19 +881,19 @@ export class DatabaseStorage implements IStorage {
         return name.includes('test') || name.includes(' qa') || name.startsWith('qa') || name.includes('anonymous');
       };
 
-      // Get first 4 real participants with profiles
-      const participantsPreview = expBookings
-        .map(b => {
-          const profile = profilesByUserId.get(b.userId);
+      // Get first 4 real participants with profiles, one face per person
+      const participantsPreview = joinedUserIds
+        .map(userId => {
+          const profile = profilesByUserId.get(userId);
           if (!profile) return null;
           if (isTestAccount(profile.firstName, profile.displayName)) return null;
           
           return {
-            userId: b.userId,
+            userId,
             avatarUrl: profile.avatarUrl || profile.profileImageUrl || null,
             displayName: profile.displayName || null,
             firstName: profile.firstName || null,
-            isActive: activeUsers.has(b.userId),
+            isActive: activeUsers.has(userId),
           };
         })
         .filter((p): p is NonNullable<typeof p> => p !== null && (p.displayName !== null || p.firstName !== null || p.avatarUrl !== null))
@@ -1958,29 +1959,11 @@ export class DatabaseStorage implements IStorage {
     firstName: string | null;
     displayName: string | null;
   }>> {
-    const experienceBookings = await db
-      .select({
-        userId: bookings.userId,
-        status: bookings.status,
-      })
-      .from(bookings)
-      .where(
-        and(
-          eq(bookings.experienceId, experienceId),
-          or(
-            eq(bookings.status, "confirmed"),
-            eq(bookings.status, "deposit_authorized"),
-            eq(bookings.status, "deposit_paid"),
-            eq(bookings.status, "fully_paid")
-          )
-        )
-      );
-
-    if (experienceBookings.length === 0) {
+    // The people behind "N joined", by the same rule as the number.
+    const { userIds } = await this.getJoinedSummary(experienceId);
+    if (userIds.length === 0) {
       return [];
     }
-
-    const userIds = experienceBookings.map(b => b.userId);
     
     const participants = await db
       .select({
@@ -2004,28 +1987,13 @@ export class DatabaseStorage implements IStorage {
     participants: Array<{ userId?: string | null; avatarUrl: string | null; firstName: string | null; displayName: string | null; isPlaceholder?: boolean }>;
     totalCount: number;
   }> {
-    // Fetch all committed booking user IDs
-    const committedBookings = await db
-      .select({ userId: bookings.userId })
-      .from(bookings)
-      .where(
-        and(
-          eq(bookings.experienceId, experienceId),
-          or(
-            eq(bookings.status, "confirmed"),
-            eq(bookings.status, "deposit_authorized"),
-            eq(bookings.status, "deposit_paid"),
-            eq(bookings.status, "fully_paid"),
-            eq(bookings.status, "pending")
-          )
-        )
-      );
-
-    if (committedBookings.length === 0) {
-      return { participants: [], totalCount: 0 };
+    // The people behind "N joined", by the same rule as the number
+    // (summariseJoined). totalCount is that number, so the faces plus the
+    // "+N" after them always add up to what the event says (Tim, 2 Dec).
+    const { count, userIds } = await this.getJoinedSummary(experienceId);
+    if (count === 0 || userIds.length === 0) {
+      return { participants: [], totalCount: count };
     }
-
-    const userIds = committedBookings.map(b => b.userId);
 
     // Fetch user + optional profile data for ALL booking users (LEFT JOIN so ghost users are included)
     const rows = await db
@@ -2052,8 +2020,12 @@ export class DatabaseStorage implements IStorage {
       return false;
     };
 
-    // Build the participants list — anonymous users are excluded, ghost users (no profile) get a placeholder
-    const participants = rows
+    // Build the participants list — anonymous users are excluded, ghost users (no profile) get a placeholder.
+    // In booking order, one row per person.
+    const rowsByUserId = new Map(rows.map(r => [r.userId, r]));
+    const participants = userIds
+      .map(userId => rowsByUserId.get(userId))
+      .filter((r): r is NonNullable<typeof r> => !!r)
       .filter(r => !isAnon(r.firstName, r.lastName, r.displayName))
       .slice(0, 6)
       .map(r => {
@@ -2067,7 +2039,28 @@ export class DatabaseStorage implements IStorage {
         };
       });
 
-    return { participants, totalCount: participants.length };
+    return { participants, totalCount: count };
+  }
+
+  /** "N joined" and who: the one rule for the number and the faces. */
+  async getJoinedSummary(experienceId: string): Promise<{ count: number; userIds: string[] }> {
+    const rows = await db
+      .select({
+        userId: bookings.userId,
+        status: bookings.status,
+        cancelledAt: bookings.cancelledAt,
+        testPayment: bookings.testPayment,
+        ticketQuantity: bookings.ticketQuantity,
+      })
+      .from(bookings)
+      .where(
+        and(
+          eq(bookings.experienceId, experienceId),
+          inArray(bookings.status, [...GROUP_COUNTED_STATUSES] as any),
+          isNull(bookings.cancelledAt),
+        )
+      );
+    return summariseJoined(rows as any);
   }
 
   async isExperienceCreator(experienceId: string, userId: string): Promise<boolean> {

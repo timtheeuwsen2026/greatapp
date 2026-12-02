@@ -55,6 +55,9 @@ export const users = pgTable("users", {
   firstName: varchar("first_name"),
   lastName: varchar("last_name"),
   profileImageUrl: varchar("profile_image_url"),
+  /** Suspended by an admin (Tim, 2 Dec: Reports > Suspend user). Signed-in actions are refused while set. */
+  suspendedAt: timestamp("suspended_at"),
+  suspendedReason: varchar("suspended_reason", { length: 300 }),
   stripeCustomerId: varchar("stripe_customer_id"),
   stripeSubscriptionId: varchar("stripe_subscription_id"),
   role: userRoleEnum("role").default("participant"),

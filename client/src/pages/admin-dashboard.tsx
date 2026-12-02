@@ -56,6 +56,7 @@ import AdminFailedPayouts from "@/components/AdminFailedPayouts";
 import AdminDrafts from "@/components/AdminDrafts";
 import AdminStarterIdeas from "@/components/AdminStarterIdeas";
 import AdminPushNotifications from "@/components/AdminPushNotifications";
+import AdminReports from "@/components/AdminReports";
 import AdminPaymentDifferences from "@/components/AdminPaymentDifferences";
 import AdminPayoutOverview from "@/components/AdminPayoutOverview";
 import { CityMenu } from "@/components/CityMenu";
@@ -833,7 +834,12 @@ export default function AdminDashboard() {
             <TabsTrigger value="venue-calendars">Venue Calendars</TabsTrigger>
             <TabsTrigger value="content">Content</TabsTrigger>
             <TabsTrigger value="notifications" data-testid="tab-admin-notifications">Notifications</TabsTrigger>
+            <TabsTrigger value="reports" data-testid="tab-admin-reports">Reports</TabsTrigger>
           </TabsList>
+
+          <TabsContent value="reports" className="space-y-6">
+            <AdminReports />
+          </TabsContent>
 
           <TabsContent value="notifications" className="space-y-6">
             <AdminPushNotifications />

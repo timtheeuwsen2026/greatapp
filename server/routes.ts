@@ -38,6 +38,7 @@ import { registerProfileAndSlotRoutes } from "./profilesAndSlots";
 import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { registerPushRoutes } from "./pushRoutes";
 import { BLOCKED_MESSAGE, blockedUserIds, isBlockedEitherWay, registerReportRoutes, withoutBlocked } from "./reportRoutes";
+import { registerSuspensionRoutes } from "./userSuspension";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
 import { dealRooms, dealRoomMessages, dealRoomReads } from "@shared/schema";
 import type { Booking, CreatorProfile, Experience } from "@shared/schema";
@@ -2320,6 +2321,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerProfileAndSlotRoutes(app);
   registerPushRoutes(app, { isAdmin: checkIsAdmin });
   registerReportRoutes(app, checkIsAdmin);
+  // Reports > Suspend user (Tim, 2 Dec).
+  registerSuspensionRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
 
   app.get('/email-assets/email_logo.png', (_req, res) => {
     const sourceLogoPath = path.resolve(process.cwd(), 'client', 'public', 'assets', 'email_logo.png');

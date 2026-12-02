@@ -337,8 +337,8 @@ describe("admin report endpoints", () => {
       contextId: "exp-1",
       contextTitle: "Sunrise run",
       contentSnapshot: "Buy followers at spam.example",
-      reporter: { id: "alex", name: "Alex Doe", email: "alex@example.com" },
-      reportedUser: { id: "sam", name: "sam@example.com", email: "sam@example.com" },
+      reporter: { id: "alex", name: "Alex Doe", email: "alex@example.com", suspended: false },
+      reportedUser: { id: "sam", name: "sam@example.com", email: "sam@example.com", suspended: false },
       handledBy: null,
       handledAt: null,
     }]);

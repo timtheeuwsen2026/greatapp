@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import type { RequestHandler } from "express";
+import { isSuspended, SUSPENDED_MESSAGE } from "./userSuspension";
 
 // Admin client — server only, never exposed to browser
 export function getSupabaseAdminClient() {
@@ -72,6 +73,10 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
   }
   if (!req.user) {
     return res.status(401).json({ message: "Unauthorized" });
+  }
+  // A suspended account (admin Reports > Suspend user) can do nothing signed in.
+  if (await isSuspended(req.user.claims?.sub ?? req.user.id, req.user.email)) {
+    return res.status(403).json({ message: SUSPENDED_MESSAGE, code: "account_suspended" });
   }
   next();
 };

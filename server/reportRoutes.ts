@@ -42,7 +42,7 @@ import { isAuthenticated as requireSignIn } from "./supabaseAuth";
 
 const SNAPSHOT_LIMIT = 5000;
 
-type Person = { id: string; firstName: string | null; lastName: string | null; email: string | null };
+type Person = { id: string; firstName: string | null; lastName: string | null; email: string | null; suspendedAt?: Date | null };
 
 export type ResolvedReportTarget = {
   reportedUserId: string;
@@ -243,7 +243,7 @@ export function withoutBlocked<T>(
 
 function personOut(person: Person | null) {
   if (!person?.id) return null;
-  return { id: person.id, name: fullName(person) || person.email || "Member", email: person.email };
+  return { id: person.id, name: fullName(person) || person.email || "Member", email: person.email, suspended: !!person.suspendedAt };
 }
 
 /** One row of GET /api/admin/reports, in the shape the admin Reports tab reads. */
@@ -463,6 +463,7 @@ export const dbReportStore: ReportStore = {
           firstName: reportedUser.firstName,
           lastName: reportedUser.lastName,
           email: reportedUser.email,
+          suspendedAt: reportedUser.suspendedAt,
         },
         experienceTitle: experiences.title,
         groupName: communityGroups.name,

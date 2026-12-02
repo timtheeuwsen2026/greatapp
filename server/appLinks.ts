@@ -16,13 +16,20 @@ import type { Express } from "express";
  *                                 (Play App Signing key + upload key)
  */
 const APP_ID = "ai.greatexperiences.app";
+// The iPhone app ships as an update of the App Store app "Great App AI", so it
+// keeps that app's bundle ID. Android stays ai.greatexperiences.app.
+const IOS_APP_IDS = ["com.great.lifestyle", APP_ID];
 // Great Amstel BV's Apple Developer team.
 const APPLE_TEAM_ID = process.env.APPLE_TEAM_ID || "T7ZU7KYG7W";
-// The Android upload key. Add the Play App Signing key's SHA-256 (Play Console →
-// App integrity) once the app exists in Play, comma-separated.
+// Google Play's app signing key (Play Console → App signing), which signs the
+// app people install from Play, and the upload key, which signs the tester
+// builds from Firebase App Distribution.
 const ANDROID_CERT_SHA256 = (
   process.env.ANDROID_CERT_SHA256 ||
-  "DA:54:6B:D2:67:11:8A:4F:7C:0D:A6:10:60:21:A6:53:4F:58:81:5D:D2:2B:54:69:17:FF:68:DD:02:4B:F2:7C"
+  [
+    "0E:95:AD:C8:CD:92:37:8D:B3:F1:2E:A3:AA:62:5F:3E:65:D4:27:8D:32:DD:19:CC:F3:4D:B1:F3:80:1F:70:09",
+    "DA:54:6B:D2:67:11:8A:4F:7C:0D:A6:10:60:21:A6:53:4F:58:81:5D:D2:2B:54:69:17:FF:68:DD:02:4B:F2:7C",
+  ].join(",")
 )
   .split(",")
   .map((value) => value.trim().toUpperCase())
@@ -49,14 +56,14 @@ const WEB_ONLY_PATHS = [
 export function registerAppLinkRoutes(app: Express) {
   app.get("/.well-known/apple-app-site-association", (_req, res) => {
     if (!APPLE_TEAM_ID) return res.status(404).type("text/plain").send("Not configured");
-    const appId = `${APPLE_TEAM_ID}.${APP_ID}`;
+    const appIds = IOS_APP_IDS.map((id) => `${APPLE_TEAM_ID}.${id}`);
     res.set("Cache-Control", "public, max-age=3600");
     res.type("application/json").send(
       JSON.stringify({
         applinks: {
           details: [
             {
-              appIDs: [appId],
+              appIDs: appIds,
               components: [
                 ...WEB_ONLY_PATHS.map((path) => ({ "/": path, exclude: true })),
                 { "/": "/*" },
@@ -64,7 +71,7 @@ export function registerAppLinkRoutes(app: Express) {
             },
           ],
         },
-        webcredentials: { apps: [appId] },
+        webcredentials: { apps: appIds },
       }),
     );
   });

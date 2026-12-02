@@ -16,6 +16,7 @@ import BrandLogo from "@/components/BrandLogo";
 import { CityMenu } from "@/components/CityMenu";
 import { NoticesBell } from "@/components/NoticesBell";
 import { buildProfileMenu, type ProfileMenuItem } from "@/lib/profileMenu";
+import { isNativeApp, openInBrowser, useHostToolsInApp } from "@/lib/nativeApp";
 
 export { tutorialsHrefForRole } from "@/lib/profileMenu";
 
@@ -23,6 +24,11 @@ export default function Navigation() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { user, isAuthenticated, isLoading } = useAuth();
   const [pathname, navigate] = useLocation();
+  // In the app the hosting tools are either inside the app or on the website
+  // ("hostTools" in client/public/app-config.json). Only in the second case
+  // does the menu offer "Host an experience" in the phone's browser.
+  const hostToolsInApp = useHostToolsInApp();
+  const hostInBrowser = isNativeApp() && !hostToolsInApp;
   const { data: inbox } = useQuery<{ unreadCount: number }>({
     queryKey: ["/api/messages/inbox"], enabled: isAuthenticated, refetchInterval: 15000,
   });
@@ -190,6 +196,16 @@ export default function Navigation() {
                     </div>
                   ))}
 
+                  {/* When the iOS/Android app hides the hosting tools ("hostTools":
+                      "browser" in app-config.json), this opens Create experience
+                      in the phone's browser instead. */}
+                  {hostInBrowser && (
+                    <DropdownMenuItem className="gap-2" onSelect={() => openInBrowser("/create-experience")} data-testid="menu-host-experience">
+                      <Plus className="h-4 w-4 text-muted-foreground" />
+                      Host an experience
+                    </DropdownMenuItem>
+                  )}
+
                   <DropdownMenuSeparator />
                   <DropdownMenuItem className="gap-2" onClick={signOut} data-testid="menu-logout">
                     <LogOut className="h-4 w-4 text-muted-foreground" />
@@ -320,6 +336,21 @@ export default function Navigation() {
                       })}
                     </div>
                   ))}
+
+                  {hostInBrowser && (
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-3 px-3 py-2 text-left font-medium text-gray-700 transition-colors hover:text-primary"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        openInBrowser("/create-experience");
+                      }}
+                      data-testid="mobile-link-host-experience"
+                    >
+                      <Plus className="h-4 w-4 text-gray-400" />
+                      Host an experience
+                    </button>
+                  )}
 
                   <div className="border-t border-gray-100 pt-2 mt-1">
                     <button

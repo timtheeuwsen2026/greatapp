@@ -7,7 +7,7 @@
       { "id": "home", "label": "Home", "icon": "house", "url": "/" },
       { "id": "events", "label": "Events", "icon": "calendar-days", "url": "/experiences" },
       { "id": "plan", "label": "Plan", "icon": "calendar-plus", "url": "/plan" },
-      { "id": "activity", "label": "Activity", "icon": "users", "url": "/community" },
+      { "id": "activity", "label": "Groups", "icon": "users", "url": "/community" },
       { "id": "rewards", "label": "Rewards", "icon": "gift", "url": "/promoter" }
     ]
   }

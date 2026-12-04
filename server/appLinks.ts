@@ -13,7 +13,7 @@ import type { Express } from "express";
  * Values can be overridden on Railway without a code change:
  *   APPLE_TEAM_ID                 10-character Apple Team ID
  *   ANDROID_CERT_SHA256           comma-separated SHA-256 fingerprints
- *                                 (Play App Signing key + upload key)
+ *                                 (Play App Signing keys + upload key)
  */
 const APP_ID = "ai.greatexperiences.app";
 // The iPhone app ships as an update of the App Store app "Great App AI", so it
@@ -21,12 +21,14 @@ const APP_ID = "ai.greatexperiences.app";
 const IOS_APP_IDS = ["com.great.lifestyle", APP_ID];
 // Great Amstel BV's Apple Developer team.
 const APPLE_TEAM_ID = process.env.APPLE_TEAM_ID || "T7ZU7KYG7W";
-// Google Play's app signing key (Play Console → App signing), which signs the
-// app people install from Play, and the upload key, which signs the tester
-// builds from Firebase App Distribution.
+// Google Play's app signing keys (Play Console → App signing): the original key,
+// which Play's own Digital Asset Links snippet lists, and the classical half of
+// the quantum-ready key. Then the upload key, which signs the tester builds
+// from Firebase App Distribution.
 const ANDROID_CERT_SHA256 = (
   process.env.ANDROID_CERT_SHA256 ||
   [
+    "2A:AB:F2:D2:B6:70:1B:87:76:5E:54:13:A5:D2:B4:48:F2:8D:95:CB:88:F8:C5:94:E2:49:A3:0E:0D:97:D5:48",
     "0E:95:AD:C8:CD:92:37:8D:B3:F1:2E:A3:AA:62:5F:3E:65:D4:27:8D:32:DD:19:CC:F3:4D:B1:F3:80:1F:70:09",
     "DA:54:6B:D2:67:11:8A:4F:7C:0D:A6:10:60:21:A6:53:4F:58:81:5D:D2:2B:54:69:17:FF:68:DD:02:4B:F2:7C",
   ].join(",")

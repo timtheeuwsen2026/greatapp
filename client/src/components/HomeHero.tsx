@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EVENT_CATEGORIES, eventCategoryLabel } from "@shared/eventCategories";
 import { formatEventWhen } from "@shared/eventTime";
+import { GoingBadge } from "@/components/events/GoingBadge";
 
 type HeroEvent = {
   id: string;
@@ -36,6 +37,7 @@ export function HomeHero({
   cityName,
   events,
   onJoin,
+  isGoing,
 }: {
   isAuthenticated: boolean;
   cityName: string | null;
@@ -43,6 +45,8 @@ export function HomeHero({
   events: HeroEvent[];
   /** Scrolls to Happening now. */
   onJoin: () => void;
+  /** Events the signed-in person booked: their card says Going (Tim, 7 Dec). */
+  isGoing?: (eventId: string) => boolean;
 }) {
   const [, setLocation] = useLocation();
   const [query, setQuery] = useState("");
@@ -121,7 +125,10 @@ export function HomeHero({
                     className="rounded-2xl bg-white/95 p-4 text-gray-900 shadow-lg transition hover:-translate-y-0.5 hover:shadow-xl"
                     data-testid={`home-hero-example-${event.id}`}
                   >
-                    <p className="text-xs font-semibold text-[#4326E6]">{eventCategoryLabel(event) || "Event"}</p>
+                    <p className="flex items-center justify-between gap-2 text-xs font-semibold text-[#4326E6]">
+                      <span className="truncate">{eventCategoryLabel(event) || "Event"}</span>
+                      {isGoing?.(event.id) && <GoingBadge testId={`home-hero-going-${event.id}`} />}
+                    </p>
                     <p className="mt-1 line-clamp-2 font-bold leading-snug">{event.title}</p>
                     <p className="mt-1 text-xs text-gray-500">{formatEventWhen(event as any, { weekday: true })}</p>
                     <p className="mt-3 text-sm font-semibold">

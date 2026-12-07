@@ -7,11 +7,13 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useCity } from "@/hooks/useCity";
+import { useMyBookings } from "@/hooks/useMyBookings";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { EventDeck, type DeckItem } from "@/components/events/EventDeck";
+import { EventDeck, deckItemHref, type DeckItem } from "@/components/events/EventDeck";
 import { ideaWhenText, useIdeaJoin, type IdeaForCard } from "@/components/events/IdeaCard";
 import { firstDateOf } from "@shared/ideaDates";
-import { EventRow, dayOf, eventHref, placeOf, priceLabel, priceOf, spotsLeft, toneOf } from "@/components/events/eventBits";
+import { EventRow, SlotRow, dayOf, eventHref, placeOf, priceLabel, priceOf, spotsLeft, toneOf } from "@/components/events/eventBits";
+import { liveSlotOccurrences, localClock, localToday, type ListedOpenSlot, type SlotOccurrence } from "@shared/venueOpenSlots";
 import { ALL_CITIES, LIVE_CITIES, cityOfEvent, inCity, liveCityByName } from "@shared/cities";
 import { searchEvents } from "@shared/eventSearch";
 import { eventStartsAt } from "@shared/eventTime";
@@ -36,6 +38,11 @@ import {
  *
  * Cards shows the same events, one at a time (swipe right saves to Plan). It
  * is built to take suggested activities later: see EventDeck.
+ *
+ * Venues' open slots that are Live show here too (Tim, 7 Dec), each coming day
+ * among the events of that day and as a card with Book. A slot says what the
+ * venue opens ("Day pass"), not an activity, so it shows under All only.
+ * Events you booked say Going.
  */
 
 type View = "list" | "cards";
@@ -103,6 +110,18 @@ function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: numb
 
 const NEAR_KM = 5;
 
+/** How many coming days of each open slot Events shows. */
+const SLOT_DAYS_SHOWN = 4;
+
+/** A slot's day as an event's time fields, so it sorts, groups and filters like one. */
+function slotWhen(entry: SlotOccurrence<ListedOpenSlot>) {
+  return { startDate: entry.day, startTime: entry.slot.startTime, city: entry.slot.venueCity };
+}
+
+type ListEntry =
+  | { kind: "event"; key: string; at: number; day: string; event: any }
+  | { kind: "slot"; key: string; at: number; day: string; entry: SlotOccurrence<ListedOpenSlot> };
+
 function ideaWhen(idea: PublicIdea): string {
   if (idea.dateOptions?.length) return ideaWhenText(idea);
   if (!idea.estimatedStart) return "Date to be agreed";
@@ -169,6 +188,12 @@ export default function Experiences() {
     queryKey: [`/api/ideas/open${cityParam ? `?city=${encodeURIComponent(cityParam)}` : ""}`],
     retry: false,
   });
+  // Live venue slots (Tim, 7 Dec): the same list and cache as Venues.
+  const { data: openSlots = [] } = useQuery<ListedOpenSlot[]>({
+    queryKey: ["/api/venue-open-slots"],
+    retry: false,
+  });
+  const { isGoing } = useMyBookings();
   const searching = searchQuery.trim().length > 0;
   const { data: communities = [] } = useQuery<Community[]>({
     queryKey: cityParam ? ["/api/community/groups", { city: cityParam }] : ["/api/community/groups"],
@@ -196,6 +221,11 @@ export default function Experiences() {
       }
       sayImIn(item.idea as PublicIdea);
       return true;
+    }
+    if (item.kind === "slot") {
+      // A slot is not saved to Plan: yes to it is Book, on the venue's page.
+      setLocation(deckItemHref(item));
+      return false;
     }
     if (!isAuthenticated) {
       toast({ title: "Log in to save", description: "Saved events go to your Plan once you're logged in." });
@@ -271,28 +301,65 @@ export default function Experiences() {
   const shownIdeas = searching
     ? ideasInGroup.filter((idea) => `${idea.title} ${idea.description ?? ""} ${eventCategoryLabel({ activity: idea.activity, category: idea.category })}`.toLowerCase().includes(words))
     : ideasInGroup;
+  // Open slots: under All only (no activity to match), in the city, through
+  // the same quick filters and search words as an event.
+  const shownSlots = group !== "all" || activity
+    ? []
+    : liveSlotOccurrences(Array.isArray(openSlots) ? openSlots : [], localToday(), { perSlot: SLOT_DAYS_SHOWN, nowTime: localClock() })
+      .filter((entry) => inCity(cityOfEvent({ city: entry.slot.venueCity }), siteCity))
+      .filter((entry) => !searching || `${entry.slot.title} ${entry.slot.venueName ?? ""}`.toLowerCase().includes(words))
+      .filter((entry) => passesFilters({
+        ...slotWhen(entry),
+        pricePerPerson: entry.slot.pricePerPerson,
+        latitude: entry.slot.venueLatitude,
+        longitude: entry.slot.venueLongitude,
+      }));
   const shownCommunities = searching
     ? (Array.isArray(communities) ? communities : [])
       .filter((community) => !community.isPrivate)
       .filter((community) => `${community.name} ${community.description ?? ""} ${community.category ?? ""}`.toLowerCase().includes(words))
     : [];
 
-  // The list, by day: "Sun 22 Nov".
+  // The list, by day: "Sun 22 Nov". Open slots sit among the events of their day.
   const byDay = useMemo(() => {
-    const days: Array<{ day: string; events: any[] }> = [];
-    for (const event of shownEvents) {
-      const day = dayOf(event) || "Date to be set";
+    const entries: ListEntry[] = [
+      ...shownEvents.map((event) => ({
+        kind: "event" as const,
+        key: event.id,
+        at: eventStartsAt(event)?.getTime() ?? Number.MAX_SAFE_INTEGER,
+        day: dayOf(event),
+        event,
+      })),
+      ...shownSlots.map((entry) => ({
+        kind: "slot" as const,
+        key: `slot:${entry.key}`,
+        at: eventStartsAt(slotWhen(entry))?.getTime() ?? Number.MAX_SAFE_INTEGER,
+        day: dayOf(slotWhen(entry)),
+        entry,
+      })),
+    ].sort((a, b) => a.at - b.at);
+    const days: Array<{ day: string; items: ListEntry[] }> = [];
+    for (const item of entries) {
+      const day = item.day || "Date to be set";
       const last = days[days.length - 1];
-      if (last && last.day === day) last.events.push(event);
-      else days.push({ day, events: [event] });
+      if (last && last.day === day) last.items.push(item);
+      else days.push({ day, items: [item] });
     }
     return days;
-  }, [shownEvents]);
+  }, [shownEvents, shownSlots]);
 
-  // Events and ideas in one deck, by date (Tim, 30 Nov: ideas belong in the swipe cards).
+  // Events, ideas and open slots in one deck, by date (Tim, 30 Nov: ideas
+  // belong in the swipe cards; 7 Dec: so do Live slots).
   const deck: DeckItem[] = [
-    ...shownEvents.map((event) => ({ kind: "event" as const, id: event.id, event, at: eventStartsAt(event)?.getTime() ?? Number.MAX_SAFE_INTEGER })),
+    ...shownEvents.map((event) => ({ kind: "event" as const, id: event.id, event, going: isGoing(event.id), at: eventStartsAt(event)?.getTime() ?? Number.MAX_SAFE_INTEGER })),
     ...shownIdeas.map((idea) => ({ kind: "idea" as const, id: idea.id, idea, at: ideaSortTime(idea) })),
+    ...shownSlots.map((entry) => ({
+      kind: "slot" as const,
+      id: `slot:${entry.key}`,
+      slot: entry.slot,
+      day: entry.day,
+      at: eventStartsAt(slotWhen(entry))?.getTime() ?? Number.MAX_SAFE_INTEGER,
+    })),
   ]
     .sort((a, b) => a.at - b.at)
     .map(({ at: _at, ...item }) => item as DeckItem);
@@ -497,8 +564,17 @@ export default function Experiences() {
                       <EventRow
                         key={event.id}
                         event={event}
+                        going={isGoing(event.id)}
                         sub={[dayOf(event), placeOf(event)].filter(Boolean).join(" · ")}
-                        action={(
+                        action={isGoing(event.id) ? (
+                          <Link
+                            href={eventHref(event)}
+                            className="shrink-0 rounded-xl bg-emerald-100 px-3 py-2.5 text-sm font-bold text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/50 dark:text-emerald-300"
+                            data-testid={`events-going-${event.id}`}
+                          >
+                            Going ✓
+                          </Link>
+                        ) : (
                           <Link
                             href={eventHref(event)}
                             className="shrink-0 rounded-xl bg-gray-950 px-3 py-2.5 text-sm font-bold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-950"
@@ -621,11 +697,13 @@ export default function Experiences() {
             </div>
           ) : (
             <div className="space-y-5">
-              {byDay.map(({ day, events }) => (
+              {byDay.map(({ day, items }) => (
                 <div key={day}>
                   <h2 className="mb-2 text-sm font-bold text-gray-600 dark:text-gray-400">{day}</h2>
                   <ul className="space-y-3">
-                    {events.map((event) => <EventRow key={event.id} event={event} />)}
+                    {items.map((item) => item.kind === "event"
+                      ? <EventRow key={item.key} event={item.event} going={isGoing(item.event.id)} />
+                      : <SlotRow key={item.key} slot={item.entry.slot} day={item.entry.day} />)}
                   </ul>
                 </div>
               ))}

@@ -7,6 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { formatEventWhen } from "@shared/eventTime";
 import { eventCategoryLabel } from "@shared/eventCategories";
 import { isConceptDraft } from "@shared/conceptIdea";
+import { isBookingStanding, participantStatus } from "@shared/participantStatus";
 
 /** The start flow that already works in the app (Create experience). */
 const START_HREF = "/create-experience";
@@ -51,9 +52,6 @@ type DraftRow = {
   updatedAt?: string | null;
   startDate?: string | null;
 };
-
-// The same rule as My bookings: a booking stands unless it was cancelled, refunded or failed.
-const INACTIVE = new Set(["cancelled", "refunded", "failed", "disputed", "expired"]);
 
 function isUpcoming(experience: BookingRow["experience"], now: number): boolean {
   if (!experience) return false;
@@ -126,7 +124,8 @@ export default function PlanPage() {
 
   const now = Date.now();
   const tickets = (Array.isArray(bookings) ? bookings : [])
-    .filter((booking) => !booking.cancelledAt && !INACTIVE.has(String(booking.status ?? ""))
+    // The same rule as My bookings: a booking stands unless it was cancelled, refunded or failed.
+    .filter((booking) => isBookingStanding(booking)
       && booking.experience?.status !== "cancelled" && booking.experience?.lifecycleStatus !== "cancelled"
       && isUpcoming(booking.experience, now))
     .sort((a, b) => new Date(a.experience?.startDate ?? 0).getTime() - new Date(b.experience?.startDate ?? 0).getTime());
@@ -188,10 +187,12 @@ export default function PlanPage() {
                 return (
                   <Row
                     key={booking.id}
-                    href={`/e/${event.slug || event.id}`}
+                    // The ticket itself, with its code (Tim, 7 Dec), not the event page.
+                    href={`/my-bookings?booking=${encodeURIComponent(booking.id)}`}
                     title={event.title}
                     sub={[formatEventWhen(event as any, { weekday: true }), event.city || event.location, count > 1 ? `${count} tickets` : null].filter(Boolean).join(" · ")}
-                    tag={event.lifecycleStatus === "forming" ? "Waiting for the minimum" : "Booked"}
+                    // The one status wording, as on My bookings and the event page.
+                    tag={participantStatus(booking, event).label}
                     testId={`plan-ticket-${booking.id}`}
                   />
                 );

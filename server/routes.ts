@@ -39,6 +39,7 @@ import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, resolvePa
 import { registerPushRoutes } from "./pushRoutes";
 import { BLOCKED_MESSAGE, blockedUserIds, isBlockedEitherWay, registerReportRoutes, withoutBlocked } from "./reportRoutes";
 import { registerSuspensionRoutes } from "./userSuspension";
+import { rolesForUser } from "./accountRoles";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
 import { dealRooms, dealRoomMessages, dealRoomReads } from "@shared/schema";
 import type { Booking, CreatorProfile, Experience } from "@shared/schema";
@@ -2493,7 +2494,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user) {
         const existingByEmail = normalizedEmail ? await storage.getUserByEmail(normalizedEmail) : undefined;
         if (existingByEmail) {
-          return res.json(existingByEmail);
+          // Every role the account holds, for the app's B2B mode (point 79).
+          return res.json({ ...existingByEmail, roles: await rolesForUser(existingByEmail, await checkIsAdmin(req)) });
         }
 
         // First Supabase login — auto-create DB row with defaults
@@ -2507,7 +2509,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      res.json(user);
+      // Every role the account holds, for the app's B2B mode (point 79).
+      res.json({ ...user, roles: await rolesForUser(user, await checkIsAdmin(req)) });
     } catch (error) {
       console.error("Error fetching user:", error);
       res.status(500).json({ message: "Failed to fetch user" });

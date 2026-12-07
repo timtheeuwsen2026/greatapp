@@ -2,6 +2,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { MapPin, Users } from "lucide-react";
 import { LocationMap, AddressLink } from "@/components/LocationMap";
+import { readableCode } from "@shared/readableCode";
 
 interface VenueInfo {
   id: string;
@@ -16,12 +17,15 @@ interface VenueInfo {
 interface VenueInfoCardProps {
   venue: VenueInfo;
   showPhotos?: boolean;
+  /** Off when the page already shows the event's own map (one pin per page). */
+  showMap?: boolean;
   className?: string;
 }
 
 export function VenueInfoCard({ 
   venue, 
   showPhotos = true, 
+  showMap = true,
   className = "" 
 }: VenueInfoCardProps) {
   return (
@@ -80,7 +84,7 @@ export function VenueInfoCard({
                 className="mb-4 text-base text-gray-600"
                 data-testid="venue-location"
               />
-              <LocationMap name={venue.name} address={venue.location} className="mb-6" />
+              {showMap && <LocationMap name={venue.name} address={venue.location} className="mb-6" />}
             </>
           )}
           
@@ -118,7 +122,7 @@ export function VenueInfoCard({
                       className="px-3 py-1.5"
                       data-testid={`venue-amenity-${index}`}
                     >
-                      {amenity}
+                      {readableCode(amenity)}
                     </Badge>
                   ))}
                 </div>

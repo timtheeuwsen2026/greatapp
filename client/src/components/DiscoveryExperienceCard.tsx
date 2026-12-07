@@ -9,10 +9,13 @@ import { Button } from "@/components/ui/button";
 import { ProgressiveImage } from "@/components/ProgressiveImage";
 import { normalizeImageUrl } from "@/lib/utils";
 import { ExperienceParticipantSocialProof } from "@/components/ExperienceParticipantSocialProof";
+import { GoingBadge } from "@/components/events/GoingBadge";
 
 interface DiscoveryExperienceCardProps {
   experience: any;
   layout?: "swimlane" | "grid";
+  /** The signed-in person booked it: a Going badge, and Going instead of Reserve (Tim, 7 Dec). */
+  going?: boolean;
 }
 
 function formatLabel(value: string) {
@@ -73,6 +76,7 @@ function getUrgency(experience: any, currentParticipants: number) {
 export function DiscoveryExperienceCard({
   experience,
   layout = "grid",
+  going = false,
 }: DiscoveryExperienceCardProps) {
   const [, setLocation] = useLocation();
   const currentParticipants = Math.max(0, Number(experience.currentParticipants ?? experience.participantCount ?? 0));
@@ -130,6 +134,11 @@ export function DiscoveryExperienceCard({
             </span>
           )}
         </div>
+        {going && (
+          <div className="absolute bottom-3 left-3 z-10">
+            <GoingBadge className="px-2.5 py-1 shadow" testId={`card-going-${experience.id}`} />
+          </div>
+        )}
         {Number(experience.activeChatters || 0) > 0 && (
           <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded-full bg-green-500 px-2.5 py-1 text-xs font-semibold text-white shadow-lg">
             <MessageCircle className="h-3.5 w-3.5" />+{experience.activeChatters}
@@ -187,14 +196,16 @@ export function DiscoveryExperienceCard({
 
             <Button
               size="sm"
-              className="w-full bg-gradient-to-r from-primary to-secondary font-semibold text-white hover:opacity-90"
+              className={going
+                ? "w-full bg-emerald-100 font-semibold text-emerald-700 hover:bg-emerald-200"
+                : "w-full bg-gradient-to-r from-primary to-secondary font-semibold text-white hover:opacity-90"}
               onClick={(event) => {
                 event.stopPropagation();
                 setLocation(`/experiences/${experience.id}`);
               }}
               data-testid={`button-discovery-card-${experience.id}`}
             >
-              {isConfirmed ? "Secure Your Spot" : "Reserve Your Spot"}
+              {going ? "Going ✓" : isConfirmed ? "Secure Your Spot" : "Reserve Your Spot"}
             </Button>
           </>
         ) : (

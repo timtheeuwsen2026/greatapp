@@ -4,10 +4,12 @@ import {
   formatSlotDay,
   formatSlotDays,
   formatSlotPrice,
+  liveSlotOccurrences,
   nextOccurrences,
   openSlotInputSchema,
   slotIsCurrent,
   slotOccurrences,
+  slotBookHref,
   slotOpenToCollab,
   slotRequestMessage,
   slotSummary,
@@ -124,5 +126,72 @@ describe("slot words", () => {
     expect(slotRequestMessage(slot(), "2026-12-01", 2, " See you there ")).toBe(
       "Booking request: Day pass on Tue 1 Dec, 09:00 to 18:00.\n2 people · €12 per person.\nSee you there",
     );
+  });
+});
+
+// Tim, 7 Dec: La Casa Coffee opened Monday 12:00 to 13:00, 4 spots, €10,
+// every week for 4 weeks from 5 Dec. It was Live but showed only on the venue
+// page; Events lists each of its coming days.
+describe("live slot days for Events", () => {
+  const laCasa = slot({
+    id: "casa",
+    venueId: "la-casa",
+    title: "Lunch table",
+    weekdays: ["mon"],
+    startTime: "12:00",
+    endTime: "13:00",
+    spots: 4,
+    pricePerPerson: 10,
+    startsOn: "2026-12-05", // a Saturday
+    repeatWeeks: 4,
+  });
+  const days = (list: Array<{ slot: OpenSlot; day: string }>) => list.map((entry) => `${entry.slot.id}:${entry.day}`);
+
+  it("expands the weekly repeat into its dated days, and stops after the last week", () => {
+    expect(days(liveSlotOccurrences([laCasa], "2026-12-07", { perSlot: 8 }))).toEqual([
+      "casa:2026-12-07", "casa:2026-12-14", "casa:2026-12-21", "casa:2026-12-28",
+    ]);
+  });
+
+  it("keeps at most perSlot days of each slot, 4 by default", () => {
+    const long = { ...laCasa, repeatWeeks: 12 };
+    expect(liveSlotOccurrences([long], "2026-12-07")).toHaveLength(4);
+    expect(days(liveSlotOccurrences([long], "2026-12-07", { perSlot: 2 }))).toEqual(["casa:2026-12-07", "casa:2026-12-14"]);
+  });
+
+  it("leaves out today once the slot's time is over, and only then", () => {
+    expect(days(liveSlotOccurrences([laCasa], "2026-12-07", { nowTime: "12:30" }))[0]).toBe("casa:2026-12-07");
+    expect(days(liveSlotOccurrences([laCasa], "2026-12-07", { nowTime: "15:00" }))).toEqual([
+      "casa:2026-12-14", "casa:2026-12-21", "casa:2026-12-28",
+    ]);
+  });
+
+  it("starts at the slot's first day when that is still to come", () => {
+    expect(days(liveSlotOccurrences([laCasa], "2026-12-01", { perSlot: 1 }))).toEqual(["casa:2026-12-07"]);
+  });
+
+  it("shows published slots only, never drafts or withdrawn ones, nor a slot that is over", () => {
+    const shown = liveSlotOccurrences(
+      [
+        { ...laCasa, id: "draft", status: "draft" },
+        { ...laCasa, id: "gone", status: "withdrawn" },
+        { ...laCasa, id: "old", startsOn: "2026-10-05" },
+        laCasa,
+      ],
+      "2026-12-07",
+      { perSlot: 1 },
+    );
+    expect(days(shown)).toEqual(["casa:2026-12-07"]);
+  });
+
+  it("sorts across slots by day then time, keyed as the Book a spot sheet keys them", () => {
+    const morning = slot({ id: "desk", weekdays: ["mon", "tue"], startTime: "09:00", endTime: "11:00", startsOn: "2026-12-01", repeatWeeks: 4 });
+    const shown = liveSlotOccurrences([laCasa, morning], "2026-12-07", { perSlot: 2 });
+    expect(days(shown)).toEqual(["desk:2026-12-07", "casa:2026-12-07", "desk:2026-12-08", "casa:2026-12-14"]);
+    expect(shown[1].key).toBe("casa|2026-12-07");
+  });
+
+  it("links to the venue page with the slot and the day", () => {
+    expect(slotBookHref("la-casa-coffee", "casa", "2026-12-14")).toBe("/v/la-casa-coffee?slot=casa&date=2026-12-14");
   });
 });

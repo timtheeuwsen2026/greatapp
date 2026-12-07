@@ -3,7 +3,8 @@ import { Link, useLocation } from "wouter";
 import { Check, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { eventCategoryLabel } from "@shared/eventCategories";
-import { coverOf, dayOf, eventHref, placeOf, priceLabel, priceOf, spotsLeft, timeOf, toneOf } from "./eventBits";
+import { formatSlotDay, formatSlotPrice, formatSlotTime, type ListedOpenSlot } from "@shared/venueOpenSlots";
+import { coverOf, dayOf, eventHref, placeOf, priceLabel, priceOf, slotHref, spotsLeft, timeOf, toneOf } from "./eventBits";
 import { IdeaCardFace, type IdeaForCard } from "./IdeaCard";
 
 /**
@@ -11,25 +12,37 @@ import { IdeaCardFace, type IdeaForCard } from "./IdeaCard";
  * right (or tap Save) to save it to Plan, left (or Skip) to skip it. The same
  * filters and city as the list.
  *
- * Built for more than events: the deck holds "items", each with a kind. Today
- * every item is an event; suggested activities from the system will be a
- * second kind with its own card, and the swipe, buttons and counting stay as
- * they are.
+ * Built for more than events: the deck holds "items", each with a kind and
+ * its own card face (CardFace below); the swipe, buttons and counting stay as
+ * they are. A new kind is one more line in DeckItem, deckItemHref, CardFace
+ * and the Save wording.
  */
 export type DeckItem =
-  | { kind: "event"; id: string; event: any }
+  // `going`: the signed-in person booked it, so the card says Going instead of Book (Tim, 7 Dec).
+  | { kind: "event"; id: string; event: any; going?: boolean }
   // Ideas are cards too (Tim, 30 Nov; board SW2): dashed, free, I'm in.
-  | { kind: "idea"; id: string; idea: IdeaForCard & { id: string; joinedByMe?: boolean; mine?: boolean } };
+  | { kind: "idea"; id: string; idea: IdeaForCard & { id: string; joinedByMe?: boolean; mine?: boolean } }
+  // A venue's open slot on one day (Tim, 7 Dec): Book opens the venue's Book a spot sheet.
+  | { kind: "slot"; id: string; slot: ListedOpenSlot; day: string };
 // Later: | { kind: "suggestion"; id: string; suggestion: { title: string; why: string; href: string } }
 
 export function deckItemHref(item: DeckItem): string {
-  return item.kind === "event" ? eventHref(item.event) : `/ideas/${item.id}`;
+  if (item.kind === "event") return eventHref(item.event);
+  if (item.kind === "slot") return slotHref(item.slot, item.day);
+  return `/ideas/${item.id}`;
+}
+
+/** What swiping right (or the main button) does, per kind. */
+function saveWord(item: DeckItem): string {
+  if (item.kind === "idea") return item.idea.joinedByMe ? "You're in" : item.idea.mine ? "Your idea" : "I'm in";
+  if (item.kind === "slot") return "Book";
+  return "Save";
 }
 
 const SWIPE_DISTANCE = 110;
 
 /** An event as a solid card with Book (board SW1): price, spots, and the way to book. */
-function EventCardFace({ event }: { event: any }) {
+function EventCardFace({ event, going = false }: { event: any; going?: boolean }) {
   const tone = toneOf(event);
   const cover = coverOf(event);
   const label = eventCategoryLabel(event);
@@ -59,17 +72,78 @@ function EventCardFace({ event }: { event: any }) {
             {priceLabel(event)}{priceOf(event) > 0 ? " · ticket" : ""}
             <span className="font-normal text-gray-500">{` · ${taken} in`}{left !== null ? ` · ${left} spots` : ""}</span>
           </span>
+          {going ? (
+            <Link
+              href={eventHref(event)}
+              className="shrink-0 rounded-full bg-emerald-100 px-4 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/50 dark:text-emerald-300"
+              data-testid={`deck-going-${event.id}`}
+            >
+              Going ✓
+            </Link>
+          ) : (
+            <Link
+              href={eventHref(event)}
+              className="shrink-0 rounded-full bg-gray-950 px-4 py-2 text-sm font-bold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-950"
+              data-testid={`deck-book-${event.id}`}
+            >
+              {priceOf(event) > 0 ? "Book" : "Join"}
+            </Link>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A venue's open slot on one day (Tim, 7 Dec): the venue, the time, the spots
+ * the venue opened and the price, with Book. Booking sends the venue a request;
+ * nothing is charged until it says yes.
+ */
+function SlotCardFace({ slot, day }: { slot: ListedOpenSlot; day: string }) {
+  const spots = Number(slot.spots) || 0;
+  const venue = slot.venueName || "The venue";
+  return (
+    <div className="flex h-full flex-col overflow-hidden rounded-3xl border bg-white shadow-xl dark:bg-gray-900" data-testid="slot-card">
+      {slot.venueCover ? (
+        <img src={slot.venueCover} alt="" className="h-48 w-full shrink-0 object-cover" draggable={false} />
+      ) : (
+        <div className="h-48 w-full shrink-0 bg-amber-100 dark:bg-amber-950/40" aria-hidden="true" />
+      )}
+      <div className="flex min-h-0 flex-1 flex-col p-5">
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-amber-500 px-2.5 py-0.5 text-xs font-bold text-white">Open slot</span>
+          <span className="truncate text-xs font-semibold text-amber-700 dark:text-amber-300">{venue}</span>
+        </div>
+        <h3 className="mt-2 line-clamp-2 text-2xl font-extrabold leading-tight text-gray-950 dark:text-white">{slot.title}</h3>
+        <p className="mt-1.5 text-sm text-gray-600 dark:text-gray-400">
+          {[formatSlotDay(day), formatSlotTime(slot), slot.venueName].filter(Boolean).join(" · ")}
+        </p>
+        <p className="mt-2 line-clamp-2 text-sm text-gray-700 dark:text-gray-300">
+          Send a request and {slot.venueName || "the venue"} confirms it in a chat. Nothing is charged now.
+        </p>
+        <div className="mt-auto flex items-center justify-between gap-3 pt-4">
+          <span className="text-sm font-semibold text-gray-950 dark:text-white">
+            {formatSlotPrice(slot.pricePerPerson, slot.currency)}
+            <span className="font-normal text-gray-500">{` · ${spots} ${spots === 1 ? "spot" : "spots"}`}</span>
+          </span>
           <Link
-            href={eventHref(event)}
+            href={slotHref(slot, day)}
             className="shrink-0 rounded-full bg-gray-950 px-4 py-2 text-sm font-bold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-950"
-            data-testid={`deck-book-${event.id}`}
+            data-testid={`deck-book-slot-${slot.id}-${day}`}
           >
-            {priceOf(event) > 0 ? "Book" : "Join"}
+            Book
           </Link>
         </div>
       </div>
     </div>
   );
+}
+
+function CardFace({ item }: { item: DeckItem }) {
+  if (item.kind === "event") return <EventCardFace event={item.event} going={item.going} />;
+  if (item.kind === "slot") return <SlotCardFace slot={item.slot} day={item.day} />;
+  return <IdeaCardFace idea={item.idea} />;
 }
 
 export function EventDeck({
@@ -147,7 +221,7 @@ export function EventDeck({
       <div className="relative mx-auto h-[26rem] w-full max-w-sm cursor-pointer select-none sm:h-[31rem]">
         {next && (
           <div className="absolute inset-0 scale-95 opacity-70" aria-hidden="true">
-            {next.kind === "event" ? <EventCardFace event={next.event} /> : <IdeaCardFace idea={next.idea} />}
+            <CardFace item={next} />
           </div>
         )}
         <div
@@ -183,7 +257,7 @@ export function EventDeck({
           }}
           data-testid={`deck-card-${current.id}`}
         >
-          {current.kind === "event" ? <EventCardFace event={current.event} /> : <IdeaCardFace idea={current.idea} />}
+          <CardFace item={current} />
           {hint && (
             <span
               className={`absolute top-6 rounded-xl border-4 px-3 py-1 text-xl font-black uppercase ${
@@ -191,7 +265,7 @@ export function EventDeck({
               }`}
               aria-hidden="true"
             >
-              {hint === "save" ? (current.kind === "idea" ? "I'm in" : "Save") : "Skip"}
+              {hint === "save" ? (current.kind === "event" ? "Save" : current.kind === "slot" ? "Book" : "I'm in") : "Skip"}
             </span>
           )}
         </div>
@@ -213,11 +287,11 @@ export function EventDeck({
           onClick={() => void decide("right")}
           data-testid="deck-save"
         >
-          <Check className="mr-1.5 h-5 w-5" /> {current.kind === "idea" ? (current.idea.joinedByMe ? "You're in" : current.idea.mine ? "Your idea" : "I'm in") : "Save"}
+          <Check className="mr-1.5 h-5 w-5" /> {saveWord(current)}
         </Button>
       </div>
       <p className="mt-2 text-center text-xs text-gray-500" aria-live="polite">{index + 1} of {items.length}</p>
-      <p className="mt-1 text-center text-xs text-gray-400">Tap a card for details. Swipe right: an event goes to your Plan, an idea gets your I'm in.</p>
+      <p className="mt-1 text-center text-xs text-gray-400">Tap a card for details. Swipe right: an event goes to your Plan, an idea gets your I'm in, an open slot opens Book.</p>
     </div>
   );
 }

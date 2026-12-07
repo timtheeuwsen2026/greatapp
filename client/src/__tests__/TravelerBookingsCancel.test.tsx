@@ -141,6 +141,16 @@ function renderBookings() {
       if (cancelWentThrough && bookingsAfterCancel) bookings = bookingsAfterCancel;
       return json(cancelResponse.body, cancelResponse.status);
     }
+    if (url.endsWith('/qr')) {
+      return json({
+        bookingId: url.split('/')[3],
+        qrDataUrl: 'data:image/png;base64,AAAA',
+        attendanceStatus: 'unknown',
+        addonName: null,
+        addonQuantity: 0,
+        addonRedeemedAt: null,
+      });
+    }
     if (url.includes('/api/auth/user')) return json({ id: 'user-1' });
     if (url.includes('/api/bookings/my-bookings')) return json(bookings);
     if (url.includes('/api/me/reviewable')) return json({ pending: [] });
@@ -455,7 +465,8 @@ describe('My Bookings status labels', () => {
     )];
     await openDetails();
 
-    expect(screen.getByTestId('badge-booking-status-bk-1').textContent).toBe('Going');
+    // The one status wording every screen uses (Tim, 7 Dec).
+    expect(screen.getByTestId('badge-booking-status-bk-1').textContent).toBe('Going, confirmed');
     expect(screen.getByTestId('text-detail-status-description').textContent).toContain('Free RSVP');
     expect(screen.queryByText('Payment Held')).toBeNull();
   });
@@ -490,7 +501,8 @@ describe('My Bookings status labels', () => {
     )];
     await openDetails();
 
-    expect(screen.getByTestId('badge-booking-status-bk-1').textContent).toBe('Payment Held');
+    expect(screen.getByTestId('badge-booking-status-bk-1').textContent).toBe('Going, waiting for 10 people (6 of 10)');
+    expect(screen.getByTestId('text-detail-status-description').textContent).toContain('Paid and held');
     expect(screen.getByTestId('mvg-progress-text').textContent).toContain('6 of 10 needed');
   });
 
@@ -513,7 +525,7 @@ describe('My Bookings status labels', () => {
     expect(badge.textContent).toBe('Event cancelled');
   });
 
-  it('marks a finished event as ended, or attended for someone checked in', async () => {
+  it('says "You went" once the event is over, and the details say who was checked in', async () => {
     bookings = [
       makeBooking({ id: 'bk-past' }, { startDate: inDays(-5), endDate: inDays(-5) }),
       makeBooking(
@@ -523,8 +535,11 @@ describe('My Bookings status labels', () => {
     ];
     renderBookings();
 
-    expect((await screen.findByTestId('badge-booking-status-bk-past')).textContent).toBe('Event ended');
-    expect(screen.getByTestId('badge-booking-status-bk-went').textContent).toBe('Attended');
+    expect((await screen.findByTestId('badge-booking-status-bk-past')).textContent).toBe('You went');
+    expect(screen.getByTestId('badge-booking-status-bk-went').textContent).toBe('You went');
+
+    await userEvent.setup().click(screen.getByTestId('card-booking-bk-went'));
+    expect((await screen.findByTestId('text-detail-status-description')).textContent).toBe('You were checked in at this event');
   });
 });
 
@@ -645,7 +660,7 @@ describe('Booking Details after a booking stops being active', () => {
     expect(screen.queryByTestId('text-detail-payment-returned')).toBeNull();
   });
 
-  it('keeps "Payment Held" and the warning while the stored group status is still pending', async () => {
+  it('keeps the held-payment wording and the warning while the stored group status is still pending', async () => {
     // The live count has reached the minimum, but the event has not been
     // marked as formed, so the server still refunds a cancel as a forming group.
     bookings = [makeBooking(heldPayment, {
@@ -657,15 +672,17 @@ describe('Booking Details after a booking stops being active', () => {
     })];
     const { confirm } = await openConfirm();
 
-    expect(screen.getByTestId('badge-booking-status-bk-1').textContent).toBe('Payment Held');
-    expect(screen.getByTestId('badge-detail-status').textContent).toBe('Payment Held');
+    // The headline is the shared one (the live count has reached the minimum);
+    // the line beside it still says the payment is held.
+    expect(screen.getByTestId('badge-booking-status-bk-1').textContent).toBe('Going, minimum reached (10 of 10), confirming');
+    expect(screen.getByTestId('badge-detail-status').textContent).toBe('Going, minimum reached (10 of 10), confirming');
     expect(screen.getByTestId('text-detail-status-description').textContent).toContain('waiting to be confirmed');
     // Group Progress itself stays on the live count.
     expect(screen.getByTestId('mvg-progress-text').textContent).toContain('10 joined · minimum of 10 reached');
     expect(within(confirm).getByTestId('text-cancel-mvg-warning').textContent).toContain('may not go ahead');
   });
 
-  it('calls the booking Confirmed and drops the warning once the stored status is met', async () => {
+  it('calls the booking confirmed and drops the warning once the stored status is met', async () => {
     bookings = [makeBooking(heldPayment, {
       ...formingGroup,
       currentParticipants: 12,
@@ -675,7 +692,7 @@ describe('Booking Details after a booking stops being active', () => {
     })];
     const { confirm } = await openConfirm();
 
-    expect(screen.getByTestId('badge-detail-status').textContent).toBe('Confirmed');
+    expect(screen.getByTestId('badge-detail-status').textContent).toBe('Going, confirmed');
     expect(within(confirm).queryByTestId('text-cancel-mvg-warning')).toBeNull();
   });
 
@@ -689,7 +706,7 @@ describe('Booking Details after a booking stops being active', () => {
     })];
     const { confirm } = await openConfirm();
 
-    expect(screen.getByTestId('badge-detail-status').textContent).toBe('Confirmed');
+    expect(screen.getByTestId('badge-detail-status').textContent).toBe('Going, confirmed');
     expect(within(confirm).queryByTestId('text-cancel-mvg-warning')).toBeNull();
   });
 
@@ -1016,5 +1033,38 @@ describe('My Bookings list amounts once a booking is off', () => {
     const deposit = await amountOn('bk-deposit');
     expect(deposit.textContent).toBe('Deposit: €10.00');
     expect(deposit.className).toContain('text-gray-400');
+  });
+});
+
+// Tim, 7 Dec: a ticket tapped on Plan opens My bookings at that booking, with
+// its check-in code on screen, not the event page.
+describe('Opening one booking from Plan', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+    vi.restoreAllMocks();
+  });
+
+  it('opens ?booking=<id> straight away with its code shown, and marks its row', async () => {
+    bookings = [makeBooking(), makeBooking({ id: 'bk-2' })];
+    window.history.replaceState(null, '', '/my-bookings?booking=bk-2');
+    renderBookings();
+
+    const dialog = await screen.findByTestId('dialog-booking-detail');
+    expect(await within(dialog).findByTestId('ticket-qr-image-bk-2')).toBeTruthy();
+    expect(screen.getByTestId('card-booking-bk-2').className).toContain('ring-2');
+    expect(screen.getByTestId('card-booking-bk-1').className).not.toContain('ring-2');
+  });
+
+  it('shows no code in the details of a cancelled booking', async () => {
+    bookings = [asCancelled(makeBooking())];
+    window.history.replaceState(null, '', '/my-bookings?booking=bk-1');
+    renderBookings();
+
+    await screen.findByTestId('dialog-booking-detail');
+    expect(screen.queryByTestId('booking-detail-qr')).toBeNull();
   });
 });

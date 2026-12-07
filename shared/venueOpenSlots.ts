@@ -202,6 +202,62 @@ export function upcomingSlotDates(slots: OpenSlot[], today: string, limit = 6): 
     .slice(0, limit);
 }
 
+/**
+ * A slot as the public list sends it (GET /api/venue-open-slots): with its
+ * venue's name, page, city, picture and place, so Events can show it without
+ * loading every venue.
+ */
+export type ListedOpenSlot = OpenSlot & {
+  venueName?: string | null;
+  venueSlug?: string | null;
+  venueCity?: string | null;
+  venueCover?: string | null;
+  venueLatitude?: number | string | null;
+  venueLongitude?: number | string | null;
+};
+
+/** One day a live slot happens on. `key` is the Book a spot sheet's key. */
+export type SlotOccurrence<S extends OpenSlot = OpenSlot> = { key: string; slot: S; day: string };
+
+/** The reader's clock, "HH:MM". */
+export function localClock(now: Date = new Date()): string {
+  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * The days live slots happen on, for Events (Tim, 7 Dec: a slot that was
+ * Live showed only on the venue page, not in the Events list or cards).
+ *
+ * Published slots only: drafts and withdrawn slots never show. Each slot's
+ * weekly repeat is expanded into its dated days from today, at most
+ * `perSlot` of them, soonest first. With `nowTime`, a day that is today and
+ * already past the slot's end time is left out.
+ */
+export function liveSlotOccurrences<S extends OpenSlot>(
+  slots: S[],
+  today: string,
+  options: { perSlot?: number; nowTime?: string | null } = {},
+): SlotOccurrence<S>[] {
+  const perSlot = Math.max(1, Math.floor(options.perSlot ?? 4));
+  const nowTime = options.nowTime ?? null;
+  return (Array.isArray(slots) ? slots : [])
+    .filter((slot) => slot?.status === "published")
+    .flatMap((slot) =>
+      nextOccurrences(slot, today, perSlot + 1)
+        .filter((day) => !(nowTime && day === today && String(slot.endTime) <= nowTime))
+        .slice(0, perSlot)
+        .map((day) => ({ key: `${slot.id}|${day}`, slot, day })))
+    .sort((a, b) => (a.day === b.day ? a.slot.startTime.localeCompare(b.slot.startTime) : a.day.localeCompare(b.day)));
+}
+
+/**
+ * Book a slot from outside its venue page: the venue page with the slot and
+ * the day, which opens the Book a spot sheet on them.
+ */
+export function slotBookHref(venueSlug: string, slotId: string, day: string): string {
+  return `/v/${encodeURIComponent(venueSlug)}?slot=${encodeURIComponent(slotId)}&date=${encodeURIComponent(day)}`;
+}
+
 export type WeekStripDay = { day: string; label: string; spots: number };
 
 /** "Open this week": the next seven days, with the spots opened on each. */

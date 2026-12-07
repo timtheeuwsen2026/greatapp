@@ -1,6 +1,7 @@
 import { formatEventWhen } from "@shared/eventTime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { participantStatus } from "@shared/participantStatus";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import TicketQr from "@/components/TicketQr";
 import AddToCalendarButton from "@/components/AddToCalendarButton";
@@ -382,6 +383,17 @@ function resolveStatusInfo(booking: EnrichedBooking): StatusInfo {
   return statusConfig[booking.status] || { label: booking.status, description: "", variant: "secondary" as const };
 }
 
+/**
+ * What the page shows for a booking: the one status every screen uses as the
+ * headline (Tim, 7 Dec: one booking read "Going" here, "Waiting for the
+ * minimum" on Plan and "Waiting for venue" on the event page), with the line
+ * above still saying what is known about the money and the group.
+ */
+function bookingStatusInfo(booking: EnrichedBooking): StatusInfo {
+  const info = resolveStatusInfo(booking);
+  return { ...info, label: participantStatus(booking, booking.experience).label };
+}
+
 // Reasons that need no explaining: the badge already says the booking is
 // cancelled, or the date on the card already says the event has begun.
 const SILENT_CANCEL_BLOCKS = new Set<CancellationBlockedReason>(["inactive", "started"]);
@@ -555,7 +567,7 @@ function BookingCancelFooter({ booking }: { booking: EnrichedBooking }) {
 function BookingDetailView({ booking, open, onClose }: { booking: EnrichedBooking | null; open: boolean; onClose: () => void }) {
   if (!booking) return null;
 
-  const statusInfo = resolveStatusInfo(booking);
+  const statusInfo = bookingStatusInfo(booking);
   const currency = booking.experience?.currency;
   const depositAmount = parseFloat(booking.depositAmount || "0");
   const totalPrice = parseFloat(booking.totalPrice || booking.experience?.price || "0");
@@ -625,6 +637,15 @@ function BookingDetailView({ booking, open, onClose }: { booking: EnrichedBookin
               </span>
             </div>
           </div>
+
+          {/* One ticket on screen, opened on purpose (from the list or from
+              Plan): its code is shown straight away, ready for the door. Not
+              once the booking or the event is off. */}
+          {bookingActive && !isEventCancelled(booking) && (
+            <div data-testid="booking-detail-qr">
+              <TicketQr bookingId={booking.id} defaultRevealed />
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
             {booking.experience?.startDate && (
@@ -810,7 +831,11 @@ export default function TravelerBookings() {
   // The id, not a copy of the row: the open dialog reads the booking from the
   // latest fetch, so after a cancel it shows the cancelled booking rather than
   // the snapshot taken when it was opened.
-  const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
+  // A ticket tapped on Plan arrives as ?booking=<id> (Tim, 7 Dec): that
+  // booking opens straight away, with its code, and its row is marked.
+  const [linkedBookingId] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("booking"));
+  const [selectedBookingId, setSelectedBookingId] = useState<string | null>(linkedBookingId);
 
   const { data: user } = useQuery<any>({
     queryKey: ["/api/auth/user"],
@@ -822,6 +847,24 @@ export default function TravelerBookings() {
   });
 
   const selectedBooking = bookings?.find((booking) => booking.id === selectedBookingId) ?? null;
+  const linkedFound = !!linkedBookingId && !!bookings?.some((booking) => booking.id === linkedBookingId);
+
+  useEffect(() => {
+    if (!linkedFound) return;
+    window.requestAnimationFrame(() =>
+      document.getElementById(`booking-${linkedBookingId}`)?.scrollIntoView?.({ block: "center" }));
+  }, [linkedFound, linkedBookingId]);
+
+  const closeDetails = () => {
+    setSelectedBookingId(null);
+    // Closing it leaves the list as it is; a reload should not open it again.
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("booking")) {
+      params.delete("booking");
+      const query = params.toString();
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+    }
+  };
 
   if (!user) {
     return (
@@ -897,7 +940,7 @@ export default function TravelerBookings() {
           ) : (
             <div className="space-y-4">
               {bookings.map((booking) => {
-                const statusInfo = resolveStatusInfo(booking);
+                const statusInfo = bookingStatusInfo(booking);
                 const isDepositBooking = booking.isDepositOnly === true && parseFloat(booking.depositAmount || "0") > 0;
                 // The list said "Paid: €25.00" on a cancelled or refunded
                 // booking, as if the money were still spent on a live place.
@@ -918,9 +961,12 @@ export default function TravelerBookings() {
                   : `${paymentReturn === 'returned' ? 'Returned' : isDepositBooking ? 'Deposit' : 'Paid'}: ${formatCurrency(paidAmount, booking.experience?.currency)}`;
 
                 return (
-                  <Card 
-                    key={booking.id} 
-                    className="overflow-hidden cursor-pointer hover:shadow-md transition-shadow"
+                  <Card
+                    key={booking.id}
+                    id={`booking-${booking.id}`}
+                    className={`overflow-hidden cursor-pointer hover:shadow-md transition-shadow ${
+                      booking.id === linkedBookingId ? "ring-2 ring-primary" : ""
+                    }`}
                     onClick={() => setSelectedBookingId(booking.id)}
                     data-testid={`card-booking-${booking.id}`}
                   >
@@ -1009,7 +1055,7 @@ export default function TravelerBookings() {
       <BookingDetailView 
         booking={selectedBooking}
         open={!!selectedBooking}
-        onClose={() => setSelectedBookingId(null)}
+        onClose={closeDetails}
       />
     </div>
   );

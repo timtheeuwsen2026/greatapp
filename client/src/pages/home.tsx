@@ -11,6 +11,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { ArrowRight, ChevronLeft, ChevronRight, Calendar, Users, TrendingUp, MapPin, CheckCircle, AlertCircle, Clock, Sparkles, Shield, Heart, DollarSign, Star, Lock, RefreshCw, CreditCard, MessageCircle, Check, Plane, Home as HomeIcon, Quote, Wifi, Coffee, Mountain, Zap, Rocket, Search, Megaphone, Building2 } from "lucide-react";
 import { ShareKitModal } from "@/components/ShareKitModal";
 import { useAuth } from "@/hooks/useAuth";
+import { useMyBookings } from "@/hooks/useMyBookings";
 import { normalizeImageUrl } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { FundingProgressBar } from "@/components/funding/FundingProgressBar";
@@ -69,6 +70,8 @@ export default function Home() {
   const [cityBannerClosed, setCityBannerClosed] = useState(false);
   const showCityBanner = !pathCity && !cityChosen && !!suggestedCity && !cityBannerClosed;
   const { isAuthenticated, user } = useAuth();
+  // "Going" on the cards of events you booked (Tim, 7 Dec).
+  const { isGoing } = useMyBookings();
   const [activeFilter, setActiveFilter] = useState<string>("all");
   const [boostExperience, setBoostExperience] = useState<any | null>(null);
   const { toast } = useToast();
@@ -279,7 +282,7 @@ export default function Home() {
 
 
   const renderDiscoveryCard = (experience: any) => (
-    <DiscoveryExperienceCard key={experience.id} experience={experience} layout="swimlane" />
+    <DiscoveryExperienceCard key={experience.id} experience={experience} layout="swimlane" going={isGoing(experience.id)} />
   );
 
   return (
@@ -305,6 +308,7 @@ export default function Home() {
         isAuthenticated={isAuthenticated}
         cityName={cityName}
         events={happeningNowExps}
+        isGoing={isGoing}
         onJoin={() => document.getElementById("happening-now-section")?.scrollIntoView({ behavior: "smooth", block: "start" })}
       />
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { Globe, Instagram, Mail, Phone, Plus } from "lucide-react";
@@ -28,9 +28,11 @@ import {
   formatSlotPrice,
   formatSlotTime,
   localToday,
+  slotOccurrences,
   upcomingSlotDates,
   weekStrip,
   type OpenSlot,
+  type SlotDate,
 } from "@shared/venueOpenSlots";
 import { categoryLabels, groupSizeLabel, venueTypeLabel } from "@shared/partnerProfiles";
 import { TRIP_LENGTH_PREFERENCES, VIBE_PREFERENCES, formatQuietSlots } from "@shared/partnerTaxonomy";
@@ -61,6 +63,14 @@ export default function PublicVenuePage() {
   const { open: openRoom, pending: collabPending } = useOpenDealRoom();
   const [bookKey, setBookKey] = useState<string | null>(null);
   const [bookOpen, setBookOpen] = useState(false);
+  // Book on a slot card in Events (Tim, 7 Dec) lands here as
+  // ?slot=<id>&date=<YYYY-MM-DD>: Book a spot opens on that slot and day.
+  const [linked] = useState(() => {
+    const params = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+    const slot = params.get("slot");
+    return slot ? { slot, date: params.get("date") || "" } : null;
+  });
+  const [linkedOpened, setLinkedOpened] = useState(false);
 
   const { data: venue, isLoading, error } = useQuery<Venue>({
     queryKey: [`/api/v/${slug}`],
@@ -79,6 +89,33 @@ export default function PublicVenuePage() {
   const today = localToday();
   const bookDates = useMemo(() => upcomingSlotDates(slots, today, 6), [slots, today]);
   const strip = useMemo(() => weekStrip(slots, today), [slots, today]);
+
+  // The sheet's days: the next ones, plus the day a link from Events asked for
+  // when it is a real day of that slot further ahead.
+  const sheetDates = useMemo<SlotDate[]>(() => {
+    if (!linked) return bookDates;
+    const slot = slots.find((entry) => entry.id === linked.slot && entry.status === "published");
+    const day = linked.date;
+    if (!slot || !day || day < today || slotOccurrences(slot, day, 1).length === 0) return bookDates;
+    if (bookDates.some((entry) => entry.slot.id === slot.id && entry.day === day)) return bookDates;
+    return [...bookDates, { slot, day }].sort((a, b) =>
+      a.day === b.day ? a.slot.startTime.localeCompare(b.slot.startTime) : a.day.localeCompare(b.day));
+  }, [bookDates, linked, slots, today]);
+
+  // The asked-for day, else that slot's next day.
+  const linkedKey = useMemo(() => {
+    if (!linked) return null;
+    const exact = sheetDates.find((entry) => entry.slot.id === linked.slot && entry.day === linked.date);
+    const entry = exact ?? sheetDates.find((item) => item.slot.id === linked.slot);
+    return entry ? `${entry.slot.id}|${entry.day}` : null;
+  }, [linked, sheetDates]);
+
+  useEffect(() => {
+    if (!linkedKey || linkedOpened) return;
+    setLinkedOpened(true);
+    setBookKey(linkedKey);
+    setBookOpen(true);
+  }, [linkedKey, linkedOpened]);
 
   if (isLoading) {
     return (
@@ -362,12 +399,12 @@ export default function PublicVenuePage() {
         </Section>
       )}
 
-      {bookDates.length > 0 && (
+      {sheetDates.length > 0 && (
         <SlotBookSheet
           open={bookOpen}
           onOpenChange={setBookOpen}
           venue={{ id: v.id, name: v.name, createdBy: v.createdBy }}
-          dates={bookDates}
+          dates={sheetDates}
           initialKey={bookKey}
         />
       )}

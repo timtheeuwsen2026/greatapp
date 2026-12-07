@@ -27,11 +27,17 @@ type TicketQrResponse = {
 export default function TicketQr({
   bookingId,
   className = "",
+  defaultRevealed = false,
 }: {
   bookingId?: string | null;
   className?: string;
+  /**
+   * Open straight away: the booking details of one ticket (Tim, 7 Dec: a
+   * ticket tapped on Plan opens with its code), not a list of them.
+   */
+  defaultRevealed?: boolean;
 }) {
-  const [revealed, setRevealed] = useState(false);
+  const [revealed, setRevealed] = useState(defaultRevealed);
 
   const { data, isLoading, isError } = useQuery<TicketQrResponse>({
     queryKey: ["/api/bookings", bookingId, "qr"],

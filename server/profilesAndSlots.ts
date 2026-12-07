@@ -132,10 +132,22 @@ async function upcomingEventsBy(creatorIds: string[], limitEach: number) {
   return byCreator;
 }
 
-/** The public slots of approved venues that still have a day to come. */
+/**
+ * The public slots of approved venues that still have a day to come, each
+ * with its venue's name, page, city, picture and place: Events lists them
+ * beside the events of the city (Tim, 7 Dec).
+ */
 async function currentSlots(venueId?: string) {
   const rows = await db
-    .select({ slot: venueOpenSlots })
+    .select({
+      slot: venueOpenSlots,
+      venueName: venues.name,
+      venueSlug: venues.slug,
+      venueCity: venues.city,
+      venueCover: venues.coverImageUrl,
+      venueLatitude: venues.latitude,
+      venueLongitude: venues.longitude,
+    })
     .from(venueOpenSlots)
     .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))
     .where(and(
@@ -146,7 +158,9 @@ async function currentSlots(venueId?: string) {
     .orderBy(asc(venueOpenSlots.startsOn))
     .limit(1000);
   const today = localToday();
-  return rows.map(({ slot }) => slot).filter((slot) => slotIsCurrent(slot, today));
+  return rows
+    .filter(({ slot }) => slotIsCurrent(slot, today))
+    .map(({ slot, ...venue }) => ({ ...slot, ...venue }));
 }
 
 export function registerProfileAndSlotRoutes(app: Express) {

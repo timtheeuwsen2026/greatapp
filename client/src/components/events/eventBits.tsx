@@ -1,6 +1,8 @@
 import { Link } from "wouter";
 import { activityById, currentCategory, eventCategoryLabel, type EventCategoryId } from "@shared/eventCategories";
 import { eventStartsAt, eventTimeZone, formatInZone, parseClockTime } from "@shared/eventTime";
+import { formatSlotPrice, formatSlotTime, slotBookHref, type ListedOpenSlot } from "@shared/venueOpenSlots";
+import { GoingBadge } from "./GoingBadge";
 
 /**
  * Small pieces the Events page (board U2f) and its Cards view share: the
@@ -79,8 +81,8 @@ export function spotsLeft(event: any): number | null {
   return Math.max(0, max - taken);
 }
 
-/** One event as a row: picture, category, title, time and place. */
-export function EventRow({ event, action, sub }: { event: any; action?: React.ReactNode; sub?: string }) {
+/** One event as a row: picture, category, title, time and place; "Going" when you booked it. */
+export function EventRow({ event, action, sub, going = false }: { event: any; action?: React.ReactNode; sub?: string; going?: boolean }) {
   const tone = toneOf(event);
   const cover = coverOf(event);
   const label = eventCategoryLabel(event);
@@ -93,7 +95,12 @@ export function EventRow({ event, action, sub }: { event: any; action?: React.Re
           <span className={`h-16 w-16 shrink-0 rounded-xl ${tone.block}`} aria-hidden="true" />
         )}
         <span className="min-w-0">
-          {label && <span className={`block text-xs font-semibold ${tone.text}`}>{label}</span>}
+          {(label || going) && (
+            <span className="flex items-center gap-1.5">
+              {label && <span className={`block truncate text-xs font-semibold ${tone.text}`}>{label}</span>}
+              {going && <GoingBadge testId={`event-going-${event.id}`} />}
+            </span>
+          )}
           <span className="block truncate font-bold text-gray-950 dark:text-white">{event.title}</span>
           <span className="block truncate text-sm text-gray-500">
             {sub ?? [timeOf(event) ?? "Time to be set", placeOf(event)].filter(Boolean).join(" · ")}
@@ -101,6 +108,47 @@ export function EventRow({ event, action, sub }: { event: any; action?: React.Re
         </span>
       </Link>
       {action}
+    </li>
+  );
+}
+
+/** Where a slot's Book goes: its venue page, with the Book a spot sheet open on that day. */
+export function slotHref(slot: ListedOpenSlot, day: string): string {
+  return slot.venueSlug ? slotBookHref(slot.venueSlug, slot.id, day) : "/venues";
+}
+
+/**
+ * A venue's open slot on one day, as a row among the events of that day
+ * (Tim, 7 Dec): the venue, the time, the spots it opened, the price and Book.
+ */
+export function SlotRow({ slot, day }: { slot: ListedOpenSlot; day: string }) {
+  const href = slotHref(slot, day);
+  const spots = Number(slot.spots) || 0;
+  return (
+    <li className="flex items-center gap-3 rounded-2xl border bg-white p-3 dark:bg-gray-900" data-testid={`slot-row-${slot.id}-${day}`}>
+      <Link href={href} className="flex min-w-0 flex-1 items-center gap-3">
+        {slot.venueCover ? (
+          <img src={slot.venueCover} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" loading="lazy" />
+        ) : (
+          <span className="h-16 w-16 shrink-0 rounded-xl bg-amber-100 dark:bg-amber-950/40" aria-hidden="true" />
+        )}
+        <span className="min-w-0">
+          <span className="block truncate text-xs font-semibold text-amber-700 dark:text-amber-300">
+            Open slot{slot.venueName ? ` · ${slot.venueName}` : ""}
+          </span>
+          <span className="block truncate font-bold text-gray-950 dark:text-white">{slot.title}</span>
+          <span className="block truncate text-sm text-gray-500">
+            {[formatSlotTime(slot), slot.venueName, `${spots} ${spots === 1 ? "spot" : "spots"}`].filter(Boolean).join(" · ")}
+          </span>
+        </span>
+      </Link>
+      <Link
+        href={href}
+        className="shrink-0 rounded-xl bg-gray-950 px-3 py-2.5 text-sm font-bold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-950"
+        data-testid={`slot-book-${slot.id}-${day}`}
+      >
+        {formatSlotPrice(slot.pricePerPerson, slot.currency)} · Book
+      </Link>
     </li>
   );
 }

@@ -93,7 +93,6 @@ import CreateExperiencePage from "@/pages/create-experience";
 import ReservationsDashboard from "@/pages/reservations";
 import PublicVenuePage from "@/pages/public-venue-page";
 import { BrandProfilePage, CommunityProfilePage } from "@/pages/partner-profile";
-import PublicEventPage from "@/pages/public-event-page";
 import About from "@/pages/about";
 import AdminAPIConsole from "@/pages/admin-api-console";
 import PromoterDashboard from "@/pages/promoter";
@@ -282,7 +281,9 @@ function Router() {
       <Route path="/v/:slug" component={PublicVenuePage} />
       <Route path="/communities/:userId" component={CommunityProfilePage} />
       <Route path="/brands/:userId" component={BrandProfilePage} />
-      <Route path="/e/:slugOrId" component={PublicEventPage} />
+      {/* The one event page (Tim, 2 and 5 Dec): /e/<slug> for everyone, and
+          /experiences/<id> opens the same page and moves the address here. */}
+      <Route path="/e/:slugOrId" component={ExperienceDetails} />
       <Route path="/services" component={Services} />
       
       {/* Create experience: the idea phase, then the builder. */}

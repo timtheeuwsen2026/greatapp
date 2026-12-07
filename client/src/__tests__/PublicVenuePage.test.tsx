@@ -291,4 +291,48 @@ describe('PublicVenuePage', () => {
     expect(screen.getByText('A group that brings people')).toBeInTheDocument();
     expect(screen.getByTestId('button-book-venue')).toHaveTextContent('Book a spot');
   });
+  // Tim, 7 Dec: Book on an open slot card in Events lands on the venue page
+  // with ?slot=&date=, and Book a spot opens on that slot and day, even one
+  // past the next six days the page lists.
+  it('opens Book a spot on the slot and day a link from Events asks for', async () => {
+    const localDay = (offset: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offset);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+    const slot = {
+      id: 'slot-1',
+      venueId: 'venue-1',
+      title: 'Lunch table',
+      weekdays: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+      startTime: '12:00',
+      endTime: '13:00',
+      spots: 4,
+      pricePerPerson: '10.00',
+      currency: 'EUR',
+      openTo: ['bookings'],
+      startsOn: localDay(0),
+      repeatWeeks: 2,
+      status: 'published',
+    };
+    (global.fetch as any).mockImplementation((url: string) => {
+      if (url.includes('/api/v/test-venue-slug')) {
+        return Promise.resolve({ ok: true, json: async () => mockVenue, status: 200 });
+      }
+      if (url.includes('/api/venue-open-slots')) {
+        return Promise.resolve({ ok: true, json: async () => [slot], status: 200 });
+      }
+      return Promise.resolve({ ok: true, json: async () => [], status: 200 });
+    });
+    const day = localDay(10);
+    window.history.replaceState(null, '', `/v/test-venue-slug?slot=slot-1&date=${day}`);
+    try {
+      renderComponent();
+
+      await screen.findByTestId('slot-book-sheet');
+      expect(screen.getByTestId(`slot-date-slot-1|${day}`).getAttribute('aria-pressed')).toBe('true');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
 });

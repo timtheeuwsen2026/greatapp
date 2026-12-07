@@ -92,7 +92,8 @@ describe('My Bookings payment summary', () => {
     renderBookings([paidBooking]);
 
     const card = await screen.findByTestId('card-booking-bk-1');
-    expect(screen.getByTestId('badge-booking-status-bk-1')).toHaveTextContent('Paid');
+    // The one status wording every screen uses (Tim, 7 Dec); the amount says paid.
+    expect(screen.getByTestId('badge-booking-status-bk-1').textContent).toBe('Going');
     expect(screen.getByTestId('text-booking-deposit-bk-1')).toHaveTextContent('Paid: €10.00');
 
     await user.click(card);
@@ -108,6 +109,8 @@ describe('My Bookings payment summary', () => {
   it('explains that a minimum-group booking is held, not awaiting payment', async () => {
     renderBookings([heldMvgBooking]);
 
-    expect(await screen.findByTestId('badge-booking-status-bk-2')).toHaveTextContent('Payment Held');
+    const badge = await screen.findByTestId('badge-booking-status-bk-2');
+    expect(badge.textContent).toBe('Going, waiting for 10 people (3 of 10)');
+    expect(badge.textContent).not.toContain('Pending');
   });
 });

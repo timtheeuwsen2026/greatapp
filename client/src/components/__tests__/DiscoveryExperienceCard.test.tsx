@@ -75,3 +75,18 @@ describe("price label and public lists", () => {
     expect(isPublicExperienceListable({ status: "approved", hiddenFromPublic: true })).toBe(false);
   });
 });
+
+// Tim, 7 Dec: Home cards of events you booked say Going.
+describe("DiscoveryExperienceCard for an event you booked", () => {
+  it("shows a Going badge and Going instead of Reserve", () => {
+    render(<DiscoveryExperienceCard experience={{ ...base, startDate: day(5), endDate: day(5) }} going />);
+    expect(screen.getByTestId("card-going-e1").textContent).toContain("Going");
+    expect(screen.getByTestId("button-discovery-card-e1").textContent).toBe("Going ✓");
+  });
+
+  it("shows neither for an event you did not book", () => {
+    render(<DiscoveryExperienceCard experience={{ ...base, startDate: day(5), endDate: day(5) }} />);
+    expect(screen.queryByTestId("card-going-e1")).toBeNull();
+    expect(screen.getByTestId("button-discovery-card-e1").textContent).not.toContain("Going");
+  });
+});

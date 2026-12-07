@@ -68,7 +68,7 @@ export function EventSocialProofToast({ experienceId }: { experienceId:string })
 
   if (!visible || !notices.length) return null;
   const notice = notices[activeIndex % notices.length];
-  return <div className="fixed bottom-5 left-5 z-40 flex max-w-sm items-start gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-xl" role="status" aria-live="polite" data-testid="live-social-proof-toast">
+  return <div className="fixed bottom-24 left-5 right-24 z-40 flex max-w-sm lg:bottom-5 lg:right-auto items-start gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-xl" role="status" aria-live="polite" data-testid="live-social-proof-toast">
     <span className={`mt-0.5 rounded-full p-1.5 ${notice.kind === "booking" ? "bg-amber-100 text-amber-600" : "bg-red-100 text-red-600"}`}>
       {notice.kind === "booking" ? <Zap className="h-4 w-4"/> : <Flame className="h-4 w-4"/>}
     </span>

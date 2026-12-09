@@ -17,13 +17,29 @@ import { CityMenu } from "@/components/CityMenu";
 import { NoticesBell } from "@/components/NoticesBell";
 import { buildProfileMenu, type ProfileMenuItem } from "@/lib/profileMenu";
 import { isNativeApp, openInBrowser, useHostToolsInApp } from "@/lib/nativeApp";
+import { APP_MODE_HOME, B2B_TABS, b2bSwitchLabel, useAppMode, type AppMode } from "@/lib/appMode";
+import { AppModeSwitch } from "@/components/AppModeSwitch";
 
 export { tutorialsHrefForRole } from "@/lib/profileMenu";
 
 export default function Navigation() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const { user, isAuthenticated, isLoading } = useAuth();
   const [pathname, navigate] = useLocation();
+  // Participant or B2B tab bar (point 79, board U2b). Signed out counts as a
+  // participant, so the app's tab bar goes back to the participant tabs.
+  const roles: string[] | null = isLoading ? null : isAuthenticated ? ((user as any)?.roles ?? []) : [];
+  const { mode, setMode, canSwitch } = useAppMode(roles);
+  const b2bLabel = b2bSwitchLabel(roles);
+  const switchMode = (next: AppMode) => {
+    setMode(next);
+    setProfileMenuOpen(false);
+    setMobileMenuOpen(false);
+    navigate(APP_MODE_HOME[next]);
+  };
+  // In B2B mode the bar carries the B2B tabs (Home is the logo).
+  const b2bLinks = B2B_TABS.filter((tab) => tab.id !== "home");
   // In the app the hosting tools are either inside the app or on the website
   // ("hostTools" in client/public/app-config.json). Only in the second case
   // does the menu offer "Host an experience" in the phone's browser.
@@ -74,7 +90,7 @@ export default function Navigation() {
 
           {/* Logo */}
           <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center space-x-2">
+            <Link href={APP_MODE_HOME[mode]} className="flex items-center space-x-2">
               <BrandLogo className="h-12 w-auto rounded-md" />
               <span className="hidden sm:inline text-xl font-bold text-primary">experiences</span>
             </Link>
@@ -84,19 +100,34 @@ export default function Navigation() {
 
           {/* Desktop nav */}
           <div className="hidden lg:flex items-center space-x-6">
-            <button
-              onClick={handleExploreTrips}
-              className="text-gray-700 hover:text-primary transition-colors font-medium"
-              data-testid="nav-explore-trips"
-            >
-              Explore experiences
-            </button>
-            <Link href="/community" className="text-gray-700 hover:text-primary transition-colors font-medium">
-              Community
-            </Link>
-            <Link href="/how-it-works" className="text-gray-700 hover:text-primary transition-colors font-medium">
-              How It Works
-            </Link>
+            {mode === "b2b" ? (
+              b2bLinks.map((tab) => (
+                <Link
+                  key={tab.id}
+                  href={tab.href}
+                  className={`transition-colors font-medium ${pathname === tab.href ? "text-primary" : "text-gray-700 hover:text-primary"}`}
+                  data-testid={`nav-b2b-${tab.id}`}
+                >
+                  {tab.label}
+                </Link>
+              ))
+            ) : (
+              <>
+                <button
+                  onClick={handleExploreTrips}
+                  className="text-gray-700 hover:text-primary transition-colors font-medium"
+                  data-testid="nav-explore-trips"
+                >
+                  Explore experiences
+                </button>
+                <Link href="/community" className="text-gray-700 hover:text-primary transition-colors font-medium">
+                  Community
+                </Link>
+                <Link href="/how-it-works" className="text-gray-700 hover:text-primary transition-colors font-medium">
+                  How It Works
+                </Link>
+              </>
+            )}
             {/* In the bar, not only in the profile menu: communities could not
                 find where their partner link lives. */}
             {isAuthenticated && partnerAccess?.hasAccess && (
@@ -142,7 +173,7 @@ export default function Navigation() {
                 <Skeleton className="h-8 w-8 rounded-full" />
               </div>
             ) : isAuthenticated ? (
-              <><NoticesBell /><Link href="/messages" className="relative text-gray-700 hover:text-primary" aria-label="Messages" data-testid="nav-messages"><MessageCircle className="h-6 w-6" />{!!inbox?.unreadCount&&<span className="absolute -right-2 -top-2 min-w-5 rounded-full bg-red-600 px-1 text-center text-xs font-bold text-white">{inbox.unreadCount>99?"99+":inbox.unreadCount}</span>}</Link><DropdownMenu>
+              <><NoticesBell /><Link href="/messages" className="relative text-gray-700 hover:text-primary" aria-label="Messages" data-testid="nav-messages"><MessageCircle className="h-6 w-6" />{!!inbox?.unreadCount&&<span className="absolute -right-2 -top-2 min-w-5 rounded-full bg-red-600 px-1 text-center text-xs font-bold text-white">{inbox.unreadCount>99?"99+":inbox.unreadCount}</span>}</Link><DropdownMenu open={profileMenuOpen} onOpenChange={setProfileMenuOpen}>
                 <DropdownMenuTrigger asChild>
                   <Avatar className="cursor-pointer" data-testid="user-avatar">
                     <AvatarImage src={user?.profileImageUrl || ""} />
@@ -163,6 +194,11 @@ export default function Navigation() {
                     <p className="text-sm font-semibold truncate">{user?.firstName || user?.email}</p>
                     <p className="text-xs text-muted-foreground">{profileMenu.roleLabel}</p>
                   </DropdownMenuLabel>
+                  {canSwitch && (
+                    <div className="px-2 pb-2 pt-1">
+                      <AppModeSwitch mode={mode} b2bLabel={b2bLabel} onChange={switchMode} />
+                    </div>
+                  )}
 
                   {menuGroups.map((group) => (
                     <div key={group.key}>
@@ -250,27 +286,48 @@ export default function Navigation() {
           data-testid="mobile-menu"
         >
           <div className="px-2 pt-2 pb-6 space-y-1 sm:px-3">
-            <button
-              onClick={handleExploreTrips}
-              className="block w-full text-left px-3 py-2 text-gray-700 hover:text-primary transition-colors font-medium"
-              data-testid="mobile-nav-explore-trips"
-            >
-              Explore experiences
-            </button>
-            <Link
-              href="/community"
-              className="block px-3 py-2 text-gray-700 hover:text-primary transition-colors font-medium"
-              onClick={() => setMobileMenuOpen(false)}
-            >
-              Community
-            </Link>
-            <Link
-              href="/how-it-works"
-              className="block px-3 py-2 text-gray-700 hover:text-primary transition-colors font-medium"
-              onClick={() => setMobileMenuOpen(false)}
-            >
-              How It Works
-            </Link>
+            {isAuthenticated && canSwitch && (
+              <div className="px-3 pb-2 pt-1">
+                <AppModeSwitch mode={mode} b2bLabel={b2bLabel} onChange={switchMode} />
+              </div>
+            )}
+            {mode === "b2b" ? (
+              B2B_TABS.map((tab) => (
+                <Link
+                  key={tab.id}
+                  href={tab.href}
+                  className="block px-3 py-2 text-gray-700 hover:text-primary transition-colors font-medium"
+                  onClick={() => setMobileMenuOpen(false)}
+                  data-testid={`mobile-nav-b2b-${tab.id}`}
+                >
+                  {tab.label}
+                </Link>
+              ))
+            ) : (
+              <>
+                <button
+                  onClick={handleExploreTrips}
+                  className="block w-full text-left px-3 py-2 text-gray-700 hover:text-primary transition-colors font-medium"
+                  data-testid="mobile-nav-explore-trips"
+                >
+                  Explore experiences
+                </button>
+                <Link
+                  href="/community"
+                  className="block px-3 py-2 text-gray-700 hover:text-primary transition-colors font-medium"
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  Community
+                </Link>
+                <Link
+                  href="/how-it-works"
+                  className="block px-3 py-2 text-gray-700 hover:text-primary transition-colors font-medium"
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  How It Works
+                </Link>
+              </>
+            )}
 
             <div className="px-3 py-2">
               <Button

@@ -1,7 +1,7 @@
 import { Link } from "wouter";
 import { activityById, currentCategory, eventCategoryLabel, type EventCategoryId } from "@shared/eventCategories";
 import { eventStartsAt, eventTimeZone, formatInZone, parseClockTime } from "@shared/eventTime";
-import { formatSlotPrice, formatSlotTime, slotBookHref, type ListedOpenSlot } from "@shared/venueOpenSlots";
+import { formatSlotPriceWithUnit, formatSlotTime, slotBookHref, type ListedOpenSlot } from "@shared/venueOpenSlots";
 import { GoingBadge } from "./GoingBadge";
 
 /**
@@ -147,7 +147,7 @@ export function SlotRow({ slot, day }: { slot: ListedOpenSlot; day: string }) {
         className="shrink-0 rounded-xl bg-gray-950 px-3 py-2.5 text-sm font-bold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-950"
         data-testid={`slot-book-${slot.id}-${day}`}
       >
-        {formatSlotPrice(slot.pricePerPerson, slot.currency)} · Book
+        {formatSlotPriceWithUnit(slot)} · Book
       </Link>
     </li>
   );

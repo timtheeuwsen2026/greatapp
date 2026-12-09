@@ -1,5 +1,5 @@
 {
-  "_about": "Read by the Great iOS and Android apps each time they start, from https://www.greatexperiences.ai/app-config.json. hostTools: \"app\" shows the hosting tools inside the app (Create experience, creator, venue, community, collab, deals, messages); \"browser\" hides them in the app and offers \"Host an experience\" in the phone's browser instead (app build 4 and later; older builds always hide them). Edit tabBar.items to change the tab bar (label, icon, link, order) without a new app release. Use 2 to 5 tabs. 'url' is a path on this site. 'icon' is a name from the app's built-in set: house, calendar-days, ticket, gift, trophy, star, heart, search, compass, map-pin, users, circle-user, user, message-circle, bell, bookmark, sparkles, calendar-plus, circle-plus, lightbulb. An unknown icon name shows a plain dot. If this file is missing or invalid, the app keeps the last tabs it loaded.",
+  "_about": "Read by the Great iOS and Android apps each time they start, from https://www.greatexperiences.ai/app-config.json. hostTools: \"app\" shows the hosting tools inside the app (Create experience, creator, venue, community, collab, deals, messages); \"browser\" hides them in the app and offers \"Host an experience\" in the phone's browser instead (app build 4 and later; older builds always hide them). Edit tabBar.items to change the tab bar (label, icon, link, order) without a new app release. Use 2 to 5 tabs. 'url' is a path on this site. 'icon' is a name from the app's built-in set: house, calendar-days, ticket, gift, trophy, star, heart, search, compass, map-pin, users, circle-user, user, message-circle, bell, bookmark, sparkles, calendar-plus, circle-plus, lightbulb. An unknown icon name shows a plain dot. If this file is missing or invalid, the app keeps the last tabs it loaded. b2bTabBar is the second tab bar (point 79) for organisers, venues, brands and promoters, in the same format. The site switches between them with window.AppForge.setTabBar(\"participant\" | \"b2b\"), called when the person uses the switch at the top of the profile menu and once on every page load; it also fires a \"great:app-mode\" window event with detail.mode, and keeps the last mode in localStorage under \"great.appMode\". The site only asks for \"b2b\" when the account has a business role.",
   "version": 1,
   "hostTools": "app",
   "tabBar": {
@@ -9,6 +9,15 @@
       { "id": "plan", "label": "Plan", "icon": "calendar-plus", "url": "/plan" },
       { "id": "activity", "label": "Groups", "icon": "users", "url": "/community" },
       { "id": "rewards", "label": "Rewards", "icon": "gift", "url": "/promoter" }
+    ]
+  },
+  "b2bTabBar": {
+    "items": [
+      { "id": "home", "label": "Home", "icon": "house", "url": "/business" },
+      { "id": "match", "label": "Match", "icon": "heart", "url": "/match" },
+      { "id": "plan", "label": "Plan", "icon": "calendar-plus", "url": "/business/plan" },
+      { "id": "deals", "label": "Deals", "icon": "message-circle", "url": "/deal-rooms" },
+      { "id": "promote", "label": "Promote", "icon": "star", "url": "/promoter" }
     ]
   }
 }

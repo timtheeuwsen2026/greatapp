@@ -47,11 +47,9 @@ import { Link, useLocation, useSearch } from "wouter";
 import { isUnauthorizedError } from "@/lib/authUtils";
 import { getVenueImage } from "@/lib/utils";
 import ProtectedRoute from "@/components/ProtectedRoute";
-import { VenueAvailabilityManager } from "@/components/VenueAvailabilityManager";
 import { DigitalHandshakeContract } from "@/components/DigitalHandshakeContract";
 import { VenueFlashDeals } from "@/components/VenueFlashDeals";
-import { VenueOpenSlots } from "@/components/VenueOpenSlots";
-import { VenueIcalSync } from "@/components/VenueIcalSync";
+import { VenueSchedule } from "@/components/VenueSchedule";
 import {
   COUNTER_SENT_STATUS_LABEL,
   isCounterAwaitingCreator,
@@ -808,7 +806,7 @@ function VenueDashboardContent() {
     sales: "Sales",
     money: "Money",
     promote: "Promote",
-    availability: "Availability",
+    schedule: "Schedule",
     analytics: "Analytics",
   };
   const sectionTitle = SECTION_TITLE[activeTab] ?? (PARTNER_TABS.includes(activeTab) ? "Deals" : "Overview");
@@ -1591,47 +1589,31 @@ function VenueDashboardContent() {
             <VenueSales />
           </TabsContent>
 
-          <TabsContent value="availability" className="space-y-6">
-            <div className="space-y-6">
-              {/* Open a slot on one sheet (board PF4). */}
-              {venues.length > 0 && (
-                <VenueOpenSlots venues={venues.map((venue: any) => ({ id: venue.id, name: venue.name, approved: venue.approved }))} />
-              )}
-              {venues.length === 0 ? (
-                <Card>
-                  <CardContent className="text-center py-12">
-                    <Calendar className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-                    <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">No venues to manage</h3>
-                    <p className="text-gray-600 dark:text-gray-400 mb-4">Create a venue first to manage its availability</p>
-                    <Button onClick={() => setLocation('/venues/new')}>
-                      List Your Venue
-                    </Button>
-                  </CardContent>
-                </Card>
-              ) : (
-                <div className="space-y-6">
-                  {venues.map((venue: any) => (
-                    <Card key={venue.id}>
-                      <CardHeader>
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <CardTitle>{venue.name}</CardTitle>
-                            <CardDescription>{venue.city}</CardDescription>
-                          </div>
-                          <Badge variant={venue.approved ? "default" : "secondary"}>
-                            {venue.approved ? "Approved" : venue.status}
-                          </Badge>
-                        </div>
-                      </CardHeader>
-                      <CardContent className="space-y-6">
-                        <VenueIcalSync venueId={venue.id} />
-                        <VenueAvailabilityManager venueId={venue.id} />
-                      </CardContent>
-                    </Card>
-                  ))}
-                </div>
-              )}
-            </div>
+          {/* Schedule (board D7, point 78): the week planner, Connect your
+              calendar, All slots and Your usual terms on one page. It
+              replaced the Open a slot sheet (PF4) and the date-range list. */}
+          <TabsContent value="schedule" className="space-y-6">
+            {venues.length === 0 ? (
+              <Card>
+                <CardContent className="text-center py-12">
+                  <Calendar className="w-12 h-12 text-gray-400 mx-auto mb-4" />
+                  <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">No venues to manage</h3>
+                  <p className="text-gray-600 dark:text-gray-400 mb-4">Create a venue first to open slots</p>
+                  <Button onClick={() => setLocation('/venues/new')}>
+                    List Your Venue
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : (
+              <VenueSchedule
+                venues={venues.map((venue: any) => ({
+                  id: venue.id,
+                  name: venue.name,
+                  approved: venue.approved,
+                  coverImageUrl: venue.coverImageUrl ?? null,
+                }))}
+              />
+            )}
           </TabsContent>
 
           {/* ── Promote: not built for venues yet; says so, with what already works ── */}

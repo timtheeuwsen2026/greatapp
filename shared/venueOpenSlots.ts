@@ -43,6 +43,34 @@ export type SlotOpenTo = (typeof SLOT_OPEN_TO)[number]["id"];
 /** How many weeks a slot repeats. 1 is just the first week. */
 export const SLOT_REPEAT_OPTIONS = [1, 2, 4, 8, 12] as const;
 
+/**
+ * What a block in the Schedule is (board D7). One slot is a single session.
+ * Several hours is one opening: people book a spot within it (gym, coworking,
+ * open studio). Full day blocked closes the day; that one is stored as a
+ * blocked availability period, not as a slot.
+ */
+export const SLOT_KINDS = [
+  { id: "slot", label: "One slot" },
+  { id: "hours", label: "Several hours" },
+] as const;
+export type SlotKind = (typeof SLOT_KINDS)[number]["id"];
+
+/** How the price is meant (board D7, Compensation). */
+export const SLOT_PRICE_UNITS = [
+  { id: "hour", label: "per hour" },
+  { id: "person", label: "per person" },
+  { id: "slot", label: "per slot" },
+  { id: "different", label: "different" },
+] as const;
+export type SlotPriceUnit = (typeof SLOT_PRICE_UNITS)[number]["id"];
+
+/**
+ * An open slot expires when the venue has not confirmed it for this many days
+ * (point 79a(13)): it leaves Events and Match until the venue confirms it in
+ * Schedule, so nobody books a slot the venue forgot about.
+ */
+export const SLOT_CONFIRM_DAYS = 30;
+
 export const SLOT_STATUSES = ["published", "draft", "withdrawn"] as const;
 export type SlotStatus = (typeof SLOT_STATUSES)[number];
 
@@ -62,6 +90,12 @@ export type OpenSlot = {
   startsOn: string;
   repeatWeeks: number;
   status: string;
+  kind?: string | null;
+  priceUnit?: string | null;
+  priceNote?: string | null;
+  /** When the venue last confirmed the slot is still open (ISO). */
+  confirmedAt?: string | Date | null;
+  updatedAt?: string | Date | null;
 };
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -96,6 +130,13 @@ export const openSlotInputSchema = z
     startsOn: z.string().regex(DAY, "Choose the first date"),
     repeatWeeks: z.coerce.number().int().min(1).max(52).optional().default(1),
     status: z.enum(["published", "draft"]).optional().default("published"),
+    kind: z.enum(["slot", "hours"]).optional().default("slot"),
+    priceUnit: z.enum(["hour", "person", "slot", "different"]).optional().default("person"),
+    priceNote: z.string().trim().max(300).optional().nullable().transform((value) => (value ? value : null)),
+  })
+  .refine((input) => input.priceUnit !== "different" || !!input.priceNote, {
+    message: "Say in words what you ask for this slot",
+    path: ["priceNote"],
   })
   .refine((input) => input.endTime > input.startTime, {
     message: "The end time has to be after the start time",
@@ -292,6 +333,91 @@ export function formatSlotPrice(price: number | string | null | undefined, curre
   return `${symbol}${Number.isInteger(value) ? value : value.toFixed(2)}`;
 }
 
+/**
+ * The price as the card says it: "€12 per person", "€25 per hour", "€80 per
+ * slot", the venue's own words for "different", or "Free".
+ */
+export function formatSlotPriceWithUnit(
+  slot: Pick<OpenSlot, "pricePerPerson" | "currency"> & { priceUnit?: string | null; priceNote?: string | null },
+): string {
+  if (slot.priceUnit === "different") return (slot.priceNote || "").trim() || "Ask the venue";
+  const price = formatSlotPrice(slot.pricePerPerson, slot.currency);
+  if (price === "Free") return price;
+  const unit = SLOT_PRICE_UNITS.find((entry) => entry.id === (slot.priceUnit || "person"));
+  return `${price} ${unit?.label ?? "per person"}`;
+}
+
+function confirmedTime(slot: Pick<OpenSlot, "confirmedAt" | "updatedAt">): number | null {
+  const value = slot.confirmedAt ?? slot.updatedAt ?? null;
+  if (!value) return null;
+  const time = new Date(value as any).getTime();
+  return Number.isFinite(time) ? time : null;
+}
+
+/** The day the slot expires unless the venue confirms it again, YYYY-MM-DD. */
+export function slotExpiresOn(slot: Pick<OpenSlot, "confirmedAt" | "updatedAt">): string | null {
+  const time = confirmedTime(slot);
+  return time == null ? null : toDay(time + SLOT_CONFIRM_DAYS * MS_DAY);
+}
+
+/** Not confirmed for SLOT_CONFIRM_DAYS: hidden from Events and Match. A slot with no date is kept. */
+export function slotIsExpired(slot: Pick<OpenSlot, "confirmedAt" | "updatedAt">, now: Date = new Date()): boolean {
+  const time = confirmedTime(slot);
+  return time != null && now.getTime() - time > SLOT_CONFIRM_DAYS * MS_DAY;
+}
+
+/** "Last updated 3 Dec" for the Schedule. */
+export function slotLastUpdated(slot: Pick<OpenSlot, "confirmedAt" | "updatedAt">): string {
+  const time = confirmedTime(slot);
+  // The reader's own calendar day: late at night a UTC day reads as yesterday.
+  return time == null ? "" : `Last updated ${formatSlotDay(localToday(new Date(time)))}`;
+}
+
+// ── The week planner (board D7) ──────────────────────────────────────────────
+
+/** The Monday of the week a day falls in, YYYY-MM-DD. */
+export function weekStart(day: string): string {
+  const weekday = weekdayOf(day);
+  const index = weekday ? SLOT_WEEKDAYS.findIndex((entry) => entry.id === weekday) : 0;
+  return addDays(day, -Math.max(0, index));
+}
+
+/** "4 to 10 Jan", "29 Dec to 4 Jan". */
+export function formatWeekRange(monday: string): string {
+  const sunday = addDays(monday, 6);
+  const [, startMonth, startDay] = monday.split("-").map(Number);
+  const [, endMonth, endDay] = sunday.split("-").map(Number);
+  return startMonth === endMonth
+    ? `${startDay} to ${endDay} ${MONTHS[endMonth - 1]}`
+    : `${startDay} ${MONTHS[startMonth - 1]} to ${endDay} ${MONTHS[endMonth - 1]}`;
+}
+
+/** "HH:MM" as minutes after midnight. */
+export function clockMinutes(clock: string): number {
+  const [hours, minutes] = String(clock || "0:0").split(":").map(Number);
+  return (hours || 0) * 60 + (minutes || 0);
+}
+
+/** Minutes after midnight as "HH:MM", within the day. */
+export function minutesClock(total: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(total)));
+  return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+}
+
+export type WeekBlock<S extends OpenSlot = OpenSlot> = { key: string; slot: S; day: string };
+
+/** Every day of a week (Mon to Sun) that each slot happens on, drafts included. */
+export function slotsInWeek<S extends OpenSlot>(slots: S[], monday: string): WeekBlock<S>[] {
+  return (Array.isArray(slots) ? slots : [])
+    .filter((slot) => slot.status !== "withdrawn")
+    .flatMap((slot) => slotOccurrences(slot, monday, 7).map((day) => ({ key: `${slot.id}|${day}`, slot, day })));
+}
+
+/** A slot that happens on one date only: it can be dragged to another day. */
+export function slotIsSingleDate(slot: Pick<OpenSlot, "weekdays" | "repeatWeeks">): boolean {
+  return (Number(slot.repeatWeeks) || 1) === 1 && (slot.weekdays || []).length === 1;
+}
+
 export function formatSlotTime(slot: Pick<OpenSlot, "startTime" | "endTime">): string {
   return `${slot.startTime} to ${slot.endTime}`;
 }
@@ -333,16 +459,16 @@ export function collabLabels(slots: Array<Pick<OpenSlot, "openTo" | "status">>):
  * the day, the time, the people and the price without asking.
  */
 export function slotRequestMessage(
-  slot: Pick<OpenSlot, "title" | "startTime" | "endTime" | "pricePerPerson" | "currency">,
+  slot: Pick<OpenSlot, "title" | "startTime" | "endTime" | "pricePerPerson" | "currency" | "priceUnit" | "priceNote">,
   day: string,
   people: number,
   note?: string,
 ): string {
   const count = Math.max(1, Math.floor(Number(people) || 1));
-  const price = formatSlotPrice(slot.pricePerPerson, slot.currency);
+  const price = formatSlotPriceWithUnit(slot);
   const lines = [
     `Booking request: ${slot.title.trim()} on ${formatSlotDay(day)}, ${formatSlotTime(slot)}.`,
-    `${count} ${count === 1 ? "person" : "people"} · ${price === "Free" ? "free" : `${price} per person`}.`,
+    `${count} ${count === 1 ? "person" : "people"} · ${price === "Free" ? "free" : price}.`,
   ];
   if (note && note.trim()) lines.push(note.trim());
   return lines.join("\n");

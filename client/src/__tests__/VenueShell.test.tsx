@@ -29,8 +29,9 @@ function renderShell(pendingOffers: any[]) {
 
 describe('venue menu', () => {
   it('has the eight items of the design, in order', () => {
+    // Schedule (board D7) replaced Availability and sits after My venues.
     expect(VENUE_MENU.map((item) => item.label)).toEqual([
-      'Overview', 'My venues', 'Sales', 'Money', 'Deals', 'Promote', 'Availability', 'Analytics',
+      'Overview', 'My venues', 'Schedule', 'Sales', 'Money', 'Deals', 'Promote', 'Analytics',
     ]);
   });
 
@@ -47,6 +48,8 @@ describe('venue menu', () => {
     expect(resolveVenueTab('tab=active-deals')).toBe('active-deals');
     expect(resolveVenueTab('tab=open-events')).toBe('open-events');
     expect(resolveVenueTab('tab=promote')).toBe('promote');
+    expect(resolveVenueTab('tab=schedule')).toBe('schedule');
+    expect(resolveVenueTab('tab=availability')).toBe('schedule');
     expect(resolveVenueTab('tab=nonsense')).toBe('overview');
   });
 

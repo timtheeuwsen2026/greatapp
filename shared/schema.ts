@@ -1635,6 +1635,12 @@ export const venues = pgTable("venues", {
   status: varchar("status").default("draft"), // draft, pending, approved, rejected
   approved: boolean("approved").default(false),
 
+  // Slot 6 (Tim, point 78): the venue's usual terms, where every collab
+  // starts. Shape and wording: @shared/venueUsualTerms.
+  usualTerms: jsonb("usual_terms").$type<import("./venueUsualTerms").VenueUsualTerms>(),
+  /** "Ask me first": a match is only a request until the venue accepts. */
+  askMeFirst: boolean("ask_me_first").notNull().default(false),
+
   // Services offered by venue
   services: jsonb("services")
     .$type<
@@ -1884,9 +1890,45 @@ export const venueAvailability = pgTable("venue_availability", {
   // stacking a duplicate every time the scheduler runs.
   externalFeedUrl: text("external_feed_url"),
   externalUid: varchar("external_uid", { length: 512 }),
+  // When an imported period was last read from its source (point 79a(13)).
+  lastSyncedAt: timestamp("last_synced_at"),
+  /** The venue_inventory row this period is about; null is the whole venue. */
+  inventoryId: varchar("inventory_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
+
+/**
+ * One inventory concept for rooms, beds, spaces and spots (Tim, point
+ * 79a(13)): a type, a quantity, a capacity per unit and a price rule. No room
+ * records or room names in v1. Rooms will mostly come from a connection, so
+ * every row has a source and a last_synced time like availability does.
+ */
+export const venueInventory = pgTable(
+  "venue_inventory",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    venueId: varchar("venue_id")
+      .references(() => venues.id, { onDelete: "cascade" })
+      .notNull(),
+    /** room | bed | space | spot */
+    type: varchar("type", { length: 20 }).notNull(),
+    label: varchar("label", { length: 120 }),
+    quantity: integer("quantity").notNull().default(1),
+    capacityPerUnit: integer("capacity_per_unit").notNull().default(1),
+    /** { unit: "night" | "bed" | "person" | "whole" | "hour" | "slot", amount, currency, minNights? } */
+    priceRule: jsonb("price_rule").$type<{ unit: string; amount?: number | null; currency?: string; minNights?: number | null }>(),
+    /** manual | ical | an integration's name */
+    source: varchar("source", { length: 30 }).notNull().default("manual"),
+    externalId: varchar("external_id", { length: 255 }),
+    lastSyncedAt: timestamp("last_synced_at"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (table) => [index("venue_inventory_venue_idx").on(table.venueId)],
+);
+
+export type VenueInventory = typeof venueInventory.$inferSelect;
 
 // Service category enum
 export const serviceCategoryEnum = pgEnum("service_category", [
@@ -2650,6 +2692,15 @@ export const venueOpenSlots = pgTable(
     repeatWeeks: integer("repeat_weeks").notNull().default(1),
     /** published | draft | withdrawn */
     status: varchar("status", { length: 20 }).notNull().default("published"),
+    /** slot (one session) | hours (one opening, book a spot within it). Board D7. */
+    kind: varchar("kind", { length: 20 }).notNull().default("slot"),
+    /** person | hour | slot | different. "different" is said in price_note. */
+    priceUnit: varchar("price_unit", { length: 20 }).notNull().default("person"),
+    priceNote: text("price_note"),
+    /** manual (D7), later an integration (point 79a(13)). */
+    source: varchar("source", { length: 30 }).notNull().default("manual"),
+    /** When the venue last said the slot is still open. Old slots expire. */
+    confirmedAt: timestamp("confirmed_at").defaultNow(),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow(),
   },

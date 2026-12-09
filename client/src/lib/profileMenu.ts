@@ -121,7 +121,9 @@ export function buildProfileMenu(input: {
       roleItems.push({ key: "deals", label: "Deals", description: "Agreements and proposals", href: "/deal-rooms", icon: Briefcase });
     }
     roleItems.push(
-      { key: "collab", label: "Collab Opportunities", description: "Ideas looking for a host", href: "/collab-opportunities", icon: Handshake },
+      // "Collab ideas" (Tim, point 79): ideas posted by other partners. They
+      // open in Match, the B2B tab with the Collab board.
+      { key: "collab", label: "Collab ideas", description: "Ideas from other partners looking for a match", href: "/match", icon: Handshake },
       { key: "create", label: "Create an event", description: "Idea flow or builder", href: "/create-experience", icon: Plus },
     );
   }

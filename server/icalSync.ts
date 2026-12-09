@@ -160,6 +160,7 @@ async function syncOneFeed(venueId: string, url: string, now = new Date()): Prom
         notes,
         externalFeedUrl: url,
         externalUid: uid,
+        lastSyncedAt: new Date(),
       });
       continue;
     }
@@ -191,6 +192,7 @@ async function syncOneFeed(venueId: string, url: string, now = new Date()): Prom
           endDate: sql`excluded.end_date`,
           notes: sql`excluded.notes`,
           status: sql`excluded.status`,
+          lastSyncedAt: new Date(),
           updatedAt: new Date(),
         },
       });
@@ -203,6 +205,15 @@ async function syncOneFeed(venueId: string, url: string, now = new Date()): Prom
       .set({ startDate: row.startDate, endDate: row.endDate, notes: row.notes, status: "blocked", updatedAt: new Date() })
       .where(eq(venueAvailability.id, row.id));
     result.updated += 1;
+  }
+
+  // Every period this feed still lists was read just now (point 79a(13):
+  // each availability record carries its source and last_synced time).
+  if (seen.size) {
+    await db
+      .update(venueAvailability)
+      .set({ lastSyncedAt: new Date() })
+      .where(and(eq(venueAvailability.venueId, venueId), eq(venueAvailability.externalFeedUrl, url)));
   }
 
   // Anything the feed no longer lists has been cancelled at the source. Drop

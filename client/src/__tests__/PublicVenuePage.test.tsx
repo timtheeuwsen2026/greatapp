@@ -285,7 +285,7 @@ describe('PublicVenuePage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('section-book')).toBeInTheDocument();
     });
-    expect(screen.getAllByText('€12').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('€12 per person').length).toBeGreaterThan(0);
     expect(screen.getByTestId('week-strip')).toBeInTheDocument();
     expect(screen.getAllByText('Open to collab').length).toBeGreaterThan(0);
     expect(screen.getByText('A group that brings people')).toBeInTheDocument();

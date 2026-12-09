@@ -77,6 +77,9 @@ import EventCheckIn from "@/pages/event-check-in";
 import VenueHome from "@/pages/venue-home";
 import PartnerHome from "@/pages/partner-home";
 import CollabOpportunities from "@/pages/collab-opportunities";
+import BusinessHome from "@/pages/business-home";
+import { b2bPlanHref } from "@/lib/b2bPlan";
+import { useAuth } from "@/hooks/useAuth";
 import PlacesNearYou from "@/pages/places-near-you";
 import CollabInvitePage from "@/pages/collab-invite";
 import EventPartnerInvitePage from "@/pages/event-partner-invite";
@@ -145,6 +148,22 @@ function RedirectToCreator() {
   useEffect(() => {
     setLocation('/creator');
   }, [setLocation]);
+  return <div className="flex items-center justify-center min-h-screen">Redirecting...</div>;
+}
+
+// The B2B Plan tab: the role's events or Schedule until B2B2 is built.
+function BusinessPlanRedirect() {
+  const [, setLocation] = useLocation();
+  const { user, isLoading } = useAuth();
+
+  useEffect(() => {
+    if (isLoading) return;
+    if (!user) {
+      setLocation(`/login?returnTo=${encodeURIComponent('/business/plan')}`);
+      return;
+    }
+    setLocation(b2bPlanHref((user as any).roles), { replace: true });
+  }, [isLoading, user, setLocation]);
   return <div className="flex items-center justify-center min-h-screen">Redirecting...</div>;
 }
 
@@ -263,6 +282,13 @@ function Router() {
           so there is no gate here beyond being signed in. */}
       <Route path="/partner" component={PartnerHome} />
       <Route path="/collab-opportunities" component={CollabOpportunities} />
+      {/* The B2B tab bar (point 79, board T1): Home, Match, Plan, Deals,
+          Promote. Same routes as "b2bTabBar" in public/app-config.json. Match
+          shows the Collab board until the swipe stack (MK3) replaces it, and
+          Plan goes to the role's events or Schedule until B2B2 is built. */}
+      <Route path="/business/plan" component={BusinessPlanRedirect} />
+      <Route path="/business" component={BusinessHome} />
+      <Route path="/match" component={CollabOpportunities} />
       {/* Places near you from OpenStreetMap (board ST4). */}
       <Route path="/places" component={PlacesNearYou} />
       {/* B2B negotiation, deliberately not under /messages: that inbox is

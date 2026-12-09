@@ -48,6 +48,7 @@ const migrationUrls = [
   new URL("../migrations/20261202_user_suspension.sql", import.meta.url),
   new URL("../migrations/20261202_idea_dates_and_starters.sql", import.meta.url),
   new URL("../migrations/20261202_profiles_and_slots.sql", import.meta.url),
+  new URL("../migrations/20261209_schedule_and_terms.sql", import.meta.url),
 ];
 
 if (!process.env.DATABASE_URL) {

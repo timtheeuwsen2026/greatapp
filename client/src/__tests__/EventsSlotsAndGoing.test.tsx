@@ -100,7 +100,7 @@ describe('Events: open slots and Going', () => {
     expect(row.textContent).toContain('La Casa Coffee');
     expect(row.textContent).toContain('12:00 to 13:00');
     expect(row.textContent).toContain('4 spots');
-    expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).textContent).toBe('€10 · Book');
+    expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).textContent).toBe('€10 per person · Book');
     expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).getAttribute('href'))
       .toBe(`/v/la-casa-coffee?slot=casa&date=${tomorrow}`);
     // Weekly for 4 weeks: four days, and only this city's published slots.

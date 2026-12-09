@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   formatSlotDay,
-  formatSlotPrice,
+  formatSlotPriceWithUnit,
   formatSlotTime,
   slotRequestMessage,
   type SlotDate,
@@ -90,7 +90,7 @@ export function SlotBookSheet({
                       <b className="block">{formatSlotDay(entry.day)} · {formatSlotTime(entry.slot)}</b>
                       <span className="text-xs text-gray-600 dark:text-gray-400">{entry.slot.title} · {entry.slot.spots} spots</span>
                     </span>
-                    <b>{formatSlotPrice(entry.slot.pricePerPerson, entry.slot.currency)}</b>
+                    <b>{formatSlotPriceWithUnit(entry.slot)}</b>
                   </button>
                 );
               })}

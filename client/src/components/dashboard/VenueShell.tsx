@@ -19,7 +19,7 @@ export const VENUE_DASHBOARD_PATH = "/venue-dashboard";
 /** The filters inside Deals, in the order the page shows them. */
 export const VENUE_DEALS_FILTERS = ["my-postings", "offers", "active-deals", "open-events", "flash-deals"];
 
-const VENUE_SECTIONS = ["overview", "venues", "sales", "money", "promote", "availability", "analytics"];
+const VENUE_SECTIONS = ["overview", "venues", "schedule", "sales", "money", "promote", "analytics"];
 
 /**
  * The venue section a ?tab= value opens. Older links keep working: mails,
@@ -36,6 +36,8 @@ export function resolveVenueTab(search: string): string {
   }
   if (requested === "bookings" || requested === "orders") return "sales";
   if (requested === "payouts" || requested === "earnings") return "money";
+  // Availability became Schedule (board D7, point 78).
+  if (requested === "availability" || requested === "slots") return "schedule";
   if (VENUE_SECTIONS.includes(requested) || VENUE_DEALS_FILTERS.includes(requested)) return requested;
   return "overview";
 }
@@ -65,16 +67,17 @@ const tabHref = (tab: string) => (tab === "overview" ? VENUE_DASHBOARD_PATH : `$
 
 /**
  * The venue's menu (Tim, 29 Nov): the same left panel as the organiser, with
- * the design's eight items. Every item is a section of /venue-dashboard.
+ * the design's items. Every item is a section of /venue-dashboard. Schedule
+ * (board D7) replaced Availability and sits after My venues.
  */
 export const VENUE_MENU: MenuItem[] = [
   { label: "Overview", href: tabHref("overview"), icon: LayoutDashboard, tabs: ["overview"] },
   { label: "My venues", href: tabHref("venues"), icon: Building2, tabs: ["venues"] },
+  { label: "Schedule", href: tabHref("schedule"), icon: CalendarDays, tabs: ["schedule"] },
   { label: "Sales", href: tabHref("sales"), icon: ShoppingBag, tabs: ["sales"], alsoPaths: [`${VENUE_DASHBOARD_PATH}/orders`] },
   { label: "Money", href: tabHref("money"), icon: Wallet, tabs: ["money"] },
   { label: "Deals", href: `${VENUE_DASHBOARD_PATH}?tab=deals`, icon: Handshake, tabs: VENUE_DEALS_FILTERS, badge: "deals" },
   { label: "Promote", href: tabHref("promote"), icon: Megaphone, tabs: ["promote"] },
-  { label: "Availability", href: tabHref("availability"), icon: CalendarDays, tabs: ["availability"] },
   { label: "Analytics", href: tabHref("analytics"), icon: BarChart3, tabs: ["analytics"] },
 ];
 

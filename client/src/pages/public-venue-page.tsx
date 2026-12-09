@@ -25,7 +25,7 @@ import { useOpenDealRoom } from "@/components/profiles/partnerActions";
 import {
   collabLabels,
   formatSlotDay,
-  formatSlotPrice,
+  formatSlotPriceWithUnit,
   formatSlotTime,
   localToday,
   slotOccurrences,
@@ -227,7 +227,7 @@ export default function PublicVenuePage() {
         </button>
       )}
       {isOwner && (
-        <Link href="/venue-dashboard?tab=availability" className={bookDates.length > 0 ? secondaryButton : primaryButton} data-testid="link-open-slot">
+        <Link href="/venue-dashboard?tab=schedule" className={bookDates.length > 0 ? secondaryButton : primaryButton} data-testid="link-open-slot">
           <Plus className="mr-1.5 h-4 w-4" /> Open a slot
         </Link>
       )}
@@ -264,7 +264,7 @@ export default function PublicVenuePage() {
                   testId={`book-row-${key}`}
                   title={`${formatSlotDay(entry.day)} · ${formatSlotTime(entry.slot)}`}
                   sub={`${entry.slot.title} · ${entry.slot.spots} ${entry.slot.spots === 1 ? "spot" : "spots"}`}
-                  price={formatSlotPrice(entry.slot.pricePerPerson, entry.slot.currency)}
+                  price={formatSlotPriceWithUnit(entry.slot)}
                   action={
                     <button type="button" className={smallButton} onClick={() => book(key)}>
                       Book

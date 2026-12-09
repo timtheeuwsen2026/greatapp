@@ -37,6 +37,11 @@ interface NativeShellApi {
   openExternal(url: string): Promise<unknown>;
   /** App builds from 1.0.0 (4): true when /app-config.json says "hostTools": "app". */
   hostToolsInApp?(): boolean;
+  /**
+   * Builds that know the B2B tab bar (point 79): show "tabBar" (participant)
+   * or "b2bTabBar" (b2b) from /app-config.json. See @/lib/appMode.
+   */
+  setTabBar?(mode: "participant" | "b2b"): void;
 }
 
 declare global {

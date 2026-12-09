@@ -3,7 +3,7 @@ import { Link, useLocation } from "wouter";
 import { Check, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { eventCategoryLabel } from "@shared/eventCategories";
-import { formatSlotDay, formatSlotPrice, formatSlotTime, type ListedOpenSlot } from "@shared/venueOpenSlots";
+import { formatSlotDay, formatSlotPriceWithUnit, formatSlotTime, type ListedOpenSlot } from "@shared/venueOpenSlots";
 import { coverOf, dayOf, eventHref, placeOf, priceLabel, priceOf, slotHref, spotsLeft, timeOf, toneOf } from "./eventBits";
 import { IdeaCardFace, type IdeaForCard } from "./IdeaCard";
 
@@ -124,7 +124,7 @@ function SlotCardFace({ slot, day }: { slot: ListedOpenSlot; day: string }) {
         </p>
         <div className="mt-auto flex items-center justify-between gap-3 pt-4">
           <span className="text-sm font-semibold text-gray-950 dark:text-white">
-            {formatSlotPrice(slot.pricePerPerson, slot.currency)}
+            {formatSlotPriceWithUnit(slot)}
             <span className="font-normal text-gray-500">{` · ${spots} ${spots === 1 ? "spot" : "spots"}`}</span>
           </span>
           <Link

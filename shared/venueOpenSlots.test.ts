@@ -195,3 +195,70 @@ describe("live slot days for Events", () => {
     expect(slotBookHref("la-casa-coffee", "casa", "2026-12-14")).toBe("/v/la-casa-coffee?slot=casa&date=2026-12-14");
   });
 });
+
+// ── Schedule (board D7, point 78) ────────────────────────────────────────────
+
+import {
+  formatSlotPriceWithUnit,
+  formatWeekRange,
+  slotExpiresOn,
+  slotIsExpired,
+  slotIsSingleDate,
+  slotsInWeek,
+  weekStart,
+  minutesClock,
+  clockMinutes,
+  openSlotInputSchema as d7Schema,
+} from "./venueOpenSlots";
+
+describe("the D7 week planner", () => {
+  it("starts a week on Monday and names it like the board", () => {
+    expect(weekStart("2026-12-09")).toBe("2026-12-07"); // a Wednesday
+    expect(weekStart("2026-12-07")).toBe("2026-12-07");
+    expect(weekStart("2026-12-13")).toBe("2026-12-07"); // Sunday
+    expect(formatWeekRange("2026-12-07")).toBe("7 to 13 Dec");
+    expect(formatWeekRange("2026-12-28")).toBe("28 Dec to 3 Jan");
+  });
+
+  it("puts each slot on the days of the week it happens", () => {
+    const base = { id: "s", venueId: "v", title: "Run + sauna", startTime: "09:00", endTime: "10:00", spots: 6, pricePerPerson: 12, openTo: ["bookings"], status: "published" };
+    const weekly = { ...base, weekdays: ["mon", "thu"], startsOn: "2026-12-01", repeatWeeks: 4 };
+    const once = { ...base, id: "o", weekdays: ["sat"], startsOn: "2026-12-12", repeatWeeks: 1 };
+    const gone = { ...base, id: "w", weekdays: ["tue"], startsOn: "2026-12-08", repeatWeeks: 1, status: "withdrawn" };
+    const blocks = slotsInWeek([weekly, once, gone] as any, "2026-12-07");
+    expect(blocks.map((block) => block.day)).toEqual(["2026-12-07", "2026-12-10", "2026-12-12"]);
+    expect(slotIsSingleDate(once as any)).toBe(true);
+    expect(slotIsSingleDate(weekly as any)).toBe(false);
+  });
+
+  it("reads and writes clock times", () => {
+    expect(clockMinutes("17:30")).toBe(1050);
+    expect(minutesClock(1050)).toBe("17:30");
+    expect(minutesClock(-5)).toBe("00:00");
+  });
+
+  it("says the compensation per hour, person or slot, or in words", () => {
+    expect(formatSlotPriceWithUnit({ pricePerPerson: 12, currency: "EUR", priceUnit: "person" })).toBe("€12 per person");
+    expect(formatSlotPriceWithUnit({ pricePerPerson: "25", currency: "EUR", priceUnit: "hour" })).toBe("€25 per hour");
+    expect(formatSlotPriceWithUnit({ pricePerPerson: 80, currency: "EUR", priceUnit: "slot" })).toBe("€80 per slot");
+    expect(formatSlotPriceWithUnit({ pricePerPerson: null, currency: "EUR", priceUnit: "different", priceNote: "A free spot for each 7 people" })).toBe("A free spot for each 7 people");
+    expect(formatSlotPriceWithUnit({ pricePerPerson: 0, currency: "EUR", priceUnit: "hour" })).toBe("Free");
+  });
+
+  it("asks for words when the compensation is different", () => {
+    const input = { venueId: "v", title: "Open studio", weekdays: ["fri"], startTime: "17:00", endTime: "19:00", spots: 10, startsOn: "2026-12-11" };
+    expect(d7Schema.safeParse({ ...input, priceUnit: "different" }).success).toBe(false);
+    const ok = d7Schema.safeParse({ ...input, priceUnit: "different", priceNote: "Share of ticket sales", kind: "hours" });
+    expect(ok.success && ok.data.kind).toBe("hours");
+    const plain = d7Schema.safeParse(input);
+    expect(plain.success && [plain.data.kind, plain.data.priceUnit]).toEqual(["slot", "person"]);
+  });
+
+  it("lets a slot expire 30 days after the venue last confirmed it", () => {
+    const now = new Date("2026-12-09T12:00:00Z");
+    expect(slotIsExpired({ confirmedAt: "2026-11-20T12:00:00Z" }, now)).toBe(false);
+    expect(slotIsExpired({ confirmedAt: "2026-11-01T12:00:00Z" }, now)).toBe(true);
+    expect(slotIsExpired({ confirmedAt: null, updatedAt: null }, now)).toBe(false);
+    expect(slotExpiresOn({ confirmedAt: "2026-12-01T10:00:00Z" })).toBe("2026-12-31");
+  });
+});

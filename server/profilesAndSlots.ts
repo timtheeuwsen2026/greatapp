@@ -11,7 +11,8 @@ import {
   venueOpenSlots,
   venues,
 } from "@shared/schema";
-import { localToday, openSlotInputSchema, slotIsCurrent } from "@shared/venueOpenSlots";
+import { localToday, openSlotInputSchema, slotIsCurrent, slotIsExpired } from "@shared/venueOpenSlots";
+import { usualTermLines, usualTermsInputSchema } from "@shared/venueUsualTerms";
 import { isBrandPromoter } from "@shared/partnerProfiles";
 import { isAuthenticated } from "./supabaseAuth";
 
@@ -158,8 +159,10 @@ async function currentSlots(venueId?: string) {
     .orderBy(asc(venueOpenSlots.startsOn))
     .limit(1000);
   const today = localToday();
+  const now = new Date();
   return rows
-    .filter(({ slot }) => slotIsCurrent(slot, today))
+    // A slot the venue has not confirmed for a month has expired (79a(13)).
+    .filter(({ slot }) => slotIsCurrent(slot, today) && !slotIsExpired(slot, now))
     .map(({ slot, ...venue }) => ({ ...slot, ...venue }));
 }
 
@@ -223,12 +226,143 @@ export function registerProfileAndSlotRoutes(app: Express) {
           startsOn: input.startsOn,
           repeatWeeks: input.repeatWeeks,
           status: input.status,
+          kind: input.kind,
+          priceUnit: input.priceUnit,
+          priceNote: input.priceNote,
+          confirmedAt: new Date(),
         })
         .returning();
       res.status(201).json(slot);
     } catch (error) {
       console.error("Error opening a slot:", error);
       res.status(500).json({ message: "Failed to open that slot" });
+    }
+  });
+
+  /** The slot and whether this account may change it. */
+  async function ownSlot(req: any, res: any) {
+    const userId = signedInId(req);
+    if (!userId) {
+      res.status(401).json({ message: "Unauthorized" });
+      return null;
+    }
+    const [row] = await db
+      .select({ slot: venueOpenSlots, ownerId: venues.createdBy })
+      .from(venueOpenSlots)
+      .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))
+      .where(eq(venueOpenSlots.id, req.params.id))
+      .limit(1);
+    if (!row) {
+      res.status(404).json({ message: "Slot not found" });
+      return null;
+    }
+    if (row.ownerId !== userId && !(await isAdmin(userId))) {
+      res.status(403).json({ message: "Only the venue can change this slot" });
+      return null;
+    }
+    return row.slot;
+  }
+
+  // Edit a slot from the Schedule (board D7): tap a block, or drag it to
+  // another day or time. Saving counts as confirming it is still open.
+  app.put("/api/venue-open-slots/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const slot = await ownSlot(req, res);
+      if (!slot) return;
+      // The venue stays the slot's venue: a slot is never moved to another venue.
+      const parsed = openSlotInputSchema.safeParse({ ...(req.body ?? {}), venueId: slot.venueId });
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.issues[0]?.message || "Check the slot details" });
+      }
+      const input = parsed.data;
+      const [updated] = await db
+        .update(venueOpenSlots)
+        .set({
+          title: input.title,
+          weekdays: input.weekdays,
+          startTime: input.startTime,
+          endTime: input.endTime,
+          spots: input.spots,
+          pricePerPerson: input.pricePerPerson == null ? null : String(input.pricePerPerson),
+          currency: input.currency,
+          openTo: input.openTo,
+          startsOn: input.startsOn,
+          repeatWeeks: input.repeatWeeks,
+          status: input.status,
+          kind: input.kind,
+          priceUnit: input.priceUnit,
+          priceNote: input.priceNote,
+          confirmedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(venueOpenSlots.id, slot.id))
+        .returning();
+      res.json(updated);
+    } catch (error) {
+      console.error("Error editing a slot:", error);
+      res.status(500).json({ message: "Failed to save that slot" });
+    }
+  });
+
+  // "Still open": the venue confirms the slot, so it does not expire.
+  app.post("/api/venue-open-slots/:id/confirm", isAuthenticated, async (req: any, res) => {
+    try {
+      const slot = await ownSlot(req, res);
+      if (!slot) return;
+      const [updated] = await db
+        .update(venueOpenSlots)
+        .set({ confirmedAt: new Date() })
+        .where(eq(venueOpenSlots.id, slot.id))
+        .returning();
+      res.json(updated);
+    } catch (error) {
+      console.error("Error confirming a slot:", error);
+      res.status(500).json({ message: "Failed to confirm that slot" });
+    }
+  });
+
+  // ── Usual terms (Slot 6) ──────────────────────────────────────────────────
+  // Public: Match cards and the deal room show them with amounts (79a(1)).
+
+  app.get("/api/venues/:venueId/usual-terms", async (req: any, res) => {
+    try {
+      const [venue] = await db
+        .select({ id: venues.id, usualTerms: venues.usualTerms, askMeFirst: venues.askMeFirst })
+        .from(venues)
+        .where(eq(venues.id, req.params.venueId))
+        .limit(1);
+      if (!venue) return res.status(404).json({ message: "Venue not found" });
+      const terms = venue.usualTerms?.terms ?? [];
+      res.json({ terms, askMeFirst: venue.askMeFirst, lines: usualTermLines({ terms }) });
+    } catch (error) {
+      console.error("Error loading usual terms:", error);
+      res.status(500).json({ message: "Failed to load the usual terms" });
+    }
+  });
+
+  app.put("/api/venues/:venueId/usual-terms", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = signedInId(req);
+      if (!userId) return res.status(401).json({ message: "Unauthorized" });
+      const [venue] = await db.select({ id: venues.id, createdBy: venues.createdBy }).from(venues).where(eq(venues.id, req.params.venueId)).limit(1);
+      if (!venue) return res.status(404).json({ message: "Venue not found" });
+      if (venue.createdBy !== userId && !(await isAdmin(userId))) {
+        return res.status(403).json({ message: "Only the venue can set its usual terms" });
+      }
+      const parsed = usualTermsInputSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.issues[0]?.message || "Check the terms" });
+      }
+      const terms = parsed.data.terms as any;
+      const [updated] = await db
+        .update(venues)
+        .set({ usualTerms: { terms }, askMeFirst: parsed.data.askMeFirst, updatedAt: new Date() })
+        .where(eq(venues.id, venue.id))
+        .returning({ usualTerms: venues.usualTerms, askMeFirst: venues.askMeFirst });
+      res.json({ terms: updated.usualTerms?.terms ?? [], askMeFirst: updated.askMeFirst, lines: usualTermLines(updated.usualTerms) });
+    } catch (error) {
+      console.error("Error saving usual terms:", error);
+      res.status(500).json({ message: "Failed to save the usual terms" });
     }
   });
 

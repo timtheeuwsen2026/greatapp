@@ -4,10 +4,10 @@ import { countsTowardsGroup, countsTowardsMinimum, groupPaidLine, instagramHandl
 describe("the minimum in plain words (Tim, 8 Dec)", () => {
   it("says the payment promise once, with the number and the deadline", () => {
     expect(groupPaidLine(10, "2026-12-12T08:30:00Z")).toBe(
-      "Paid. You are charged only if 10 people join by 12 Dec 2026, 09:30, otherwise a full refund.",
+      "Paid. If fewer than 10 people join by 12 Dec 2026, 09:30, you get a full refund.",
     );
     expect(groupPaidLine(10, null, "Deposit paid")).toBe(
-      "Deposit paid. You are charged only if 10 people join, otherwise a full refund.",
+      "Deposit paid. If fewer than 10 people join, you get a full refund.",
     );
   });
 

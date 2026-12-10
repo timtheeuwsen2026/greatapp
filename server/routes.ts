@@ -554,6 +554,25 @@ function stripVenuePricingAll<T>(venues: T[]): T[] {
 }
 
 /**
+ * What any visitor may see of a venue: no prices (above), and none of the
+ * private fields: the token of the venue's calendar link (anyone holding it
+ * reads the venue's calendar), Stripe ids, or which admin reviewed it.
+ * Owner and admin routes keep them.
+ */
+const VENUE_PRIVATE_KEYS = ["icalExportToken", "stripeAccountId", "stripeCustomerId", "reviewedBy"] as const;
+
+function publicVenue<T>(venue: T): T {
+  const out: any = stripVenuePricing(venue);
+  if (!out || typeof out !== "object") return out;
+  for (const key of VENUE_PRIVATE_KEYS) delete out[key];
+  return out as T;
+}
+
+function publicVenues<T>(venues: T[]): T[] {
+  return Array.isArray(venues) ? venues.map(publicVenue) : venues;
+}
+
+/**
  * Rooms the creator is asking the venue to hold, summed from the Rooms step.
  * A Per Room / Per Night deal is billed against this, so it travels on the
  * contract rather than being re-derived by each side.
@@ -11252,7 +11271,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         approved: true,
         location: location as string,
       });
-      res.json(stripVenuePricingAll(venues));
+      res.json(publicVenues(venues));
     } catch (error) {
       console.error("Error fetching venues:", error);
       res.status(500).json({ message: "Failed to fetch venues" });
@@ -11380,7 +11399,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Venue not found" });
       }
       
-      res.json(stripVenuePricing(venue));
+      res.json(publicVenue(venue));
     } catch (error) {
       console.error("Error fetching venue:", error);
       res.status(500).json({ message: "Failed to fetch venue" });
@@ -11405,12 +11424,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // For approved venues, anyone can view
       if (venue.status === "approved" && venue.approved) {
-        return res.json(stripVenuePricing(venue));
+        return res.json(publicVenue(venue));
       }
       
       // For non-approved venues, only the owner can view
       if (userId && venue.createdBy === userId) {
-        return res.json(stripVenuePricing(venue));
+        return res.json(publicVenue(venue));
       }
       
       // Otherwise, venue is not accessible
@@ -14948,7 +14967,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         capacity: capacity ? parseInt(capacity as string) : undefined,
         venueType: venueType as string
       });
-      res.json(availableVenues);
+      res.json(publicVenues(availableVenues));
     } catch (error) {
       console.error('Error fetching available venues:', error);
       res.status(500).json({ message: 'Failed to fetch available venues' });

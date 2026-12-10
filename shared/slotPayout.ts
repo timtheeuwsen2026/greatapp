@@ -62,8 +62,17 @@ function bookingGross(slot: PayoutSlot): number | null {
   return price;
 }
 
-export function slotPayout(slot: PayoutSlot, options: { feePct?: number } = {}): SlotPayout {
+/**
+ * Paid and pay-what-you-want times can't be paid online yet: Book sends the
+ * venue a request and they agree the payment in the chat. Until online payment
+ * for slots is built, the line says so first, then what the venue will get.
+ */
+export const SLOT_ONLINE_PAYMENT = false;
+const NOT_ONLINE_YET = "For now people pay you as agreed in the chat. Once online payment is on: ";
+
+export function slotPayout(slot: PayoutSlot, options: { feePct?: number; onlinePayment?: boolean } = {}): SlotPayout {
   const feePct = options.feePct ?? eventFeeRates({}).ticketPlatformFeePct;
+  const later = (options.onlinePayment ?? SLOT_ONLINE_PAYMENT) ? "" : NOT_ONLINE_YET;
   const when = `paid out ${payoutDelayWords()} after the session`;
   const addons = Array.isArray(slot.addons) && slot.addons.length > 0 ? " · add-ons: you get the full price" : "";
   const type = slotTicketType(slot);
@@ -73,7 +82,7 @@ export function slotPayout(slot: PayoutSlot, options: { feePct?: number } = {}):
     return { perBooking: 0, feePct, line: `Free: nothing to pay out${extras}` };
   }
   if (type === "pwyw") {
-    return { perBooking: null, feePct, line: `You get ${100 - feePct}% of what each person pays · ${when}${addons}` };
+    return { perBooking: null, feePct, line: `${later}${later ? "you" : "You"} get ${100 - feePct}% of what each person pays · ${when}${addons}` };
   }
   if (slot.priceUnit === "different") {
     return { perBooking: null, feePct, line: "Paid as you agree in the chat" };
@@ -82,5 +91,5 @@ export function slotPayout(slot: PayoutSlot, options: { feePct?: number } = {}):
   if (gross == null) return { perBooking: null, feePct, line: "Paid as you agree in the chat" };
   const net = round2(gross * (1 - feePct / 100));
   const per = slot.priceUnit === "person" || !slot.priceUnit ? "per person" : "per booking";
-  return { perBooking: net, feePct, line: `You get ${formatSlotPrice(net, slot.currency)} ${per} · ${when}${addons}` };
+  return { perBooking: net, feePct, line: `${later}${later ? "you" : "You"} get ${formatSlotPrice(net, slot.currency)} ${per} · ${when}${addons}` };
 }

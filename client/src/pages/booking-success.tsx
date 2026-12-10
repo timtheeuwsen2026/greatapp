@@ -6,6 +6,7 @@ import { useStripe, Elements, PaymentElement, useElements } from '@stripe/react-
 import { loadStripe } from '@stripe/stripe-js';
 import Navigation from "@/components/navigation";
 import TicketQr from "@/components/TicketQr";
+import { checkInWaitsForGroup } from "@shared/participantStatus";
 import MVGProgressWidget from "@/components/MVGProgressWidget";
 import ParticipantReferralPerkCard from "@/components/participant-referral-perk-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -621,7 +622,7 @@ export default function BookingSuccess() {
                   <CardTitle>Your check-in code</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <TicketQr bookingId={booking.id} />
+                  <TicketQr bookingId={booking.id} waitsForGroup={checkInWaitsForGroup(experience)} />
                 </CardContent>
               </Card>
             )}
@@ -656,7 +657,7 @@ export default function BookingSuccess() {
                     </div>
                     <div className="flex items-center" data-testid="date-info">
                       <Calendar className="h-4 w-4 mr-3 text-gray-400 flex-shrink-0" />
-                      <span>{formatDate(experience.startDate)} - {formatDate(experience.endDate)}</span>
+                      <span>{formatDate(experience.startDate)}{experience.endDate && formatDate(experience.endDate) !== formatDate(experience.startDate) ? ` - ${formatDate(experience.endDate)}` : ""}</span>
                     </div>
                     <div className="flex items-center" data-testid="participants-info">
                       <Users className="h-4 w-4 mr-3 text-gray-400 flex-shrink-0" />

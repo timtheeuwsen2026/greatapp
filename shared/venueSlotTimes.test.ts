@@ -173,7 +173,7 @@ describe("overlapping slots", () => {
 describe("payout per booking (La Huella, 10 Dec)", () => {
   it("takes the 15% ticket fee and pays out a day after the session", () => {
     expect(payoutDelayWords()).toBe("1 day");
-    const per = slotPayout(slot({ pricePerPerson: 10, ticketType: "paid", priceUnit: "person" }));
+    const per = slotPayout(slot({ pricePerPerson: 10, ticketType: "paid", priceUnit: "person" }), { onlinePayment: true });
     expect(per.perBooking).toBe(8.5);
     expect(per.line).toBe("You get €8.50 per person · paid out 1 day after the session");
   });
@@ -186,9 +186,16 @@ describe("payout per booking (La Huella, 10 Dec)", () => {
 
   it("says free, pay what you want and words plainly", () => {
     expect(slotPayout(slot({ ticketType: "free" })).line).toBe("Free: nothing to pay out");
-    expect(slotPayout(slot({ ticketType: "pwyw" })).line).toBe("You get 85% of what each person pays · paid out 1 day after the session");
+    expect(slotPayout(slot({ ticketType: "pwyw" }), { onlinePayment: true }).line).toBe("You get 85% of what each person pays · paid out 1 day after the session");
     expect(slotPayout(slot({ ticketType: "paid", priceUnit: "different", priceNote: "A share" })).perBooking).toBeNull();
     expect(slotPayout(slot({ ticketType: "paid", pricePerPerson: 10, addons: [{ id: "c", name: "Coffee", price: 2.5 }] })).line)
       .toContain("add-ons: you get the full price");
+  });
+
+  it("says paid times are paid in the chat until online payment for slots is on", () => {
+    expect(slotPayout(slot({ pricePerPerson: 10, ticketType: "paid", priceUnit: "person" })).line).toBe(
+      "For now people pay you as agreed in the chat. Once online payment is on: you get €8.50 per person · paid out 1 day after the session",
+    );
+    expect(slotPayout(slot({ ticketType: "free" })).line).toBe("Free: nothing to pay out");
   });
 });

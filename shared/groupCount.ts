@@ -93,8 +93,10 @@ export function groupPaymentPromise(mvgMin: number | null | undefined, deadline:
 
 /**
  * The same promise after paying, said once (Tim, 8 Dec: the after-booking page
- * said it three times): "Paid. You are charged only if 10 people join by
- * 12 Dec 2026, 09:30, otherwise a full refund."
+ * said it three times): "Paid. If fewer than 10 people join by 12 Dec 2026,
+ * 09:30, you get a full refund." Tim's wording was "charged only if", but
+ * checkout charges the card at once and refunds it when the group does not
+ * form, so the line says what really happens.
  */
 export function groupPaidLine(
   mvgMin: number | null | undefined,
@@ -106,7 +108,7 @@ export function groupPaidLine(
   const by = parsed && !Number.isNaN(parsed.getTime())
     ? ` by ${formatInZone(parsed, DEFAULT_TIME_ZONE, { weekday: false })}`
     : "";
-  return `${paid}. You are charged only if ${people} ${people === 1 ? "person joins" : "people join"}${by}, otherwise a full refund.`;
+  return `${paid}. If fewer than ${people} ${people === 1 ? "person joins" : "people join"}${by}, you get a full refund.`;
 }
 
 /**

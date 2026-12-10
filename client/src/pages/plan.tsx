@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { Bookmark, CalendarDays, ChevronRight, Lightbulb, PencilLine, Plus, Ticket } from "lucide-react";
+import { Bookmark, ChevronRight, Lightbulb, PencilLine, Plus, Ticket } from "lucide-react";
 import Navigation from "@/components/navigation";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
@@ -267,10 +267,6 @@ export default function PlanPage() {
                 );
               })}
             </Section>
-
-            <p className="mt-8 flex items-center gap-2 text-xs text-gray-400">
-              <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" /> Personal and group plans come later.
-            </p>
           </>
         )}
       </main>

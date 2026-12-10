@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { QrCode, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
+import { checkInWaitingLine } from "@shared/participantStatus";
 
 type TicketQrResponse = {
   bookingId: string;
@@ -28,6 +29,7 @@ export default function TicketQr({
   bookingId,
   className = "",
   defaultRevealed = false,
+  waitsForGroup = null,
 }: {
   bookingId?: string | null;
   className?: string;
@@ -36,8 +38,14 @@ export default function TicketQr({
    * ticket tapped on Plan opens with its code), not a list of them.
    */
   defaultRevealed?: boolean;
+  /**
+   * The event's minimum while its group is still forming
+   * (checkInWaitsForGroup): one short line instead of the code (Tim, 8 Dec).
+   */
+  waitsForGroup?: number | null;
 }) {
   const [revealed, setRevealed] = useState(defaultRevealed);
+  const waiting = !!waitsForGroup && waitsForGroup > 0;
 
   const { data, isLoading, isError } = useQuery<TicketQrResponse>({
     queryKey: ["/api/bookings", bookingId, "qr"],
@@ -48,11 +56,19 @@ export default function TicketQr({
       const res = await apiRequest("GET", `/api/bookings/${bookingId}/qr`);
       return res.json();
     },
-    enabled: !!bookingId && revealed,
+    enabled: !!bookingId && revealed && !waiting,
     staleTime: Infinity,
   });
 
   if (!bookingId) return null;
+
+  if (waiting) {
+    return (
+      <p className={`text-sm text-gray-600 ${className}`} data-testid="ticket-qr-waiting">
+        {checkInWaitingLine(waitsForGroup!)}
+      </p>
+    );
+  }
 
   if (!revealed) {
     return (

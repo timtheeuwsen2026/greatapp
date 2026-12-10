@@ -19,6 +19,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { apiRequest, queryClient, readableError } from "@/lib/queryClient";
 import { isBookingCancelled } from "@shared/bookingCancellation";
+import { groupPaidLine, needsPeopleLabel } from "@shared/groupCount";
 import { getAttribution, clearAttribution } from "@/hooks/usePromoterAttribution";
 import ProfileCompletionPrompt from "@/components/ProfileCompletionPrompt";
 import { ensurePostCheckoutReferral } from "@/lib/postCheckoutReferral";
@@ -594,8 +595,9 @@ export default function BookingSuccess() {
           <p className="text-lg text-gray-600 max-w-2xl mx-auto" data-testid="confirmation-message">
             {balanceJustPaid
               ? "Your booking is now fully paid. No remaining balance."
-              : experience.requireMinimumParticipants 
-                ? "Your payment is held securely until the minimum group size is reached."
+              : experience.requireMinimumParticipants && experience.lifecycleStatus !== "confirmed"
+                // Said once, here (Tim, 8 Dec), with the real number and deadline.
+                ? groupPaidLine(experience.minimumParticipants ?? experience.mvgMin, experience.mvgDeadline, isDeposit ? "Deposit paid" : "Paid")
                 : isDeposit
                   ? "You have secured your spot by paying the deposit. The remaining balance is due before the deadline."
                   : "Your booking is fully paid. No remaining balance."
@@ -795,23 +797,18 @@ export default function BookingSuccess() {
                 <CardHeader>
                   <CardTitle className="flex items-center justify-between">
                     <span>Group Progress</span>
-                    <Badge variant="secondary">
-                      MVG Required
+                    <Badge variant="secondary" data-testid="badge-needs-people">
+                      {needsPeopleLabel(experience.minimumParticipants ?? experience.mvgMin)}
                     </Badge>
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <MVGProgressWidget 
+                  {/* The payment promise is said once, at the top of the page. */}
+                  <MVGProgressWidget
                     experienceId={experience.id}
                     showTitle={false}
                     refreshInterval={30000}
-                    className="mb-4"
                   />
-                  <div className="text-sm text-gray-600 space-y-2">
-                    <p>Your payment is held securely until the minimum group is reached</p>
-                    <p>Full refund if minimum not met by deadline</p>
-                    <p>You'll be charged only when the event confirms</p>
-                  </div>
                 </CardContent>
               </Card>
             ) : (

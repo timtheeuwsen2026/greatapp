@@ -9541,11 +9541,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/experiences/:id/social-proof", async (req, res) => {
     try {
       const { id } = req.params;
-      const experience = await storage.getExperience(id);
+      // An id or a slug: the event page lives at /e/<slug> (Tim, 8 Dec).
+      const experience = await storage.getExperience(id) || await storage.getExperienceBySlug(id);
       if (!experience) {
         return res.status(404).json({ message: "Experience not found" });
       }
-      const data = await storage.getExperienceSocialProof(id);
+      // The cards show six faces; the event page's people list asks for more.
+      const limit = Math.min(50, Math.max(1, Number.parseInt(String(req.query.limit ?? "6"), 10) || 6));
+      const data = await storage.getExperienceSocialProof(experience.id, limit);
       res.json(data);
     } catch (error: any) {
       res.status(500).json({ message: "Error fetching social proof: " + error.message });
@@ -15290,8 +15293,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/experiences/:id/participants", isAuthenticated, async (req: any, res) => {
     try {
       const userId = process.env.NODE_ENV === 'development' ? "45788955" : req.user.claims.sub;
-      const experienceId = req.params.id;
-      
+      // An id or a slug (Tim, 8 Dec): the event page is /e/<slug>, and asking
+      // with the slug found no event, so its participant list came back empty.
+      const found = await storage.getExperience(req.params.id) || await storage.getExperienceBySlug(req.params.id);
+      const experienceId = found?.id ?? req.params.id;
+
       const profiles = await storage.getProfilesByExperience(experienceId, userId);
       res.json(profiles);
     } catch (error) {

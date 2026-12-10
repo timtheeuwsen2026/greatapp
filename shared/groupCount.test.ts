@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { countsTowardsGroup, countsTowardsMinimum, isPaidBooking } from "./groupCount";
+import { countsTowardsGroup, countsTowardsMinimum, groupPaidLine, instagramHandle, isPaidBooking, needsPeopleLabel } from "./groupCount";
+
+describe("the minimum in plain words (Tim, 8 Dec)", () => {
+  it("says the payment promise once, with the number and the deadline", () => {
+    expect(groupPaidLine(10, "2026-12-12T08:30:00Z")).toBe(
+      "Paid. You are charged only if 10 people join by 12 Dec 2026, 09:30, otherwise a full refund.",
+    );
+    expect(groupPaidLine(10, null, "Deposit paid")).toBe(
+      "Deposit paid. You are charged only if 10 people join, otherwise a full refund.",
+    );
+  });
+
+  it("reads an Instagram handle from a name or a link", () => {
+    expect(instagramHandle("@good.soles")).toBe("@good.soles");
+    expect(instagramHandle("good_soles")).toBe("@good_soles");
+    expect(instagramHandle("https://www.instagram.com/good.soles/?hl=en")).toBe("@good.soles");
+    expect(instagramHandle("www.example.com/me")).toBeNull();
+    expect(instagramHandle("")).toBeNull();
+    expect(instagramHandle(undefined)).toBeNull();
+  });
+
+  it("says Needs 10 people, not MVG Required", () => {
+    expect(needsPeopleLabel(10)).toBe("Needs 10 people");
+    expect(needsPeopleLabel(1)).toBe("Needs 1 person");
+  });
+});
 
 describe("who counts towards a minimum group", () => {
   it("counts a ticket charged at checkout, not only held or confirmed ones", () => {

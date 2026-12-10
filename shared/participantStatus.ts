@@ -2,7 +2,7 @@
  * One status per booking, the same on every screen (Tim, 2 and 5 Dec):
  * the event page, Plan, My bookings and the cards.
  *
- *   below the minimum   "Going, waiting for 12 people (1 of 12)"
+ *   below the minimum   "Going, waiting for 11 people (1 of 12)"  (people still needed)
  *   minimum reached     "Going, confirmed"
  *   no minimum          "Going"
  *
@@ -69,9 +69,36 @@ export function participantStatus(booking: BookingLike, event: EventLike, now: D
   if (count >= minimum) {
     return { label: `Going, minimum reached (${count} of ${minimum}), confirming`, short: "Going", tone: "waiting" };
   }
+  // Tim, 8 Dec: the number is the people still needed, not the minimum.
+  const needed = minimum - count;
   return {
-    label: `Going, waiting for ${minimum} people (${Math.min(count, minimum)} of ${minimum})`,
+    label: `Going, waiting for ${needed} ${needed === 1 ? "person" : "people"} (${count} of ${minimum})`,
     short: "Going",
     tone: "waiting",
   };
+}
+
+/**
+ * The check-in code waits for the group (Tim, 8 Dec): while an event with a
+ * minimum is still forming, the ticket shows "Your check-in QR appears here
+ * once 10 people have joined." instead of the code. Returns that minimum while
+ * the code should wait, or null when it can show: no minimum, or the minimum
+ * is reached. The door scanner is not affected.
+ */
+export function checkInWaitsForGroup(event: EventLike): number | null {
+  if (!event?.requireMinimumParticipants) return null;
+  if (event.status === "cancelled" || event.lifecycleStatus === "cancelled") return null;
+  const minimum = Number(event.minimumParticipants ?? event.mvgMin ?? 0);
+  if (!(minimum > 0)) return null;
+  const count = Number(event.currentParticipants ?? event.participantCount ?? 0);
+  const reached = event.mvgStatus === "met"
+    || event.mvgMet === true
+    || event.lifecycleStatus === "confirmed"
+    || count >= minimum;
+  return reached ? null : minimum;
+}
+
+/** The line shown in place of the check-in code while the group forms. */
+export function checkInWaitingLine(minimum: number): string {
+  return `Your check-in QR appears here once ${minimum} ${minimum === 1 ? "person has" : "people have"} joined.`;
 }

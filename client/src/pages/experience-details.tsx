@@ -9,11 +9,8 @@ import { useLocation, useRoute, useSearch } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
 import Navigation from "@/components/navigation";
-import SimpleSmartButton from "@/components/simple-smart-button";
-import ParticipantAvatars from "@/components/participant-avatars";
-import { SocialProofGallery } from "@/components/SocialProofGallery";
+import EventPeople from "@/components/EventPeople";
 import EventContentLibrary from "@/components/EventContentLibrary";
-import ParticipantList from "@/components/ParticipantList";
 import { ParticipantInteractions } from "@/components/participant-interactions";
 import { EventSocialProofToast } from "@/components/EventSocialProofToast";
 import MVGProgressWidget from "@/components/MVGProgressWidget";
@@ -49,7 +46,7 @@ import { VenueInfoCard } from "@/components/VenueInfoCard";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useMyBookings } from "@/hooks/useMyBookings";
-import { participantStatus } from "@shared/participantStatus";
+import { checkInWaitsForGroup, participantStatus } from "@shared/participantStatus";
 import { readableCode } from "@shared/readableCode";
 import { 
   ExperienceWithStats, 
@@ -122,9 +119,6 @@ export default function ExperienceDetails() {
   const search = useSearch();
   const promoterRefCode = useMemo(() => new URLSearchParams(search).get("ref"), [search]);
 
-  // Connect to WebSocket for real-time MVG updates
-  const { isConnected } = useRealtimeMVGUpdates(experienceId || '');
-
   // Ticket selection state - auto-select first ticket when available
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [ticketQuantities, setTicketQuantities] = useState<Record<string, number>>({});
@@ -159,6 +153,14 @@ export default function ExperienceDetails() {
       return res.json();
     },
   });
+
+  // The event's own id. The address can carry the slug (/e/<slug>), and the
+  // per-event endpoints below and their caches are keyed by id: asked with
+  // the slug, the participant list came back empty (Tim, 8 Dec).
+  const eventId = experience?.id;
+
+  // Connect to WebSocket for real-time MVG updates
+  const { isConnected } = useRealtimeMVGUpdates(eventId || '');
 
   // Helper function to get stable ticket ID (ticketSkus in JSON may not have id field, use sourceRoomId)
   const getTicketId = (ticket: any, index: number) => ticket.id || ticket.sourceRoomId || `ticket-${index}`;
@@ -238,34 +240,28 @@ export default function ExperienceDetails() {
   // Check if current user is the experience creator
   const isCreator = experience?.creatorId === user?.id;
 
-  // Check if user is authorized to see participant lists (privacy OR creator)
+  // Names in the people list: when the organiser shows them, or to the organiser.
   const canViewParticipants = experience?.showParticipantList || isCreator;
-
-  // Fetch participants using the standard participants endpoint
-  const { data: participants, isLoading: participantsLoading } = useQuery({
-    queryKey: ["/api/experiences", experienceId, "participants"],
-    enabled: !!experienceId && canViewParticipants,
-  });
 
   // Fetch available participant roles for this experience
   const { data: participantRoles } = useQuery({
-    queryKey: ["/api/experiences", experienceId, "participant-roles"],
-    enabled: !!experienceId,
+    queryKey: ["/api/experiences", eventId, "participant-roles"],
+    enabled: !!eventId,
   });
 
   // Fetch role assignments for this experience
   const { data: roleAssignments } = useQuery({
-    queryKey: ["/api/experiences", experienceId, "role-assignments"],
-    enabled: !!experienceId && isAuthenticated,
+    queryKey: ["/api/experiences", eventId, "role-assignments"],
+    enabled: !!eventId && isAuthenticated,
   });
 
   const applyForRole = useMutation({
     mutationFn: async (roleId: string) => {
-      const response = await apiRequest("POST", `/api/experiences/${experienceId}/role-assignments`, { roleId });
+      const response = await apiRequest("POST", `/api/experiences/${eventId}/role-assignments`, { roleId });
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/experiences", experienceId, "role-assignments"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/experiences", eventId, "role-assignments"] });
       queryClient.invalidateQueries({ queryKey: ["/api/community/role-opportunities"] });
       queryClient.invalidateQueries({ queryKey: ["/api/participant/role-applications"] });
       toast({
@@ -306,19 +302,19 @@ export default function ExperienceDetails() {
 
   // Fetch experience availability (including reservations)
   const { data: availabilityData, refetch: refetchAvailability } = useQuery<ExperienceAvailability>({
-    queryKey: ["/api/experiences", experienceId, "availability"],
-    enabled: !!experienceId,
+    queryKey: ["/api/experiences", eventId, "availability"],
+    enabled: !!eventId,
   });
 
   // Check if user has an active reservation for this experience
   const userActiveReservation = userReservations?.find(
-    (r: Reservation) => r.experienceId === experienceId && r.status === 'active'
+    (r: Reservation) => r.experienceId === eventId && r.status === 'active'
   );
 
   // Reservation creation mutation
   const createReservationMutation = useMutation({
     mutationFn: async (reservationNotes?: string) => {
-      const response = await apiRequest('POST', `/api/experiences/${experienceId}/reserve`, { reservationNotes });
+      const response = await apiRequest('POST', `/api/experiences/${eventId}/reserve`, { reservationNotes });
       return response.json();
     },
     onSuccess: () => {
@@ -346,7 +342,7 @@ export default function ExperienceDetails() {
     },
     onSuccess: (data) => {
       // Redirect to payment page with the client secret
-      window.location.href = `/checkout/${experienceId}?clientSecret=${data.clientSecret}&bookingId=${data.bookingId}`;
+      window.location.href = `/checkout/${eventId}?clientSecret=${data.clientSecret}&bookingId=${data.bookingId}`;
     },
     onError: (error: any) => {
       toast({
@@ -642,6 +638,13 @@ export default function ExperienceDetails() {
   // ── Booking ──────────────────────────────────────────────────────────────
   const myBooking = myBookings.bookingFor(experience.id);
   const myStatus = myBooking ? participantStatus(myBooking, experience as any) : null;
+  // The check-in code waits until the group is confirmed (Tim, 8 Dec).
+  const checkInWaits = checkInWaitsForGroup(experience as any);
+  // The one count above the people list: "3 of 10 joined" while the group
+  // forms, "12 joined" once it formed or when there is no minimum.
+  const peopleCountLabel = !eventIsOver && isMvgForming
+    ? formatMvgParticipantCount(liveParticipantCount, experience.minimumParticipants || experience.mvgMin || 0, false)
+    : `${liveParticipantCount} joined`;
   // Empty days ("Day 1" with nothing in it) are left out of the itinerary.
   const itineraryDays = (Array.isArray(experience.itinerary) ? experience.itinerary : []).filter((day: any) =>
     (Array.isArray(day?.timeSlots) && day.timeSlots.some((slot: any) => String(slot?.activity || slot?.description || "").trim()))
@@ -1388,181 +1391,23 @@ export default function ExperienceDetails() {
               </div>
             )}
 
-            <div className="mb-6">
-              {/* Social Proof Avatar Gallery — real confirmed participants */}
-              <div className="mt-4 p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-100 dark:border-gray-700" data-testid="social-proof-section">
-                <SocialProofGallery experienceId={experience.id} />
+            {/* Who is going: one compact list with one count and one chat
+                button (Tim, 8 Dec), instead of the avatar gallery, "Meet
+                Other Participants", "Connect Before You Book" and "Current
+                Participants", which said the same thing four times. */}
+            <EventPeople
+              experienceId={experience.id}
+              countLabel={peopleCountLabel}
+              namesPrivate={!canViewParticipants}
+              chatLabel={myBooking || isCreator ? "Open the chat" : !eventHasPassed ? "Join community chat" : undefined}
+              onChat={() => document.getElementById("event-chat")?.scrollIntoView({ behavior: "smooth" })}
+              emptyText={eventIsOver ? "Nobody joined this event." : "Nobody has joined yet. Be the first."}
+            />
+            {isCreator && experience.ticketRegistrations && (
+              <div className="-mt-4 mb-8">
+                <TicketRegistrationBreakdown rows={experience.ticketRegistrations} />
               </div>
-            </div>
-
-
-            {/* Social-First Discovery Section */}
-            <Card className="mb-8 border-primary/20 bg-gradient-to-r from-primary/5 to-purple-600/5">
-              <CardHeader>
-                <CardTitle className="flex items-center justify-between">
-                  <span className="flex items-center">
-                    <Users className="h-5 w-5 mr-2 text-primary" />
-                    {eventIsOver
-                      ? `People who joined (${liveParticipantCount})`
-                      : experience.requireMinimumParticipants
-                      ? `Meet Other Participants (${isMvgForming
-                          ? formatMvgParticipantCount(liveParticipantCount, experience.minimumParticipants || experience.mvgMin || 0, false)
-                          : formatCapacityParticipantCount(liveParticipantCount, experience.maxParticipants)})`
-                      : `Meet Other Participants (${liveParticipantCount} joined)`}
-                  </span>
-                  {!eventHasPassed && (
-                    <div className="flex items-center space-x-2">
-                      <Badge variant="secondary" className="text-primary border-primary/20">
-                        {isMvgForming ? `${mvgSpotsNeeded} more needed` : `${spotsLeft} spots left`}
-                      </Badge>
-                    </div>
-                  )}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-6">
-                  {/* Join the Community Before Booking: only while booking is open */}
-                  {!eventHasPassed && (
-                  <div className="bg-white/50 border border-primary/10 rounded-lg p-4">
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <h3 className="font-semibold text-gray-900 mb-2">Connect Before You Book</h3>
-                        <p className="text-sm text-gray-600 mb-3">
-                          Join our pre-experience community to meet other participants, share intentions,
-                          and start building connections before the experience begins.
-                        </p>
-                        <div className="flex flex-wrap gap-2 text-xs text-gray-500 mb-3">
-                          <span className="flex items-center">
-                            <MessageCircle className="w-3 h-3 mr-1" />
-                            Group chat
-                          </span>
-                          <span className="flex items-center">
-                            <Coffee className="w-3 h-3 mr-1" />
-                            Virtual meetups
-                          </span>
-                          <span className="flex items-center">
-                            <UserPlus className="w-3 h-3 mr-1" />
-                            Connect individually
-                          </span>
-                        </div>
-                      </div>
-                      <div className="ml-4">
-                        <SimpleSmartButton 
-                          action="join_community"
-                          size="sm" 
-                          className="btn-gradient"
-                        >
-                          Join Community
-                        </SimpleSmartButton>
-                      </div>
-                    </div>
-                  </div>
-                  )}
-
-                  {isCreator && <TicketRegistrationBreakdown rows={experience.ticketRegistrations} />}
-                  {/* Current Participants */}
-                  {liveParticipantCount > 0 ? (
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between">
-                        <h4 className="font-medium text-gray-900">
-                          Current Participants ({liveParticipantCount})
-                        </h4>
-                        <Link href="/community-hub">
-                          <Button variant="outline" size="sm" data-testid="button-join-hub">
-                            <MessageCircle className="w-4 h-4 mr-2" />
-                            Join Hub
-                          </Button>
-                        </Link>
-                      </div>
-                      
-                      {/* Conditional rendering based on showParticipantList privacy toggle */}
-                      {experience.showParticipantList ? (
-                        // Show full participant list when privacy setting allows
-                        <div className="space-y-4">
-                          <ParticipantAvatars 
-                            participants={Array.isArray(participants) ? participants as Array<{userId?: string; firstName?: string; lastName?: string; profileImageUrl?: string; displayName?: string;}> : []}
-                            maxDisplay={8}
-                            totalCount={liveParticipantCount}
-                          />
-                          
-                          {canViewParticipants && participantsLoading ? (
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                              {Array.from({ length: 4 }).map((_, index) => (
-                                <div key={index} className="bg-white border border-gray-200 rounded-lg p-3">
-                                  <div className="flex items-center space-x-3">
-                                    <Skeleton className="w-10 h-10 rounded-full" />
-                                    <div className="flex-1">
-                                      <Skeleton className="h-4 w-24 mb-2" />
-                                      <Skeleton className="h-3 w-32" />
-                                    </div>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <ParticipantList 
-                              participants={Array.isArray(participants) ? participants : []}
-                              showList={true}
-                              totalCount={liveParticipantCount}
-                              isLoading={canViewParticipants && participantsLoading}
-                            />
-                          )}
-                        </div>
-                      ) : (
-                        // Show only count and basic info when privacy setting is disabled
-                        <div className="text-center py-6" data-testid="participants-privacy-message">
-                          <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                            <Users className="h-8 w-8 text-primary" />
-                          </div>
-                          <h4 className="font-semibold text-gray-900 mb-2">
-                            {liveParticipantCount} People Joined
-                          </h4>
-                          <p className="text-gray-600 text-sm mb-4">
-                            {eventHasPassed
-                              ? "Participant details are private for this experience."
-                              : "Participant details are private for this experience, but you can still join the community and connect after booking."}
-                          </p>
-                          {!eventHasPassed && <div className="flex justify-center">
-                            <SimpleSmartButton 
-                              action="join_community"
-                              size="sm" 
-                              className="btn-gradient"
-                              data-testid="button-join-community-private"
-                            >
-                              Join Community
-                            </SimpleSmartButton>
-                          </div>}
-                        </div>
-                      )}
-                    </div>
-                  ) : eventHasPassed ? (
-                    <p className="py-6 text-center text-sm text-gray-600" data-testid="participants-none-ended">
-                      Nobody joined this event.
-                    </p>
-                  ) : (
-                    <div className="text-center py-8">
-                      <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                        <Users className="h-8 w-8 text-primary" />
-                      </div>
-                      <h3 className="font-semibold text-gray-900 mb-2">Be the First to Join!</h3>
-                      <p className="text-gray-600 mb-4">
-                        Start building the community for this transformational experience.
-                      </p>
-                      <div className="flex justify-center">
-                        <SimpleSmartButton 
-                          action="join_community"
-                          size="sm" 
-                          className="btn-gradient"
-                          data-testid="button-join-community-first"
-                        >
-                          Join Community
-                        </SimpleSmartButton>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
+            )}
 
             {/* Description */}
             <div className="mb-8">
@@ -2135,7 +1980,7 @@ export default function ExperienceDetails() {
             <DialogDescription>{experience.title} · {formatEventWhen(experience as any)}</DialogDescription>
           </DialogHeader>
           {myStatus && <p className="text-sm font-semibold text-emerald-800">{myStatus.label}</p>}
-          {myBooking && <TicketQr bookingId={myBooking.id} defaultRevealed />}
+          {myBooking && <TicketQr bookingId={myBooking.id} defaultRevealed waitsForGroup={checkInWaits} />}
           {myBooking && (
             <Link href={`/my-bookings?booking=${myBooking.id}`} className="text-center text-sm text-primary hover:underline">
               See the booking details

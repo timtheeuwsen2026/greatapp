@@ -263,7 +263,7 @@ function EarningsSummaryCard({ data, isLoading, official }: { data: EarningsSumm
                 <p className="text-2xl font-bold text-green-600 dark:text-green-400">
                   {formatCurrency(currencyData.locked, currencyData.currency)}
                 </p>
-                <p className="text-xs text-muted-foreground mt-1">MVG met - confirmed</p>
+                <p className="text-xs text-muted-foreground mt-1">Group reached: confirmed</p>
               </CardContent>
             </Card>
             
@@ -276,7 +276,7 @@ function EarningsSummaryCard({ data, isLoading, official }: { data: EarningsSumm
                 <p className="text-2xl font-bold text-red-600 dark:text-red-400">
                   {formatCurrency(currencyData.voided, currencyData.currency)}
                 </p>
-                <p className="text-xs text-muted-foreground mt-1">MVG failed - refunded</p>
+                <p className="text-xs text-muted-foreground mt-1">Group not reached: refunded</p>
               </CardContent>
             </Card>
             
@@ -783,25 +783,10 @@ function RecruitmentStatsSection({
   onInviteClick: () => void;
   official: boolean;
 }) {
-  if (isLoading) {
-    return (
-      <div className="mb-8">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-5">
-          {[1, 2, 3, 4].map((i) => (
-            <Card key={i} className="text-center">
-              <CardContent className="pt-6 pb-5">
-                <Skeleton className="h-10 w-16 mx-auto mb-2" />
-                <Skeleton className="h-4 w-24 mx-auto mb-1" />
-                <Skeleton className="h-3 w-32 mx-auto" />
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-        <Skeleton className="h-14 w-full rounded-lg mb-4" />
-        <Skeleton className="h-11 w-48 rounded-lg" />
-      </div>
-    );
-  }
+  // The content, or nothing (Tim, 8 Dec): four grey placeholder cards under
+  // Collab Opportunities stayed on screen for as long as the stats request
+  // was out, and on his phone that was "never".
+  if (isLoading && !stats) return null;
 
   const bookingsFromLinks = stats?.friendsJoined ?? 0;
   const linkClicks = stats?.peopleInvited ?? 0;

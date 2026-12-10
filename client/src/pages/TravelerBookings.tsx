@@ -1,7 +1,7 @@
 import { formatEventWhen } from "@shared/eventTime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { participantStatus } from "@shared/participantStatus";
+import { checkInWaitsForGroup, participantStatus } from "@shared/participantStatus";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import TicketQr from "@/components/TicketQr";
 import AddToCalendarButton from "@/components/AddToCalendarButton";
@@ -643,7 +643,7 @@ function BookingDetailView({ booking, open, onClose }: { booking: EnrichedBookin
               once the booking or the event is off. */}
           {bookingActive && !isEventCancelled(booking) && (
             <div data-testid="booking-detail-qr">
-              <TicketQr bookingId={booking.id} defaultRevealed />
+              <TicketQr bookingId={booking.id} defaultRevealed waitsForGroup={checkInWaitsForGroup(booking.experience)} />
             </div>
           )}
 
@@ -1039,7 +1039,7 @@ export default function TravelerBookings() {
                               booking or the event is off — there is no door
                               left for it to open. */}
                           {isBookingActive(booking) && !isEventCancelled(booking) && (
-                            <TicketQr bookingId={booking.id} className="mt-3" />
+                            <TicketQr bookingId={booking.id} className="mt-3" waitsForGroup={checkInWaitsForGroup(booking.experience)} />
                           )}
                         </div>
                       </div>

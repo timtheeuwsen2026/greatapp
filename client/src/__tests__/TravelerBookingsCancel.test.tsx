@@ -501,7 +501,7 @@ describe('My Bookings status labels', () => {
     )];
     await openDetails();
 
-    expect(screen.getByTestId('badge-booking-status-bk-1').textContent).toBe('Going, waiting for 10 people (6 of 10)');
+    expect(screen.getByTestId('badge-booking-status-bk-1').textContent).toBe('Going, waiting for 4 people (6 of 10)');
     expect(screen.getByTestId('text-detail-status-description').textContent).toContain('Paid and held');
     expect(screen.getByTestId('mvg-progress-text').textContent).toContain('6 of 10 needed');
   });

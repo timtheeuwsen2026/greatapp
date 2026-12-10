@@ -91,3 +91,42 @@ export function groupPaymentPromise(mvgMin: number | null | undefined, deadline:
   return `You pay now. This event goes ahead once at least ${people} people have booked${by}. If it doesn't, you'll automatically get a full refund.`;
 }
 
+/**
+ * The same promise after paying, said once (Tim, 8 Dec: the after-booking page
+ * said it three times): "Paid. You are charged only if 10 people join by
+ * 12 Dec 2026, 09:30, otherwise a full refund."
+ */
+export function groupPaidLine(
+  mvgMin: number | null | undefined,
+  deadline: Date | string | null | undefined,
+  paid: "Paid" | "Deposit paid" = "Paid",
+): string {
+  const people = Math.max(1, Number(mvgMin) || 1);
+  const parsed = deadline ? new Date(deadline) : null;
+  const by = parsed && !Number.isNaN(parsed.getTime())
+    ? ` by ${formatInZone(parsed, DEFAULT_TIME_ZONE, { weekday: false })}`
+    : "";
+  return `${paid}. You are charged only if ${people} ${people === 1 ? "person joins" : "people join"}${by}, otherwise a full refund.`;
+}
+
+/**
+ * "@name" from whatever was typed as an Instagram: "@name", "name" or a link
+ * like "instagram.com/name/". Null when there is no usable handle.
+ */
+export function instagramHandle(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  let value = raw.trim();
+  if (!value) return null;
+  const fromLink = value.match(/instagram\.com\/([^/?#\s]+)/i);
+  if (fromLink) value = fromLink[1];
+  else if (/^https?:\/\//i.test(value) || value.includes("/")) return null;
+  value = value.replace(/^@+/, "");
+  return /^[A-Za-z0-9._]{1,30}$/.test(value) ? `@${value}` : null;
+}
+
+/** "Needs 10 people": the minimum in plain words, never "MVG" (Tim, 8 Dec). */
+export function needsPeopleLabel(mvgMin: number | null | undefined): string {
+  const people = Math.max(1, Number(mvgMin) || 1);
+  return `Needs ${people} ${people === 1 ? "person" : "people"}`;
+}
+

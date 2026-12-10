@@ -2667,7 +2667,8 @@ export const venueFlashDeals = pgTable("venue_flash_deals", {
  * A venue's open slot (Tim, 2 Dec, board PF4): what it opens, on which
  * weekdays, the time, spots, price per person and who it is open to, repeated
  * every week for a number of weeks. Rules and wording: @shared/venueOpenSlots.
- * Booking one sends a request in a deal room; nothing is held or charged.
+ * Booking a free time holds a spot (venue_slot_bookings); a paid one still
+ * sends a request in a deal room, and nothing is charged.
  */
 export const venueOpenSlots = pgTable(
   "venue_open_slots",
@@ -2701,6 +2702,19 @@ export const venueOpenSlots = pgTable(
     source: varchar("source", { length: 30 }).notNull().default("manual"),
     /** When the venue last said the slot is still open. Old slots expire. */
     confirmedAt: timestamp("confirmed_at").defaultNow(),
+    /** Minutes per bookable time (La Huella, 10 Dec). Null: the whole block is one booking. */
+    slotMinutes: integer("slot_minutes"),
+    /** One line on what people do; shows on the card. */
+    description: text("description"),
+    /** The card photo; the card falls back to the venue photo. */
+    photoUrl: text("photo_url"),
+    /** paid | free | pwyw, as the event builder's ticket types. */
+    ticketType: varchar("ticket_type", { length: 20 }).notNull().default("paid"),
+    /** Optional extras from the venue's add-on catalog: { id, name, price, currency }. */
+    addons: jsonb("addons").$type<Array<{ id: string; name: string; price: number; currency?: string | null }>>().notNull().default(sql`'[]'::jsonb`),
+    /** The slot's id in a connected booking system (Aimharder, Momence, Mindbody), and when it was last read. */
+    externalId: varchar("external_id", { length: 255 }),
+    lastSyncedAt: timestamp("last_synced_at"),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow(),
   },
@@ -2708,6 +2722,45 @@ export const venueOpenSlots = pgTable(
 );
 
 export type VenueOpenSlot = typeof venueOpenSlots.$inferSelect;
+
+/**
+ * A spot held on one time of an open slot (La Huella, 10 Dec): the slot, the
+ * day, the start and end of the time, and how many people. Spots left on a
+ * time are the slot's spots less the people of its confirmed bookings with
+ * the same slot, day and start time. Free times only for now; paid times are
+ * still a request in a chat.
+ */
+export const venueSlotBookings = pgTable(
+  "venue_slot_bookings",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    slotId: varchar("slot_id")
+      .references(() => venueOpenSlots.id, { onDelete: "cascade" })
+      .notNull(),
+    venueId: varchar("venue_id")
+      .references(() => venues.id, { onDelete: "cascade" })
+      .notNull(),
+    userId: varchar("user_id").references(() => users.id).notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    startTime: varchar("start_time", { length: 5 }).notNull(),
+    endTime: varchar("end_time", { length: 5 }).notNull(),
+    people: integer("people").notNull().default(1),
+    /** confirmed | cancelled */
+    status: varchar("status", { length: 20 }).notNull().default("confirmed"),
+    note: text("note"),
+    /** Add-ons the person asked for, from the slot's list: { id, name, price, currency }. Not charged online yet. */
+    addons: jsonb("addons").$type<Array<{ id: string; name: string; price: number; currency?: string | null }>>().notNull().default(sql`'[]'::jsonb`),
+    cancelledAt: timestamp("cancelled_at"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (table) => [
+    index("venue_slot_bookings_time_idx").on(table.slotId, table.day, table.startTime),
+    index("venue_slot_bookings_user_idx").on(table.userId),
+  ],
+);
+
+export type VenueSlotBooking = typeof venueSlotBookings.$inferSelect;
 
 // Amenities table - facilities and features (Wi-Fi, sauna, pool, etc.)
 export const amenities = pgTable("amenities", {

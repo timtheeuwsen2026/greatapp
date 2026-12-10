@@ -15,6 +15,7 @@ import { localToday, openSlotInputSchema, slotIsCurrent, slotIsExpired } from "@
 import { usualTermLines, usualTermsInputSchema } from "@shared/venueUsualTerms";
 import { isBrandPromoter } from "@shared/partnerProfiles";
 import { isAuthenticated } from "./supabaseAuth";
+import { bookedBySlot, cityNow, registerSlotBookingRoutes, slotAsInput, slotColumns } from "./slotBookings";
 
 /**
  * Venue open slots (board PF4) and the public community and brand profiles
@@ -160,10 +161,12 @@ async function currentSlots(venueId?: string) {
     .limit(1000);
   const today = localToday();
   const now = new Date();
-  return rows
+  const live = rows
     // A slot the venue has not confirmed for a month has expired (79a(13)).
-    .filter(({ slot }) => slotIsCurrent(slot, today) && !slotIsExpired(slot, now))
-    .map(({ slot, ...venue }) => ({ ...slot, ...venue }));
+    .filter(({ slot }) => slotIsCurrent(slot, today) && !slotIsExpired(slot, now));
+  // People booked per day and start time, so a card can say how many spots are left.
+  const booked = await bookedBySlot(live.map(({ slot }) => slot.id), cityNow().day);
+  return live.map(({ slot, ...venue }) => ({ ...slot, ...venue, booked: booked.get(slot.id) ?? {} }));
 }
 
 export function registerProfileAndSlotRoutes(app: Express) {
@@ -189,7 +192,8 @@ export function registerProfileAndSlotRoutes(app: Express) {
         .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))
         .where(and(eq(venues.createdBy, userId), ne(venueOpenSlots.status, "withdrawn")))
         .orderBy(asc(venueOpenSlots.startsOn));
-      res.json(rows.map(({ slot, venueName, venueSlug }) => ({ ...slot, venueName, venueSlug })));
+      const booked = await bookedBySlot(rows.map(({ slot }) => slot.id), cityNow().day);
+      res.json(rows.map(({ slot, venueName, venueSlug }) => ({ ...slot, venueName, venueSlug, booked: booked.get(slot.id) ?? {} })));
     } catch (error) {
       console.error("Error loading own open slots:", error);
       res.status(500).json({ message: "Failed to load your open slots" });
@@ -210,25 +214,13 @@ export function registerProfileAndSlotRoutes(app: Express) {
       if (venue.createdBy !== userId && !(await isAdmin(userId))) {
         return res.status(403).json({ message: "Only the venue can open a slot here" });
       }
+      // Always a new row: POST never takes an id, so it can't replace a slot (Tim, 9 Dec).
       const [slot] = await db
         .insert(venueOpenSlots)
         .values({
           venueId: venue.id,
           createdBy: userId,
-          title: input.title,
-          weekdays: input.weekdays,
-          startTime: input.startTime,
-          endTime: input.endTime,
-          spots: input.spots,
-          pricePerPerson: input.pricePerPerson == null ? null : String(input.pricePerPerson),
-          currency: input.currency,
-          openTo: input.openTo,
-          startsOn: input.startsOn,
-          repeatWeeks: input.repeatWeeks,
-          status: input.status,
-          kind: input.kind,
-          priceUnit: input.priceUnit,
-          priceNote: input.priceNote,
+          ...slotColumns(input, venue.addonCatalog),
           confirmedAt: new Date(),
         })
         .returning();
@@ -270,28 +262,17 @@ export function registerProfileAndSlotRoutes(app: Express) {
       const slot = await ownSlot(req, res);
       if (!slot) return;
       // The venue stays the slot's venue: a slot is never moved to another venue.
-      const parsed = openSlotInputSchema.safeParse({ ...(req.body ?? {}), venueId: slot.venueId });
+      // What the body leaves out keeps its value (a drag sends only the time).
+      const parsed = openSlotInputSchema.safeParse({ ...slotAsInput(slot), ...(req.body ?? {}), venueId: slot.venueId });
       if (!parsed.success) {
         return res.status(400).json({ message: parsed.error.issues[0]?.message || "Check the slot details" });
       }
       const input = parsed.data;
+      const [venue] = await db.select({ addonCatalog: venues.addonCatalog }).from(venues).where(eq(venues.id, slot.venueId)).limit(1);
       const [updated] = await db
         .update(venueOpenSlots)
         .set({
-          title: input.title,
-          weekdays: input.weekdays,
-          startTime: input.startTime,
-          endTime: input.endTime,
-          spots: input.spots,
-          pricePerPerson: input.pricePerPerson == null ? null : String(input.pricePerPerson),
-          currency: input.currency,
-          openTo: input.openTo,
-          startsOn: input.startsOn,
-          repeatWeeks: input.repeatWeeks,
-          status: input.status,
-          kind: input.kind,
-          priceUnit: input.priceUnit,
-          priceNote: input.priceNote,
+          ...slotColumns(input, venue?.addonCatalog, (slot.addons ?? []) as any),
           confirmedAt: new Date(),
           updatedAt: new Date(),
         })
@@ -395,6 +376,9 @@ export function registerProfileAndSlotRoutes(app: Express) {
       res.status(500).json({ message: "Failed to update that slot" });
     }
   });
+
+  // Bookable times and the spots held on them (La Huella, 10 Dec).
+  registerSlotBookingRoutes(app);
 
   // ── Communities ───────────────────────────────────────────────────────────
 

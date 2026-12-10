@@ -2743,6 +2743,8 @@ export class DatabaseStorage implements IStorage {
       .set({ 
         approved: true, 
         status: 'approved', 
+        // Approving a removed (archived) venue brings it back.
+        archivedAt: null,
         reviewedBy,
         reviewedAt: new Date(),
         reviewNotes: reviewNotes || null,
@@ -2759,6 +2761,8 @@ export class DatabaseStorage implements IStorage {
       .set({
         approved: false,
         status: 'rejected',
+        // A review decision brings a removed (archived) venue back into the lists.
+        archivedAt: null,
         reviewedBy,
         reviewedAt: new Date(),
         reviewNotes: reviewNotes || null,

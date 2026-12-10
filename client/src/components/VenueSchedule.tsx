@@ -48,7 +48,19 @@ import {
  * separate object). A full day blocked is a blocked availability period.
  */
 
-type VenueOption = { id: string; name: string; approved?: boolean | null; coverImageUrl?: string | null };
+type VenueOption = { id: string; name: string; approved?: boolean | null; status?: string | null; coverImageUrl?: string | null };
+
+/**
+ * The venue picker (Tim, 10 Dec): Events only shows slots of approved venues,
+ * and a slot saved on an owner's other, rejected venue showed only here. The
+ * Schedule opens on an approved venue and says so when one is not approved.
+ */
+function venueStatusNote(venue: VenueOption | undefined): string | null {
+  if (!venue || venue.approved) return null;
+  if (venue.status === "rejected") return "not approved";
+  if (venue.status === "draft") return "not sent for review";
+  return "waiting for approval";
+}
 type MySlot = OpenSlot & { venueName?: string; venueSlug?: string };
 type AvailabilityRow = {
   id: string;
@@ -147,7 +159,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const today = localToday();
-  const [venueId, setVenueId] = useState(venues[0]?.id || "");
+  const [venueId, setVenueId] = useState((venues.find((entry) => entry.approved) ?? venues[0])?.id || "");
   const [monday, setMonday] = useState(() => weekStart(today));
   // A phone opens on the list; the week grid is there one tap away.
   const [view, setView] = useState<"week" | "list">(() =>
@@ -457,6 +469,11 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
             coworking slot, day pass or ticket is the same thing here: a time, spots and a price. You choose the title.
             Fill in the planner, see the card on the right, and open it.
           </p>
+          {venueStatusNote(venue) && (
+            <p className="mt-2 rounded-xl bg-[#FFF1D6] px-3 py-2 text-sm font-semibold text-[#8A5A00]" data-testid="schedule-venue-status">
+              {venue?.name} is {venueStatusNote(venue)}. Its slots don't show in Events until it is approved.
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {venues.length > 1 && (
@@ -470,7 +487,10 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
               aria-label="Venue"
               data-testid="schedule-venue"
             >
-              {venues.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+              {venues.map((entry) => {
+                const note = venueStatusNote(entry);
+                return <option key={entry.id} value={entry.id}>{note ? `${entry.name} (${note})` : entry.name}</option>;
+              })}
             </select>
           )}
           <button

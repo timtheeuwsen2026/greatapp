@@ -1852,6 +1852,12 @@ export const venues = pgTable("venues", {
   reviewedAt: timestamp("reviewed_at"),
   reviewNotes: text("review_notes"),
   rejectionCount: integer("rejection_count").default(0),
+  /**
+   * Set when a venue is deleted while events, offers, slots or other records
+   * still point at it: it is then kept for those records but hidden from every
+   * public, owner and admin list (status "archived"). Never a rejection.
+   */
+  archivedAt: timestamp("archived_at"),
 
   // Stripe — for charging venue owners on Venue-Sponsored deals
   stripeCustomerId: varchar("stripe_customer_id"), // Stripe Customer ID for the venue owner

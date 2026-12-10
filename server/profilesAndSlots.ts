@@ -15,6 +15,7 @@ import { localToday, openSlotInputSchema, slotIsCurrent, slotIsExpired } from "@
 import { usualTermLines, usualTermsInputSchema } from "@shared/venueUsualTerms";
 import { isBrandPromoter } from "@shared/partnerProfiles";
 import { isAuthenticated } from "./supabaseAuth";
+import { refuseSlotOnUnapprovedVenue } from "./venueSlotGate";
 
 /**
  * Venue open slots (board PF4) and the public community and brand profiles
@@ -198,6 +199,7 @@ export function registerProfileAndSlotRoutes(app: Express) {
 
   app.post("/api/venue-open-slots", isAuthenticated, async (req: any, res) => {
     try {
+      if (await refuseSlotOnUnapprovedVenue(req, res)) return;
       const userId = signedInId(req);
       if (!userId) return res.status(401).json({ message: "Unauthorized" });
       const parsed = openSlotInputSchema.safeParse(req.body ?? {});
@@ -267,6 +269,7 @@ export function registerProfileAndSlotRoutes(app: Express) {
   // another day or time. Saving counts as confirming it is still open.
   app.put("/api/venue-open-slots/:id", isAuthenticated, async (req: any, res) => {
     try {
+      if (await refuseSlotOnUnapprovedVenue(req, res)) return;
       const slot = await ownSlot(req, res);
       if (!slot) return;
       // The venue stays the slot's venue: a slot is never moved to another venue.

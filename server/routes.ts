@@ -23,7 +23,7 @@ import { suggestedCityForIp, visitorIp } from "./visitorCity";
 import { adminCityFrom, onlyCity } from "./adminCity";
 import { ALL_CITIES, cityOfEvent, countEventsByCity, inCity, normalizeCityName } from "@shared/cities";
 import { discountLinks, bookings, platformSettings, experiences, experienceMessages, experienceChatReads, users, participantProfiles, participantRoles, communityApplications, venues, serviceProviders, venueOffers, venueFlashDeals, reviews, creatorAttendanceMilestones, attendanceMilestoneUnlocks, creatorProfiles } from "@shared/schema";
-import { eq, and, or, desc, asc, inArray, gt, gte, sql, ilike, ne } from "drizzle-orm";
+import { eq, and, or, desc, asc, inArray, gt, gte, sql, ilike, ne, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { paymentService } from "./payments";
 import { initializeWebSocket, broadcastMVGUpdate, broadcastChatMessage } from "./websocket";
@@ -35,10 +35,12 @@ import { registerAppLinkRoutes } from "./appLinks";
 import { registerAccountDeletionRoutes } from "./accountDeletion";
 import { registerActivityFeedRoutes } from "./activityFeed";
 import { registerProfileAndSlotRoutes } from "./profilesAndSlots";
+import { removeVenue, venueRemovalMessage } from "./venueRemoval";
 import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { registerPushRoutes } from "./pushRoutes";
 import { BLOCKED_MESSAGE, blockedUserIds, isBlockedEitherWay, registerReportRoutes, withoutBlocked } from "./reportRoutes";
 import { registerSuspensionRoutes } from "./userSuspension";
+import { registerAdminProfileRoutes } from "./adminProfiles";
 import { rolesForUser } from "./accountRoles";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
 import { dealRooms, dealRoomMessages, dealRoomReads } from "@shared/schema";
@@ -2324,6 +2326,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerReportRoutes(app, checkIsAdmin);
   // Reports > Suspend user (Tim, 2 Dec).
   registerSuspensionRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
+  registerAdminProfileRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
 
   app.get('/email-assets/email_logo.png', (_req, res) => {
     const sourceLogoPath = path.resolve(process.cwd(), 'client', 'public', 'assets', 'email_logo.png');
@@ -11262,7 +11265,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: "Unauthorized" });
       }
 
-      const venues = await storage.getVenuesByCreator(userId);
+      // A removed (archived) venue is kept only for its records.
+      const venues = (await storage.getVenuesByCreator(userId)).filter((venue) => !venue.archivedAt);
       res.json(stripVenuePricingAll(venues));
     } catch (error) {
       console.error("Error fetching user venues:", error);
@@ -11295,7 +11299,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: "Unauthorized" });
       }
 
-      const venues = await storage.getVenuesByCreator(userId);
+      const venues = (await storage.getVenuesByCreator(userId)).filter((venue) => !venue.archivedAt);
       res.json(stripVenuePricingAll(venues));
     } catch (error) {
       console.error("Error fetching my venues:", error);
@@ -11995,8 +11999,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Only the venue owner or admin can delete this venue" });
       }
 
-      await storage.rejectVenue(req.params.id);
-      res.json({ message: "Venue deleted" });
+      // Delete means delete: never a rejection (that made every deleted venue
+      // a rejected one that could not be removed). Archived when records
+      // still point at it.
+      const removal = await removeVenue(req.params.id);
+      res.json({ message: venueRemovalMessage(removal), ...removal });
     } catch (error) {
       console.error("Error deleting venue:", error);
       res.status(500).json({ message: "Failed to delete venue" });
@@ -17656,6 +17663,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const venueFilters: any[] = [];
       if (venueCityFilter) venueFilters.push(venueCityFilter);
       if (venueStatus !== "all") venueFilters.push(eq(venues.status, venueStatus as any));
+      // Removed venues kept for their records show only under "Archived".
+      if (venueStatus !== "archived") venueFilters.push(isNull(venues.archivedAt));
       if (venueSearch) venueFilters.push(or(
         ilike(venues.name, `%${venueSearch}%`),
         ilike(venues.location, `%${venueSearch}%`),
@@ -17685,6 +17694,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           approved: statusCounts.approved || 0,
           pending: statusCounts.pending || 0,
           rejected: statusCounts.rejected || 0,
+          archived: statusCounts.archived || 0,
         },
       });
     } catch (error) {
@@ -17698,8 +17708,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!await checkIsAdmin(req)) {
         return res.status(403).json({ message: "Admin access required" });
       }
-      await storage.deleteVenue(req.params.id);
-      res.json({ message: "Venue deleted successfully" });
+      const venue = await storage.getVenue(req.params.id);
+      if (!venue) return res.status(404).json({ message: "Venue not found" });
+      // A plain delete failed on every venue an event, offer or slot points at.
+      const removal = await removeVenue(req.params.id);
+      res.json({ message: venueRemovalMessage(removal), ...removal });
     } catch (error) {
       console.error("Error deleting venue:", error);
       res.status(500).json({ message: "Failed to delete venue" });
@@ -17953,6 +17966,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Admin access required" });
       }
       const { status, reviewNotes } = req.body;
+      const adminId = req.user?.claims?.sub || req.user?.id;
+      // Anything but approve used to reject the venue. Delete removes it.
+      if (status !== 'approved' && status !== 'rejected') {
+        return res.status(400).json({ message: "Choose approve or reject. Delete removes a venue." });
+      }
       if (status === 'approved') {
         // An admin can approve a draft the owner could not get submitted, but
         // only one that is actually finished.
@@ -17963,11 +17981,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
             return res.status(400).json({ message: `This draft is not finished yet: ${problems.join(' ')}`, errors: problems });
           }
         }
-        const venue = await storage.approveVenue(req.params.id);
+        const venue = await storage.approveVenue(req.params.id, adminId as string, reviewNotes);
         res.json(stripVenuePricing(venue));
       } else {
-        await storage.rejectVenue(req.params.id);
-        res.json({ message: "Venue rejected and removed" });
+        const venue = await storage.rejectVenue(req.params.id, adminId as string, reviewNotes);
+        res.json({ message: "Venue rejected", venue: stripVenuePricing(venue) });
       }
     } catch (error) {
       console.error("Error updating venue status:", error);

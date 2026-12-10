@@ -192,6 +192,9 @@ export default function Experiences() {
   const { data: openSlots = [] } = useQuery<ListedOpenSlot[]>({
     queryKey: ["/api/venue-open-slots"],
     retry: false,
+    // Read again when Events opens after a minute: a slot that went live (its
+    // venue approved) while the app was open stayed hidden until a reload.
+    staleTime: 60 * 1000,
   });
   const { isGoing } = useMyBookings();
   const searching = searchQuery.trim().length > 0;

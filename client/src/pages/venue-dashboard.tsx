@@ -1610,6 +1610,7 @@ function VenueDashboardContent() {
                   id: venue.id,
                   name: venue.name,
                   approved: venue.approved,
+                  status: venue.status ?? null,
                   coverImageUrl: venue.coverImageUrl ?? null,
                 }))}
               />

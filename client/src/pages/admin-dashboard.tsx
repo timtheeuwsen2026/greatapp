@@ -57,6 +57,7 @@ import AdminDrafts from "@/components/AdminDrafts";
 import AdminStarterIdeas from "@/components/AdminStarterIdeas";
 import AdminPushNotifications from "@/components/AdminPushNotifications";
 import AdminReports from "@/components/AdminReports";
+import AdminProfiles from "@/components/AdminProfiles";
 import AdminPaymentDifferences from "@/components/AdminPaymentDifferences";
 import AdminPayoutOverview from "@/components/AdminPayoutOverview";
 import { CityMenu } from "@/components/CityMenu";
@@ -572,7 +573,8 @@ export default function AdminDashboard() {
   // Delete Venue
   const deleteVenue = useMutation({
     mutationFn: async ({ id, slug }: { id: string; slug?: string }) => {
-      return await apiRequest("DELETE", `/api/admin/venues/${id}`);
+      const response = await apiRequest("DELETE", `/api/admin/venues/${id}`);
+      return await response.json().catch(() => ({}));
     },
     onSuccess: async (_data, variables) => {
       // Comprehensive cache invalidation for venue deletion
@@ -597,14 +599,14 @@ export default function AdminDashboard() {
       await Promise.all(invalidationPromises);
       
       toast({
-        title: "Venue Deleted",
-        description: "Venue has been permanently deleted.",
+        title: (_data as any)?.outcome === "archived" ? "Venue removed" : "Venue deleted",
+        description: (_data as any)?.message || "The venue is deleted.",
       });
     },
     onError: (error) => {
       toast({
         title: "Delete Failed",
-        description: "Failed to delete venue.",
+        description: readableError(error, "Failed to delete venue."),
         variant: "destructive",
       });
     },
@@ -677,6 +679,7 @@ export default function AdminDashboard() {
       case "draft":
         return <Badge className="bg-gray-100 text-gray-800" data-testid="badge-draft"><Clock className="w-3 h-3 mr-1" />Draft</Badge>;
       case "cancelled":
+      case "archived":
         return <Badge className="bg-gray-100 text-gray-700" data-testid="badge-archived"><Archive className="w-3 h-3 mr-1" />Archived</Badge>;
       default:
         return <Badge variant="secondary">{status}</Badge>;
@@ -827,6 +830,7 @@ export default function AdminDashboard() {
             <TabsTrigger value="users">Users / Participants</TabsTrigger>
             <TabsTrigger value="creator-approvals">Creator Approvals</TabsTrigger>
             <TabsTrigger value="venues">Venues</TabsTrigger>
+            <TabsTrigger value="profiles" data-testid="tab-admin-profiles">Communities</TabsTrigger>
             <TabsTrigger value="drafts" data-testid="tab-admin-drafts">Drafts</TabsTrigger>
             <TabsTrigger value="starter-ideas" data-testid="tab-admin-starter-ideas">Starter ideas</TabsTrigger>
             <TabsTrigger value="payments" data-testid="tab-admin-payments">Payments</TabsTrigger>
@@ -1806,6 +1810,10 @@ export default function AdminDashboard() {
           {/* Venues already had a review queue. Creators had none, which is
               why choosing the Creator role was enough to reach the deal
               tooling. */}
+          <TabsContent value="profiles" className="space-y-6">
+            <AdminProfiles />
+          </TabsContent>
+
           <TabsContent value="creator-approvals" className="space-y-6">
             <AdminCreatorApprovals />
           </TabsContent>
@@ -1832,6 +1840,7 @@ export default function AdminDashboard() {
                   <option value="pending">Pending review</option>
                   <option value="approved">Approved</option>
                   <option value="rejected">Rejected</option>
+                  <option value="archived">Removed (archived)</option>
                 </select>
               </div>
             </div>
@@ -1940,9 +1949,10 @@ export default function AdminDashboard() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex gap-2 justify-end">
-                              {/* A draft can be approved too: venues that could not get
-                                  their own submit through are finished here. */}
-                              {(venue.status === 'pending' || venue.status === 'draft') && (
+                              {/* Any venue that is not approved can be approved here: a
+                                  draft the owner could not submit, a rejected one, or a
+                                  removed (archived) one, which comes back. */}
+                              {venue.status !== 'approved' && (
                                 <>
                                   <Button
                                     size="sm"
@@ -1957,26 +1967,31 @@ export default function AdminDashboard() {
                                     data-testid={`button-approve-${venue.id}`}
                                   >
                                     <CheckCircle className="w-4 h-4 mr-1" />
-                                    {venue.status === 'draft' ? 'Approve draft' : 'Approve'}
+                                    {venue.status === 'draft' ? 'Approve draft' : venue.status === 'archived' ? 'Restore' : 'Approve'}
                                   </Button>
-                                  {venue.status === 'pending' && (
+                                </>
+                              )}
+                              {(venue.status === 'pending' || venue.status === 'approved') && (
                                   <Button
                                     size="sm"
                                     variant="destructive"
-                                    onClick={() => updateVenueStatus.mutate({ 
-                                      id: venue.id, 
-                                      status: 'rejected', 
-                                      notes: '',
-                                      slug: venue.slug
-                                    })}
+                                    onClick={() => {
+                                      // Reject is a review with notes; the owner reads them.
+                                      const notes = window.prompt(`Why is "${venue.name}" not approved? The owner sees this note.`, "");
+                                      if (notes === null || notes === undefined) return;
+                                      updateVenueStatus.mutate({
+                                        id: venue.id,
+                                        status: 'rejected',
+                                        notes: notes.trim(),
+                                        slug: venue.slug
+                                      });
+                                    }}
                                     disabled={updateVenueStatus.isPending}
                                     data-testid={`button-reject-${venue.id}`}
                                   >
                                     <XCircle className="w-4 h-4 mr-1" />
                                     Reject
                                   </Button>
-                                  )}
-                                </>
                               )}
                               {venue.status === 'approved' && venue.slug && (
                                 <Button
@@ -2001,7 +2016,7 @@ export default function AdminDashboard() {
                                 size="sm"
                                 variant="destructive"
                                 onClick={() => {
-                                  if (confirm(`Are you sure you want to delete "${venue.name}"? This action cannot be undone.`)) {
+                                  if (confirm(`Delete "${venue.name}"? It is removed for good. If events, offers or slots still use it, it is archived instead and no longer shows anywhere.`)) {
                                     deleteVenue.mutate({ id: venue.id, slug: venue.slug });
                                   }
                                 }}

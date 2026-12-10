@@ -295,6 +295,28 @@ describe('Admin Venue Table', () => {
     expect(screen.getByTestId('button-delete-venue-3')).toBeInTheDocument();
   });
 
+  // Tim, 10 Dec: a rejected venue could not be approved again, and Reject
+  // sent no notes.
+  it('approves a rejected venue too, and rejects a pending one with the notes typed', async () => {
+    const promptSpy = vi.spyOn(window, 'prompt').mockReturnValue('Duplicate of Bandido Cafe');
+    renderComponent();
+
+    const venuesTab = await screen.findByText('Venues');
+    fireEvent.mouseDown(venuesTab, { button: 0, ctrlKey: false });
+    await waitFor(() => expect(screen.getByText('Rejected Venue 1')).toBeTruthy());
+
+    expect(screen.getByTestId('button-approve-venue-3')).toBeTruthy();
+    expect(screen.queryByTestId('button-approve-venue-2')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('button-reject-venue-1'));
+    await waitFor(() => {
+      const patch = (global.fetch as any).mock.calls.find((call: any) => call[1]?.method === 'PATCH');
+      expect(patch[0]).toContain('/api/admin/venues/venue-1');
+      expect(JSON.parse(patch[1].body)).toEqual({ status: 'rejected', reviewNotes: 'Duplicate of Bandido Cafe' });
+    });
+    promptSpy.mockRestore();
+  });
+
   it('should confirm before deleting a venue', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
 

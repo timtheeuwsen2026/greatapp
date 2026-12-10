@@ -145,9 +145,10 @@ describe('an admin approving a venue', () => {
   it('approves a finished draft the owner could not submit', async () => {
     const { route, storage } = adminRoute(complete);
     const response = routeResponse();
-    await route({ params: { id: 'v1' }, body: { status: 'approved' } }, response);
+    await route({ params: { id: 'v1' }, body: { status: 'approved' }, user: { claims: { sub: 'admin-1' } } }, response);
     expect(response.statusCode).toBe(200);
-    expect(storage.approveVenue).toHaveBeenCalledWith('v1');
+    // Who approved it is recorded (it was left empty before).
+    expect(storage.approveVenue).toHaveBeenCalledWith('v1', 'admin-1', undefined);
   });
 
   it('will not approve an unfinished draft, and says what is missing', async () => {
@@ -164,5 +165,20 @@ describe('an admin approving a venue', () => {
     const response = routeResponse();
     await route({ params: { id: 'v1' }, body: { status: 'approved' } }, response);
     expect(storage.approveVenue).toHaveBeenCalled();
+  });
+
+  // Tim, 10 Dec: anything but "approved" used to reject the venue, without
+  // saying who or why.
+  it('rejects with the notes and the admin, and refuses anything else', async () => {
+    const { route, storage } = adminRoute({ ...draftVenue, status: 'pending' });
+    const rejected = routeResponse();
+    await route({ params: { id: 'v1' }, body: { status: 'rejected', reviewNotes: 'Duplicate' }, user: { claims: { sub: 'admin-1' } } }, rejected);
+    expect(rejected.statusCode).toBe(200);
+    expect(storage.rejectVenue).toHaveBeenCalledWith('v1', 'admin-1', 'Duplicate');
+
+    const other = routeResponse();
+    await route({ params: { id: 'v1' }, body: { status: 'deleted' }, user: { claims: { sub: 'admin-1' } } }, other);
+    expect(other.statusCode).toBe(400);
+    expect(storage.rejectVenue).toHaveBeenCalledTimes(1);
   });
 });

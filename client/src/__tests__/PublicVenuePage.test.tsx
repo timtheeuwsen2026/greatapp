@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import PublicVenuePage from '../pages/public-venue-page';
+import { formatSlotDay } from '@shared/venueOpenSlots';
 
 // Mock wouter
 vi.mock('wouter', () => ({
@@ -63,7 +64,8 @@ describe('PublicVenuePage', () => {
         queries: {
           retry: false,
           queryFn: async ({ queryKey }) => {
-            const url = queryKey[0] as string;
+            // String parts are the path, as in the app's own query function.
+            const url = queryKey.filter((part) => typeof part === 'string').join('/');
             const response = await fetch(url);
             if (!response.ok) {
               throw new Error('Network response was not ok');
@@ -319,6 +321,20 @@ describe('PublicVenuePage', () => {
       if (url.includes('/api/v/test-venue-slug')) {
         return Promise.resolve({ ok: true, json: async () => mockVenue, status: 200 });
       }
+      // The sheet's days and times (La Huella, 10 Dec), with the asked-for day among them.
+      if (url.includes('/api/venue-open-slots/slot-1/times')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            slotId: 'slot-1',
+            days: [localDay(1), localDay(10)].map((entry) => ({
+              day: entry,
+              times: [{ start: '12:00', end: '13:00', spots: 4, booked: 0, left: 4, full: false }],
+            })),
+          }),
+        });
+      }
       if (url.includes('/api/venue-open-slots')) {
         return Promise.resolve({ ok: true, json: async () => [slot], status: 200 });
       }
@@ -330,7 +346,9 @@ describe('PublicVenuePage', () => {
       renderComponent();
 
       await screen.findByTestId('slot-book-sheet');
-      expect(screen.getByTestId(`slot-date-slot-1|${day}`).getAttribute('aria-pressed')).toBe('true');
+      // The calendar opens on that day, and its one time is picked.
+      expect(await screen.findByText(`Time on ${formatSlotDay(day)}`)).toBeTruthy();
+      expect(screen.getByTestId('slot-time-12:00').getAttribute('aria-checked')).toBe('true');
     } finally {
       window.history.replaceState(null, '', '/');
     }

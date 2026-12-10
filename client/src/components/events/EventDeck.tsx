@@ -4,7 +4,7 @@ import { Check, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { eventCategoryLabel } from "@shared/eventCategories";
 import { formatSlotDay, formatSlotPriceWithUnit, formatSlotTime, type ListedOpenSlot } from "@shared/venueOpenSlots";
-import { coverOf, dayOf, eventHref, placeOf, priceLabel, priceOf, slotHref, spotsLeft, timeOf, toneOf } from "./eventBits";
+import { coverOf, dayOf, eventHref, placeOf, priceLabel, priceOf, slotBookLine, slotCover, slotHref, slotSpotsText, spotsLeft, timeOf, toneOf } from "./eventBits";
 import { IdeaCardFace, type IdeaForCard } from "./IdeaCard";
 
 /**
@@ -97,16 +97,17 @@ function EventCardFace({ event, going = false }: { event: any; going?: boolean }
 
 /**
  * A venue's open slot on one day (Tim, 7 Dec): the venue, the time, the spots
- * the venue opened and the price, with Book. Booking sends the venue a request;
- * nothing is charged until it says yes.
+ * and the price, with Book. The slot's own photo and line when the venue gave
+ * them (Tim, 10 Dec). Book on a free slot holds a spot; on a paid one it sends
+ * the venue a request, and nothing is charged until it says yes.
  */
 function SlotCardFace({ slot, day }: { slot: ListedOpenSlot; day: string }) {
-  const spots = Number(slot.spots) || 0;
   const venue = slot.venueName || "The venue";
+  const cover = slotCover(slot);
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-3xl border bg-white shadow-xl dark:bg-gray-900" data-testid="slot-card">
-      {slot.venueCover ? (
-        <img src={slot.venueCover} alt="" className="h-48 w-full shrink-0 object-cover" draggable={false} />
+      {cover ? (
+        <img src={cover} alt="" className="h-48 w-full shrink-0 object-cover" draggable={false} />
       ) : (
         <div className="h-48 w-full shrink-0 bg-amber-100 dark:bg-amber-950/40" aria-hidden="true" />
       )}
@@ -120,12 +121,12 @@ function SlotCardFace({ slot, day }: { slot: ListedOpenSlot; day: string }) {
           {[formatSlotDay(day), formatSlotTime(slot), slot.venueName].filter(Boolean).join(" · ")}
         </p>
         <p className="mt-2 line-clamp-2 text-sm text-gray-700 dark:text-gray-300">
-          Send a request and {slot.venueName || "the venue"} confirms it in a chat. Nothing is charged now.
+          {slot.description || slotBookLine(slot)}
         </p>
         <div className="mt-auto flex items-center justify-between gap-3 pt-4">
           <span className="text-sm font-semibold text-gray-950 dark:text-white">
             {formatSlotPriceWithUnit(slot)}
-            <span className="font-normal text-gray-500">{` · ${spots} ${spots === 1 ? "spot" : "spots"}`}</span>
+            <span className="font-normal text-gray-500">{` · ${slotSpotsText(slot, day)}`}</span>
           </span>
           <Link
             href={slotHref(slot, day)}

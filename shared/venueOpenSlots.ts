@@ -13,9 +13,13 @@ import { z } from "zod";
  * A flash deal is not this: a flash deal is a lead with a date range and words
  * only. A slot has a time, spots and a price.
  *
- * Booking a slot sends a request to the venue in a deal room. Nothing is
- * charged and no spot is held until the venue says yes there, so the page
- * shows how many spots the venue opened, never "x left".
+ * A slot can be split into bookable times (La Huella, 10 Dec): a block of
+ * 17:00 to 22:00 with a length of 60 minutes is five times, each with its own
+ * spots. Without a length the whole block is one booking.
+ *
+ * Booking a free time holds a real spot (venue_slot_bookings). A paid or pay
+ * what you want slot still sends a request to the venue in a deal room until
+ * card payment for slots is built.
  */
 
 export const SLOT_WEEKDAYS = [
@@ -71,6 +75,29 @@ export type SlotPriceUnit = (typeof SLOT_PRICE_UNITS)[number]["id"];
  */
 export const SLOT_CONFIRM_DAYS = 30;
 
+/**
+ * The ticket type of a slot, as in the event builder (Tim, 10 Dec): Paid,
+ * Free or Pay what you want. The event builder's "combi" is not offered: a
+ * slot's extras come from the venue's own add-on catalog.
+ */
+export const SLOT_TICKET_TYPES = [
+  { id: "paid", label: "Paid" },
+  { id: "free", label: "Free" },
+  { id: "pwyw", label: "Pay what you want" },
+] as const;
+export type SlotTicketType = (typeof SLOT_TICKET_TYPES)[number]["id"];
+
+/** Bookable time lengths offered in the form, in minutes. */
+export const SLOT_LENGTH_PRESETS = [30, 60] as const;
+export const SLOT_MINUTES_MIN = 10;
+export const SLOT_MINUTES_MAX = 12 * 60;
+
+/** An optional extra from the venue's own add-on catalog, as the slot keeps it. */
+export type SlotAddon = { id: string; name: string; price: number; currency?: string | null };
+
+/** The one line on what people do: as long as the idea builder's. */
+export const SLOT_DESCRIPTION_MAX = 280;
+
 export const SLOT_STATUSES = ["published", "draft", "withdrawn"] as const;
 export type SlotStatus = (typeof SLOT_STATUSES)[number];
 
@@ -96,6 +123,18 @@ export type OpenSlot = {
   /** When the venue last confirmed the slot is still open (ISO). */
   confirmedAt?: string | Date | null;
   updatedAt?: string | Date | null;
+  /** Length of each bookable time in minutes. Null: the whole block is one booking. */
+  slotMinutes?: number | null;
+  /** One line on what people do. Shows on the card. */
+  description?: string | null;
+  /** The card photo. The card falls back to the venue photo. */
+  photoUrl?: string | null;
+  /** paid | free | pwyw. Old slots have paid; a paid slot with no price reads as free. */
+  ticketType?: string | null;
+  addons?: SlotAddon[] | null;
+  /** For a future booking-system sync (Aimharder, Momence, Mindbody). */
+  externalId?: string | null;
+  lastSyncedAt?: string | Date | null;
 };
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -133,14 +172,61 @@ export const openSlotInputSchema = z
     kind: z.enum(["slot", "hours"]).optional().default("slot"),
     priceUnit: z.enum(["hour", "person", "slot", "different"]).optional().default("person"),
     priceNote: z.string().trim().max(300).optional().nullable().transform((value) => (value ? value : null)),
+    slotMinutes: z
+      .union([
+        z.coerce
+          .number()
+          .int("Minutes is a whole number")
+          .min(SLOT_MINUTES_MIN, `Each time is at least ${SLOT_MINUTES_MIN} minutes`)
+          .max(SLOT_MINUTES_MAX, "Each time is at most 12 hours"),
+        z.null(),
+      ])
+      .optional()
+      .transform((value) => value ?? null),
+    description: z
+      .string()
+      .trim()
+      .max(SLOT_DESCRIPTION_MAX, `Keep the line under ${SLOT_DESCRIPTION_MAX} characters`)
+      .optional()
+      .nullable()
+      .transform((value) => (value ? value : null)),
+    photoUrl: z
+      .string()
+      .trim()
+      .max(2000)
+      .optional()
+      .nullable()
+      .transform((value) => (value ? value : null))
+      .refine((value) => !value || /^(https?:\/\/|\/)/.test(value), "Upload the photo again"),
+    /** Missing: worked out from the price (a price is Paid, none is Free). */
+    ticketType: z.enum(["paid", "free", "pwyw"]).optional(),
+    /** Ids from the venue's add-on catalog. The server takes name and price from the catalog. */
+    addonIds: z.array(z.string().min(1).max(100)).max(20).optional().default([]),
   })
-  .refine((input) => input.priceUnit !== "different" || !!input.priceNote, {
+  .refine((input) => input.ticketType !== "paid" || input.priceUnit === "different" || (input.pricePerPerson ?? 0) > 0, {
+    message: "Add a price, or pick Free",
+    path: ["pricePerPerson"],
+  })
+  .refine((input) => input.ticketType === "free" || input.priceUnit !== "different" || !!input.priceNote, {
     message: "Say in words what you ask for this slot",
     path: ["priceNote"],
   })
   .refine((input) => input.endTime > input.startTime, {
     message: "The end time has to be after the start time",
     path: ["endTime"],
+  })
+  .refine((input) => input.slotMinutes == null || input.endTime <= input.startTime
+    || input.slotMinutes <= clockMinutes(input.endTime) - clockMinutes(input.startTime), {
+    message: "Each time has to fit between from and to",
+    path: ["slotMinutes"],
+  })
+  .transform((input) => {
+    const ticketType: SlotTicketType = input.ticketType
+      ?? ((input.pricePerPerson ?? 0) > 0 || input.priceUnit === "different" ? "paid" : "free");
+    // Free has no price; a free slot is never "different" in words either.
+    return ticketType === "free"
+      ? { ...input, ticketType, pricePerPerson: null, priceUnit: input.priceUnit === "different" ? "person" as const : input.priceUnit, priceNote: null }
+      : { ...input, ticketType };
   });
 
 export type OpenSlotInput = z.infer<typeof openSlotInputSchema>;
@@ -255,6 +341,8 @@ export type ListedOpenSlot = OpenSlot & {
   venueCover?: string | null;
   venueLatitude?: number | string | null;
   venueLongitude?: number | string | null;
+  /** People booked per slotTimeKey (day|start), from today. */
+  booked?: Record<string, number> | null;
 };
 
 /** One day a live slot happens on. `key` is the Book a spot sheet's key. */
@@ -338,8 +426,10 @@ export function formatSlotPrice(price: number | string | null | undefined, curre
  * slot", the venue's own words for "different", or "Free".
  */
 export function formatSlotPriceWithUnit(
-  slot: Pick<OpenSlot, "pricePerPerson" | "currency"> & { priceUnit?: string | null; priceNote?: string | null },
+  slot: Pick<OpenSlot, "pricePerPerson" | "currency"> & { priceUnit?: string | null; priceNote?: string | null; ticketType?: string | null },
 ): string {
+  if (slot.ticketType === "free") return "Free";
+  if (slot.ticketType === "pwyw") return "Pay what you want";
   if (slot.priceUnit === "different") return (slot.priceNote || "").trim() || "Ask the venue";
   const price = formatSlotPrice(slot.pricePerPerson, slot.currency);
   if (price === "Free") return price;
@@ -459,17 +549,178 @@ export function collabLabels(slots: Array<Pick<OpenSlot, "openTo" | "status">>):
  * the day, the time, the people and the price without asking.
  */
 export function slotRequestMessage(
-  slot: Pick<OpenSlot, "title" | "startTime" | "endTime" | "pricePerPerson" | "currency" | "priceUnit" | "priceNote">,
+  slot: Pick<OpenSlot, "title" | "startTime" | "endTime" | "pricePerPerson" | "currency" | "priceUnit" | "priceNote" | "ticketType">,
   day: string,
   people: number,
   note?: string,
+  time?: { start: string; end: string } | null,
 ): string {
   const count = Math.max(1, Math.floor(Number(people) || 1));
   const price = formatSlotPriceWithUnit(slot);
+  const when = time ? `${time.start} to ${time.end}` : formatSlotTime(slot);
   const lines = [
-    `Booking request: ${slot.title.trim()} on ${formatSlotDay(day)}, ${formatSlotTime(slot)}.`,
+    `Booking request: ${slot.title.trim()} on ${formatSlotDay(day)}, ${when}.`,
     `${count} ${count === 1 ? "person" : "people"} · ${price === "Free" ? "free" : price}.`,
   ];
   if (note && note.trim()) lines.push(note.trim());
   return lines.join("\n");
+}
+
+// ── Bookable times (La Huella, 10 Dec) ──────────────────────────────────────
+
+export type SlotTime = { start: string; end: string };
+
+/**
+ * The times people book in a slot. With a length (slot_minutes) the block is
+ * cut into times of that length from its start: 17:00 to 22:00 by 60 minutes
+ * is 17:00, 18:00, 19:00, 20:00 and 21:00. A last piece shorter than the
+ * length is left out. Without a length the whole block is one time.
+ */
+export function slotTimes(slot: Pick<OpenSlot, "startTime" | "endTime"> & { slotMinutes?: number | null }): SlotTime[] {
+  const from = clockMinutes(slot.startTime);
+  const to = clockMinutes(slot.endTime);
+  if (!(to > from)) return [];
+  const length = Math.floor(Number(slot.slotMinutes) || 0);
+  if (length < SLOT_MINUTES_MIN) return [{ start: slot.startTime, end: slot.endTime }];
+  const out: SlotTime[] = [];
+  for (let start = from; start + length <= to && out.length < 200; start += length) {
+    out.push({ start: minutesClock(start), end: minutesClock(start + length) });
+  }
+  return out;
+}
+
+/** "Every 30 min", "Every hour", "Every 1 h 30 min"; null for one booking. */
+export function formatSlotLength(minutes: number | null | undefined): string | null {
+  const total = Math.floor(Number(minutes) || 0);
+  if (total < SLOT_MINUTES_MIN) return null;
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
+  if (!hours) return `Every ${rest} min`;
+  if (rest) return `Every ${hours} h ${rest} min`;
+  return hours === 1 ? "Every hour" : `Every ${hours} hours`;
+}
+
+/** The ticket type, with old slots read from their price. */
+export function slotTicketType(slot: Pick<OpenSlot, "pricePerPerson"> & { ticketType?: string | null; priceUnit?: string | null }): SlotTicketType {
+  if (slot.ticketType === "free" || slot.ticketType === "pwyw") return slot.ticketType;
+  if (slot.priceUnit === "different") return "paid";
+  return Number(slot.pricePerPerson ?? 0) > 0 ? "paid" : "free";
+}
+
+/** A free slot: booking a time holds a spot right away. */
+export function slotIsFree(slot: Pick<OpenSlot, "pricePerPerson"> & { ticketType?: string | null; priceUnit?: string | null }): boolean {
+  return slotTicketType(slot) === "free";
+}
+
+/** The key bookings are counted under: one day and one start time of a slot. */
+export function slotTimeKey(day: string, start: string): string {
+  return `${day}|${start}`;
+}
+
+export type SlotTimeSpots = SlotTime & { spots: number; booked: number; left: number; full: boolean };
+
+/** Each time of a slot on a day, with its own spots left. `booked` is people per slotTimeKey. */
+export function slotTimesWithSpots(
+  slot: Pick<OpenSlot, "startTime" | "endTime" | "spots"> & { slotMinutes?: number | null },
+  day: string,
+  booked: Record<string, number> = {},
+): SlotTimeSpots[] {
+  const spots = Math.max(0, Number(slot.spots) || 0);
+  return slotTimes(slot).map((time) => {
+    const taken = Math.max(0, Number(booked[slotTimeKey(day, time.start)]) || 0);
+    const left = Math.max(0, spots - taken);
+    return { ...time, spots, booked: taken, left, full: left <= 0 };
+  });
+}
+
+/** "3 left", "1 left", "Full". */
+export function formatSpotsLeft(left: number): string {
+  return left <= 0 ? "Full" : `${left} left`;
+}
+
+// ── Overlaps (Tim, 9 Dec: a new slot seemed to replace an old one) ──────────
+
+function timesOverlap(a: Pick<OpenSlot, "startTime" | "endTime">, b: Pick<OpenSlot, "startTime" | "endTime">): boolean {
+  return a.startTime < b.endTime && b.startTime < a.endTime;
+}
+
+export type SlotOverlap<S extends OpenSlot = OpenSlot> = { slot: S; day: string };
+
+/**
+ * Other slots of the same venue whose time overlaps the candidate's on a day
+ * both happen on. Withdrawn slots and `exceptId` (the slot being edited) are
+ * left out. Each overlapping slot is listed once, with the first such day.
+ */
+export function overlappingSlots<S extends OpenSlot>(
+  candidate: Pick<OpenSlot, "venueId" | "weekdays" | "startsOn" | "repeatWeeks" | "startTime" | "endTime">,
+  slots: S[],
+  exceptId?: string | null,
+): SlotOverlap<S>[] {
+  const span = Math.max(1, Number(candidate.repeatWeeks) || 1) * 7;
+  const days = new Set(slotOccurrences(candidate, candidate.startsOn, span));
+  if (!days.size) return [];
+  const out: SlotOverlap<S>[] = [];
+  for (const slot of Array.isArray(slots) ? slots : []) {
+    if (!slot || slot.id === exceptId || slot.status === "withdrawn" || slot.venueId !== candidate.venueId) continue;
+    if (!timesOverlap(candidate, slot)) continue;
+    const shared = slotOccurrences(slot, candidate.startsOn, span).find((day) => days.has(day));
+    if (shared) out.push({ slot, day: shared });
+  }
+  return out.sort((a, b) => (a.day === b.day ? a.slot.startTime.localeCompare(b.slot.startTime) : a.day.localeCompare(b.day)));
+}
+
+/**
+ * Lanes for the blocks of one day in the week planner, so blocks that overlap
+ * sit side by side instead of one covering the other. Per key: its lane and
+ * the number of lanes in its group of overlapping blocks.
+ */
+export function dayLanes(blocks: Array<{ key: string; startTime: string; endTime: string }>): Record<string, { lane: number; lanes: number }> {
+  const sorted = blocks.slice().sort((a, b) => a.startTime.localeCompare(b.startTime) || b.endTime.localeCompare(a.endTime));
+  const out: Record<string, { lane: number; lanes: number }> = {};
+  let group: Array<{ key: string; lane: number }> = [];
+  let laneEnds: string[] = [];
+  let groupEnd = "";
+  const close = () => {
+    for (const entry of group) out[entry.key] = { lane: entry.lane, lanes: Math.max(1, laneEnds.length) };
+    group = [];
+    laneEnds = [];
+  };
+  for (const block of sorted) {
+    if (group.length && block.startTime >= groupEnd) close();
+    let lane = laneEnds.findIndex((end) => end <= block.startTime);
+    if (lane < 0) {
+      lane = laneEnds.length;
+      laneEnds.push(block.endTime);
+    } else {
+      laneEnds[lane] = block.endTime;
+    }
+    group.push({ key: block.key, lane });
+    groupEnd = group.length === 1 || block.endTime > groupEnd ? block.endTime : groupEnd;
+  }
+  close();
+  return out;
+}
+
+/**
+ * The first start time on a day, from `preferred`, where a block of `length`
+ * minutes overlaps none of the given slots: a new slot does not land on top of
+ * one that is already there. Null when the day has no room before `latestEnd`.
+ */
+export function firstFreeStart(
+  daySlots: Array<Pick<OpenSlot, "startTime" | "endTime">>,
+  preferred: string,
+  length: number,
+  latestEnd = "23:00",
+): string | null {
+  let start = clockMinutes(preferred);
+  const last = clockMinutes(latestEnd);
+  const sorted = daySlots.slice().sort((a, b) => a.startTime.localeCompare(b.startTime));
+  for (let guard = 0; guard < 100; guard += 1) {
+    if (start + length > last) return null;
+    const candidate = { startTime: minutesClock(start), endTime: minutesClock(start + length) };
+    const hit = sorted.find((slot) => timesOverlap(candidate, slot));
+    if (!hit) return candidate.startTime;
+    start = clockMinutes(hit.endTime);
+  }
+  return null;
 }

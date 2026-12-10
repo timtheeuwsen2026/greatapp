@@ -21,6 +21,7 @@ import {
   smallButton,
 } from "@/components/profiles/ProfileBits";
 import { SlotBookSheet } from "@/components/profiles/SlotBookSheet";
+import { slotSpotsText } from "@/components/events/eventBits";
 import { useOpenDealRoom } from "@/components/profiles/partnerActions";
 import {
   collabLabels,
@@ -31,6 +32,7 @@ import {
   slotOccurrences,
   upcomingSlotDates,
   weekStrip,
+  type ListedOpenSlot,
   type OpenSlot,
   type SlotDate,
 } from "@shared/venueOpenSlots";
@@ -263,7 +265,7 @@ export default function PublicVenuePage() {
                   key={key}
                   testId={`book-row-${key}`}
                   title={`${formatSlotDay(entry.day)} · ${formatSlotTime(entry.slot)}`}
-                  sub={`${entry.slot.title} · ${entry.slot.spots} ${entry.slot.spots === 1 ? "spot" : "spots"}`}
+                  sub={`${entry.slot.title} · ${slotSpotsText(entry.slot as ListedOpenSlot, entry.day)}`}
                   price={formatSlotPriceWithUnit(entry.slot)}
                   action={
                     <button type="button" className={smallButton} onClick={() => book(key)}>

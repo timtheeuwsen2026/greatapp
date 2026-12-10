@@ -8,6 +8,7 @@ import { formatEventWhen } from "@shared/eventTime";
 import { eventCategoryLabel } from "@shared/eventCategories";
 import { isConceptDraft } from "@shared/conceptIdea";
 import { isBookingStanding, participantStatus } from "@shared/participantStatus";
+import { MySlotBookings } from "@/components/events/MySlotBookings";
 
 /** The start flow that already works in the app (Create experience). */
 const START_HREF = "/create-experience";
@@ -198,6 +199,9 @@ export default function PlanPage() {
                 );
               })}
             </Section>
+
+            {/* Times booked on venues' open slots (La Huella, 10 Dec). */}
+            <MySlotBookings enabled={isAuthenticated} />
 
             {/* Swiped right on Events, Cards view. Only events still to come, not already booked. */}
             {(() => {

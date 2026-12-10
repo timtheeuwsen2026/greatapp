@@ -1,7 +1,15 @@
 import { Link } from "wouter";
 import { activityById, currentCategory, eventCategoryLabel, type EventCategoryId } from "@shared/eventCategories";
 import { eventStartsAt, eventTimeZone, formatInZone, parseClockTime } from "@shared/eventTime";
-import { formatSlotPriceWithUnit, formatSlotTime, slotBookHref, type ListedOpenSlot } from "@shared/venueOpenSlots";
+import {
+  formatSlotPriceWithUnit,
+  formatSlotTime,
+  formatSpotsLeft,
+  slotBookHref,
+  slotIsFree,
+  slotTimesWithSpots,
+  type ListedOpenSlot,
+} from "@shared/venueOpenSlots";
 import { GoingBadge } from "./GoingBadge";
 
 /**
@@ -117,18 +125,45 @@ export function slotHref(slot: ListedOpenSlot, day: string): string {
   return slot.venueSlug ? slotBookHref(slot.venueSlug, slot.id, day) : "/venues";
 }
 
+/** The slot's own photo, else its venue's (Tim, 10 Dec). */
+export function slotCover(slot: ListedOpenSlot): string | null {
+  return slot.photoUrl || slot.venueCover || null;
+}
+
+/**
+ * The spots part of a slot's card on a day. A free slot holds spots, so it
+ * says what is left ("3 left", "Full"); a slot cut into times says how many
+ * times there are. A paid slot is still a request: the spots it opened.
+ */
+export function slotSpotsText(slot: ListedOpenSlot, day: string): string {
+  const times = slotTimesWithSpots(slot, day, slot.booked || {});
+  if (times.length > 1) {
+    const open = times.filter((time) => !time.full).length;
+    return open === 0 && slotIsFree(slot) ? "Full" : `${times.length} times`;
+  }
+  const spots = Number(slot.spots) || 0;
+  if (slotIsFree(slot) && times[0]) return formatSpotsLeft(times[0].left);
+  return `${spots} ${spots === 1 ? "spot" : "spots"}`;
+}
+
+/** What Book does, in a line, when the venue wrote no line of its own. */
+export function slotBookLine(slot: ListedOpenSlot): string {
+  if (slotIsFree(slot)) return "Pick a time and your spot is held.";
+  return `Send a request and ${slot.venueName || "the venue"} confirms it in a chat. Nothing is charged now.`;
+}
+
 /**
  * A venue's open slot on one day, as a row among the events of that day
  * (Tim, 7 Dec): the venue, the time, the spots it opened, the price and Book.
  */
 export function SlotRow({ slot, day }: { slot: ListedOpenSlot; day: string }) {
   const href = slotHref(slot, day);
-  const spots = Number(slot.spots) || 0;
+  const cover = slotCover(slot);
   return (
     <li className="flex items-center gap-3 rounded-2xl border bg-white p-3 dark:bg-gray-900" data-testid={`slot-row-${slot.id}-${day}`}>
       <Link href={href} className="flex min-w-0 flex-1 items-center gap-3">
-        {slot.venueCover ? (
-          <img src={slot.venueCover} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" loading="lazy" />
+        {cover ? (
+          <img src={cover} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" loading="lazy" />
         ) : (
           <span className="h-16 w-16 shrink-0 rounded-xl bg-amber-100 dark:bg-amber-950/40" aria-hidden="true" />
         )}
@@ -137,8 +172,9 @@ export function SlotRow({ slot, day }: { slot: ListedOpenSlot; day: string }) {
             Open slot{slot.venueName ? ` · ${slot.venueName}` : ""}
           </span>
           <span className="block truncate font-bold text-gray-950 dark:text-white">{slot.title}</span>
+          {slot.description && <span className="block truncate text-sm text-gray-700 dark:text-gray-300">{slot.description}</span>}
           <span className="block truncate text-sm text-gray-500">
-            {[formatSlotTime(slot), slot.venueName, `${spots} ${spots === 1 ? "spot" : "spots"}`].filter(Boolean).join(" · ")}
+            {[formatSlotTime(slot), slot.venueName, slotSpotsText(slot, day)].filter(Boolean).join(" · ")}
           </span>
         </span>
       </Link>

@@ -1,35 +1,53 @@
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, ImageIcon, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { apiRequest, readableError } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { VenueIcalSync } from "@/components/VenueIcalSync";
 import { VenueUsualTerms } from "@/components/VenueUsualTerms";
+import DayPickerField from "@/components/CreateFlow/DayPickerField";
+import { AddPhotoSlot } from "@/components/events/IdeaCard";
+import { PhotoPreview, SharedPhotoUpload } from "@/components/SharedPhotoUpload";
 import type { VenueEventSales } from "@shared/venueSales";
+import { slotPayout } from "@shared/slotPayout";
 import {
+  SLOT_DESCRIPTION_MAX,
+  SLOT_LENGTH_PRESETS,
   SLOT_PRICE_UNITS,
   SLOT_REPEAT_OPTIONS,
+  SLOT_TICKET_TYPES,
   addDays,
   clockMinutes,
+  dayLanes,
+  firstFreeStart,
   formatRepeat,
   formatSlotDay,
   formatSlotDays,
+  formatSlotLength,
+  formatSlotPrice,
   formatSlotPriceWithUnit,
   formatWeekRange,
   localToday,
   minutesClock,
   nextOccurrences,
   openSlotInputSchema,
+  overlappingSlots,
   slotExpiresOn,
   slotIsExpired,
   slotIsSingleDate,
   slotLastUpdated,
+  slotOccurrences,
+  slotTicketType,
+  slotTimes,
   slotsInWeek,
   weekStart,
   weekdayOf,
   type OpenSlot,
+  type SlotOverlap,
+  type SlotTicketType,
 } from "@shared/venueOpenSlots";
 
 /**
@@ -37,11 +55,18 @@ import {
  *
  *   - drag on the grid to fill in a time, tap a block to edit it, drag a
  *     block to move it (a slot on one date only; a weekly slot is edited)
- *   - New slot: One slot, Several hours, or Full day blocked, with a name,
- *     date, from and to, spots and compensation (per hour, per person, per
- *     slot, or different in words), and the card it shows as with Book
+ *   - Open slot: One slot, Several hours, or Full day blocked, with a title,
+ *     a line on what people do, date, from and to, bookable times (one
+ *     booking, or every 30 min, hour or other length, each with its own
+ *     spots), ticket type (Paid, Free, Pay what you want), compensation
+ *     (per hour, per person, per slot, or different in words), add-ons from
+ *     the venue's catalog, and the card it shows as, with its photo
+ *   - A new slot is always a new row. A time that overlaps another slot asks
+ *     first (Keep both or Change the time), and overlapping blocks sit side
+ *     by side (Tim, 9 Dec)
  *   - Connect your calendar: the iCal import and export
- *   - All slots, events booked by organisers included
+ *   - All slots, events booked by organisers included, with what the venue
+ *     gets per booking and when it is paid out
  *   - Your usual terms (Slot 6)
  *
  * An open slot is the event card with Book in Events (point 26: not a
@@ -49,7 +74,9 @@ import {
  */
 
 type VenueOption = { id: string; name: string; approved?: boolean | null; coverImageUrl?: string | null };
-type MySlot = OpenSlot & { venueName?: string; venueSlug?: string };
+type MySlot = OpenSlot & { venueName?: string; venueSlug?: string; booked?: Record<string, number> | null };
+/** An item of the venue's own add-on catalog (venue profile, Add-ons). */
+type CatalogItem = { id: string; name: string; venuePrice: number; active?: boolean };
 type AvailabilityRow = {
   id: string;
   startDate: string;
@@ -73,6 +100,14 @@ type SlotForm = {
   priceUnit: string;
   priceNote: string;
   repeatWeeks: number;
+  /** One line on what people do. */
+  description: string;
+  photoUrl: string;
+  ticketType: SlotTicketType;
+  /** "whole": one booking for the whole time; else minutes per time ("custom" uses customMinutes). */
+  length: "whole" | "30" | "60" | "custom";
+  customMinutes: string;
+  addonIds: string[];
 };
 
 const START_HOUR = 7;
@@ -109,7 +144,43 @@ function emptyForm(date: string): SlotForm {
     priceUnit: "person",
     priceNote: "",
     repeatWeeks: 1,
+    description: "",
+    photoUrl: "",
+    ticketType: "paid",
+    length: "whole",
+    customMinutes: "45",
+    addonIds: [],
   };
+}
+
+/** Minutes per bookable time from the form, or null for one booking. */
+function formMinutes(form: SlotForm): number | null {
+  if (form.length === "whole") return null;
+  if (form.length === "custom") return Math.floor(Number(form.customMinutes) || 0) || null;
+  return Number(form.length);
+}
+
+function lengthOf(minutes: number | null | undefined): Pick<SlotForm, "length" | "customMinutes"> {
+  const value = Math.floor(Number(minutes) || 0);
+  if (!value) return { length: "whole", customMinutes: "45" };
+  if ((SLOT_LENGTH_PRESETS as readonly number[]).includes(value)) return { length: String(value) as "30" | "60", customMinutes: "45" };
+  return { length: "custom", customMinutes: String(value) };
+}
+
+/** Upload results can be site-relative; keep a full URL, as the idea builder does. */
+function absoluteUrl(url: string): string {
+  try {
+    return new URL(url, window.location.origin).href;
+  } catch {
+    return url;
+  }
+}
+
+/** People booked on a slot from today on, or on one day. */
+function bookedCount(slot: MySlot, day?: string): number {
+  return Object.entries(slot.booked || {})
+    .filter(([key]) => !day || key.startsWith(`${day}|`))
+    .reduce((total, [, people]) => total + (Number(people) || 0), 0);
 }
 
 function snap(minutes: number): number {
@@ -155,8 +226,11 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   const [form, setForm] = useState<SlotForm>(() => emptyForm(today));
   const [selection, setSelection] = useState<{ day: string; from: string; to: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // A new or moved time that overlaps another slot: the venue chooses (Tim, 9 Dec).
+  const [overlap, setOverlap] = useState<{ status: "published" | "draft"; list: SlotOverlap<MySlot>[] } | null>(null);
   const daysRef = useRef<HTMLDivElement | null>(null);
   const formRef = useRef<HTMLDivElement | null>(null);
+  const fromRef = useRef<HTMLInputElement | null>(null);
   // A finger scrolls the grid: on touch a tap opens a slot or edits a block,
   // and only a mouse or pen drags.
   const creating = useRef<{ day: string; start: number; touch: boolean; x: number; y: number } | null>(null);
@@ -175,6 +249,13 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
     enabled: !!venueId,
   });
   const availability = Array.isArray(availabilityData) ? availabilityData : [];
+  // Optional extras come from the venue's own add-on catalog (venue profile, Add-ons).
+  const { data: catalogData } = useQuery<CatalogItem[]>({
+    queryKey: [`/api/venues/${venueId}/addon-catalog`],
+    enabled: !!venueId,
+    retry: false,
+  });
+  const catalog = (Array.isArray(catalogData) ? catalogData : []).filter((item) => item && item.active !== false && Number(item.venuePrice) > 0);
   const { data: salesData } = useQuery<VenueEventSales[]>({ queryKey: ["/api/venue/sales"], retry: false });
   const sales = Array.isArray(salesData) ? salesData : [];
   const venueEvents = sales.filter((event) => event.timing !== "cancelled" && (venues.length === 1 || event.venueName === venue?.name));
@@ -193,10 +274,27 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   const editing = form.editingId ? slots.find((slot) => slot.id === form.editingId) ?? null : null;
   const repeatingEdit = !!editing && !slotIsSingleDate(editing);
 
-  const startNew = (day: string, from = form.from, to = form.to) => {
-    setForm((current) => ({ ...emptyForm(day), kind: current.kind === "blocked" ? "slot" : current.kind, from, to }));
-    setSelection({ day, from, to });
+  /**
+   * A new slot, never an edit: the form forgets any slot it showed. From the
+   * Open button (no times given) it starts at the first free time of that day
+   * from 17:00, so a new slot does not land exactly on top of one already there.
+   */
+  const startNew = (day: string, from?: string, to?: string) => {
+    let start = from ?? "17:00";
+    let end = to ?? "19:00";
+    if (from === undefined) {
+      const length = clockMinutes(end) - clockMinutes(start);
+      const daySlots = slots.filter((slot) => slot.status !== "withdrawn" && slotOccurrences(slot, day, 1).length > 0);
+      const free = firstFreeStart(daySlots, start, length);
+      if (free) {
+        start = free;
+        end = minutesClock(clockMinutes(free) + length);
+      }
+    }
+    setForm((current) => ({ ...emptyForm(day), kind: current.kind === "blocked" ? "slot" : current.kind, from: start, to: end }));
+    setSelection({ day, from: start, to: end });
     setProblem(null);
+    setOverlap(null);
   };
 
   const editSlot = (slot: MySlot, day: string) => {
@@ -212,9 +310,15 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
       priceUnit: slot.priceUnit || "person",
       priceNote: slot.priceNote || "",
       repeatWeeks: Number(slot.repeatWeeks) || 1,
+      description: slot.description || "",
+      photoUrl: slot.photoUrl || "",
+      ticketType: slotTicketType(slot),
+      ...lengthOf(slot.slotMinutes),
+      addonIds: (slot.addons || []).map((addon) => addon.id),
     });
     setSelection(null);
     setProblem(null);
+    setOverlap(null);
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
 
@@ -236,7 +340,45 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
       openTo: editing?.openTo ?? ["bookings", "group"],
       kind: slot.kind === "hours" ? "hours" : "slot",
       status,
+      ticketType: slot.ticketType,
+      slotMinutes: formMinutes(slot),
+      description: slot.description.trim() || null,
+      photoUrl: slot.photoUrl || null,
+      addonIds: slot.addonIds,
     };
+  };
+
+  /**
+   * Publish or save as draft. A time that overlaps another slot of this venue
+   * on the same day asks first: Keep both, or Change the time. An edit asks
+   * only when its day or time changed.
+   */
+  const submit = (status: "published" | "draft", keepBoth = false) => {
+    setProblem(null);
+    if (form.kind !== "blocked" && !keepBoth) {
+      const payload = slotPayload(form, status);
+      // Say what is missing first; the overlap question only for a slot that can be saved.
+      const checked = openSlotInputSchema.safeParse(payload);
+      if (!checked.success) {
+        setOverlap(null);
+        setProblem(checked.error.issues[0]?.message || "Check the slot details");
+        return;
+      }
+      const moved = !editing
+        || editing.startTime !== payload.startTime
+        || editing.endTime !== payload.endTime
+        || editing.startsOn !== payload.startsOn
+        || editing.weekdays.join() !== (payload.weekdays as string[]).join();
+      const list = moved && payload.startsOn && payload.startTime < payload.endTime
+        ? overlappingSlots({ ...payload, weekdays: payload.weekdays as string[], repeatWeeks: Number(payload.repeatWeeks) || 1 }, slots, form.editingId)
+        : [];
+      if (list.length) {
+        setOverlap({ status, list });
+        return;
+      }
+    }
+    setOverlap(null);
+    save.mutate(status);
   };
 
   const save = useMutation({
@@ -262,14 +404,16 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
     onSuccess: (_result, status) => {
       refresh();
       toast({
-        title: form.kind === "blocked" ? "Day blocked" : status === "published" ? (form.editingId ? "Slot saved" : "Slot opened") : "Draft saved",
+        title: form.kind === "blocked" ? "Day blocked" : status === "published" ? (form.editingId ? "Slot saved" : "Slot published") : "Draft saved",
         description: form.kind === "blocked"
           ? "Nobody can book on that day."
           : status === "published" ? "It shows in Events and on your venue page with a Book button." : "Open it when you're ready.",
       });
+      // The form is a new slot again: the next Publish is a new row, never this one.
       setForm(emptyForm(form.date));
       setSelection(null);
       setProblem(null);
+      setOverlap(null);
     },
     onError: (error) => setProblem(readableError(error, "Could not save that")),
   });
@@ -424,13 +568,17 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
 
   // ── What the form shows as ────────────────────────────────────────────────
 
-  const previewPrice = formatSlotPriceWithUnit({
+  const previewPrice = form.ticketType === "paid" && form.priceUnit !== "different" && !(Number(form.price) > 0) ? "Add a price" : formatSlotPriceWithUnit({
     pricePerPerson: form.price === "" ? null : form.price,
     currency: "EUR",
     priceUnit: form.priceUnit,
     priceNote: form.priceNote,
+    ticketType: form.ticketType,
   });
   const spotsCount = Number(form.spots) || 0;
+  const previewTimes = slotTimes({ startTime: form.from, endTime: form.to, slotMinutes: formMinutes(form) });
+  const previewPhoto = form.photoUrl || venue?.coverImageUrl || "";
+  const chosenAddons = catalog.filter((item) => form.addonIds.includes(item.id));
   const hours = Array.from({ length: END_HOUR - START_HOUR }, (_, index) => START_HOUR + index);
 
   const listRows = [
@@ -573,28 +721,40 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                                 )}
                               </div>
                             ))}
-                            {blocks.filter((block) => block.day === day).map((block) => {
-                              const isGhost = ghost?.key === block.key;
-                              const color = block.slot.status === "draft" ? COLORS.draft : slotIsExpired(block.slot) ? COLORS.full : COLORS.live;
-                              const selected = form.editingId === block.slot.id;
-                              return (
-                                <button
-                                  key={block.key}
-                                  type="button"
-                                  onPointerDown={onBlockDown(block.slot, day)}
-                                  onPointerMove={onBlockMove}
-                                  onPointerUp={onBlockUp}
-                                  className={`absolute inset-x-0.5 cursor-grab overflow-hidden rounded-lg px-1.5 py-1 text-left text-[11px] leading-tight ${color} ${selected ? "ring-2 ring-[#4326E6]" : ""} ${isGhost ? "opacity-40" : ""}`}
-                                  style={{ top: topFor(block.slot.startTime), height: heightFor(block.slot.startTime, block.slot.endTime) }}
-                                  data-testid="schedule-block"
-                                >
-                                  <div className="truncate font-extrabold">{block.slot.title}</div>
-                                  <div className="truncate font-semibold opacity-85">
-                                    {block.slot.startTime} · {block.slot.status === "draft" ? "draft" : `${block.slot.spots} spots`}
-                                  </div>
-                                </button>
-                              );
-                            })}
+                            {(() => {
+                              const dayBlocks = blocks.filter((block) => block.day === day);
+                              // Slots that overlap sit side by side: none hides another (Tim, 9 Dec).
+                              const lanes = dayLanes(dayBlocks.map((block) => ({ key: block.key, startTime: block.slot.startTime, endTime: block.slot.endTime })));
+                              return dayBlocks.map((block) => {
+                                const isGhost = ghost?.key === block.key;
+                                const color = block.slot.status === "draft" ? COLORS.draft : slotIsExpired(block.slot) ? COLORS.full : COLORS.live;
+                                const selected = form.editingId === block.slot.id;
+                                const { lane, lanes: count } = lanes[block.key] ?? { lane: 0, lanes: 1 };
+                                const booked = bookedCount(block.slot, day);
+                                return (
+                                  <button
+                                    key={block.key}
+                                    type="button"
+                                    onPointerDown={onBlockDown(block.slot, day)}
+                                    onPointerMove={onBlockMove}
+                                    onPointerUp={onBlockUp}
+                                    className={`absolute cursor-grab overflow-hidden rounded-lg px-1.5 py-1 text-left text-[11px] leading-tight ${color} ${selected ? "ring-2 ring-[#4326E6]" : ""} ${isGhost ? "opacity-40" : ""}`}
+                                    style={{
+                                      top: topFor(block.slot.startTime),
+                                      height: heightFor(block.slot.startTime, block.slot.endTime),
+                                      left: `calc(${(lane / count) * 100}% + 2px)`,
+                                      width: `calc(${100 / count}% - 4px)`,
+                                    }}
+                                    data-testid="schedule-block"
+                                  >
+                                    <div className="truncate font-extrabold">{block.slot.title}</div>
+                                    <div className="truncate font-semibold opacity-85">
+                                      {block.slot.startTime} · {block.slot.status === "draft" ? "draft" : booked > 0 ? `${booked} booked` : `${block.slot.spots} spots`}
+                                    </div>
+                                  </button>
+                                );
+                              });
+                            })()}
                             {eventBlocks.filter((entry) => entry.at.day === day).map(({ event, at }) => (
                               <div
                                 key={event.experienceId}
@@ -660,7 +820,9 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                           className={`flex w-full justify-between rounded-lg px-3 py-2 text-left text-xs ${block.slot.status === "draft" ? COLORS.draft : COLORS.live}`}
                         >
                           <span className="font-extrabold">{block.slot.startTime} to {block.slot.endTime} · {block.slot.title}</span>
-                          <span className="font-semibold">{block.slot.status === "draft" ? "Draft" : `${block.slot.spots} spots`}</span>
+                          <span className="font-semibold">
+                            {block.slot.status === "draft" ? "Draft" : bookedCount(block.slot, day) > 0 ? `${bookedCount(block.slot, day)} booked` : `${block.slot.spots} spots`}
+                          </span>
                         </button>
                       ))}
                       {events.map(({ event, at }) => (
@@ -685,16 +847,27 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
           </div>
         </div>
 
-        {/* ── New slot / edit ── */}
+        {/* ── Open slot / edit ── */}
         <div ref={formRef} className="min-w-0 flex-1 space-y-3 rounded-2xl border bg-white p-4 dark:bg-gray-900" data-testid="schedule-form">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-extrabold">{form.editingId ? "Edit slot" : "New slot"}</h3>
-            {form.editingId && (
-              <button type="button" onClick={() => setForm(emptyForm(form.date))} className="text-xs font-semibold text-gray-500 hover:text-primary">
-                New instead
+          <h3 className="text-base font-extrabold" data-testid="schedule-form-heading">{editing ? "Edit slot" : "Open slot"}</h3>
+
+          {/* Tapping a block opens it here to change it. Say so, and how to add a new one (Tim, 9 Dec). */}
+          {editing && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FFF1D6] px-3 py-2 text-xs text-[#8A5A00]" data-testid="slot-editing-note">
+              <span>
+                You are changing <b>{editing.title}</b>. Publish saves over it.
+                {bookedCount(editing) > 0 && ` ${bookedCount(editing)} ${bookedCount(editing) === 1 ? "person" : "people"} booked it: let them know if you change the time.`}
+              </span>
+              <button
+                type="button"
+                onClick={() => startNew(form.date < today ? today : form.date)}
+                className="rounded-full bg-white px-3 py-1 font-extrabold text-[#4326E6]"
+                data-testid="slot-new-instead"
+              >
+                Open a new slot instead
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {!form.editingId && (
             <div className="flex gap-1 rounded-xl bg-[#EEEBFF] p-1" role="radiogroup" aria-label="What is it">
@@ -719,7 +892,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
           </p>
 
           <div className="space-y-1">
-            <Label htmlFor="slot-title">{form.kind === "blocked" ? "Why (only you see this)" : "Name of the slot"}</Label>
+            <Label htmlFor="slot-title">{form.kind === "blocked" ? "Why (only you see this)" : "Title"}</Label>
             <Input
               id="slot-title"
               value={form.title}
@@ -729,43 +902,61 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
             />
           </div>
 
-          <div className={`grid gap-2 ${form.kind === "blocked" ? "grid-cols-1" : "grid-cols-3"}`}>
+          {form.kind !== "blocked" && (
             <div className="space-y-1">
-              <Label htmlFor="slot-date">Date</Label>
-              {repeatingEdit && editing ? (
-                <p className="flex h-10 items-center text-xs font-semibold text-gray-700" data-testid="slot-repeat-days">
-                  {formatSlotDays(editing.weekdays)}
-                </p>
-              ) : (
-                <Input
-                  id="slot-date"
-                  type="date"
-                  value={form.date}
-                  min={today}
-                  onChange={(event) => {
-                    const date = event.target.value;
-                    setForm((current) => ({ ...current, date }));
-                    if (date) {
-                      setMonday(weekStart(date));
-                      if (selection) setSelection({ ...selection, day: date });
-                    }
-                  }}
-                  data-testid="slot-date"
-                />
-              )}
+              <Label htmlFor="slot-description">
+                One line on what people do <span className="font-normal text-gray-500">(optional)</span>
+              </Label>
+              <Textarea
+                id="slot-description"
+                value={form.description}
+                maxLength={SLOT_DESCRIPTION_MAX + 20}
+                placeholder="Train the Hyrox stations with a coach"
+                onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))}
+                className="min-h-[64px]"
+                data-testid="slot-description"
+              />
             </div>
-            {form.kind !== "blocked" && (
-              <>
+          )}
+
+          <div className="space-y-1">
+            <Label>Date</Label>
+            {repeatingEdit && editing ? (
+              <p className="flex h-10 items-center text-xs font-semibold text-gray-700" data-testid="slot-repeat-days">
+                {formatSlotDays(editing.weekdays)}
+              </p>
+            ) : (
+              <DayPickerField
+                value={form.date}
+                min={today}
+                placeholder="Date"
+                onChange={(date) => {
+                  setForm((current) => ({ ...current, date }));
+                  if (date) {
+                    setMonday(weekStart(date));
+                    if (selection) setSelection({ ...selection, day: date });
+                  }
+                }}
+                data-testid="slot-date"
+              />
+            )}
+          </div>
+
+          {form.kind !== "blocked" && (
+            <>
+              <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <Label htmlFor="slot-from">From</Label>
                   <Input
                     id="slot-from"
+                    ref={fromRef}
                     type="time"
                     step={900}
                     value={form.from}
                     onChange={(event) => {
                       const from = event.target.value;
                       setForm((current) => ({ ...current, from }));
+                      setOverlap(null);
                       if (selection) setSelection({ ...selection, from });
                     }}
                     data-testid="slot-from"
@@ -781,20 +972,64 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                     onChange={(event) => {
                       const to = event.target.value;
                       setForm((current) => ({ ...current, to }));
+                      setOverlap(null);
                       if (selection) setSelection({ ...selection, to });
                     }}
                     data-testid="slot-to"
                   />
                 </div>
-              </>
-            )}
-          </div>
+              </div>
 
-          {form.kind !== "blocked" && (
-            <>
+              {/* La Huella, 10 Dec: a block cut into times people book one by one. */}
+              <div className="space-y-1">
+                <Label>Bookable times</Label>
+                <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Bookable times">
+                  {([
+                    { id: "whole", label: "One booking" },
+                    { id: "30", label: "Every 30 min" },
+                    { id: "60", label: "Every hour" },
+                    { id: "custom", label: "Other length" },
+                  ] as const).map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={form.length === option.id}
+                      onClick={() => setForm((current) => ({ ...current, length: option.id }))}
+                      className={`h-8 rounded-full px-3 text-xs font-extrabold ${form.length === option.id ? "bg-primary text-white" : "border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:text-white"}`}
+                      data-testid={`slot-length-${option.id}`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                  {form.length === "custom" && (
+                    <span className="flex items-center gap-1 text-xs text-gray-600">
+                      <Input
+                        type="number"
+                        min={10}
+                        step={5}
+                        value={form.customMinutes}
+                        onChange={(event) => setForm((current) => ({ ...current, customMinutes: event.target.value }))}
+                        className="h-8 w-20"
+                        aria-label="Minutes per time"
+                        data-testid="slot-length-minutes"
+                      />
+                      minutes
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs leading-relaxed text-gray-500" data-testid="slot-times-preview">
+                  {form.length === "whole"
+                    ? "People book the whole time, from start to end."
+                    : previewTimes.length
+                      ? `${previewTimes.length} ${previewTimes.length === 1 ? "time" : "times"}: ${previewTimes.slice(0, 4).map((time) => time.start).join(", ")}${previewTimes.length > 4 ? " …" : ""}. Each time has its own spots.`
+                      : "The length doesn't fit between from and to."}
+                </p>
+              </div>
+
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <Label htmlFor="slot-spots">Spots</Label>
+                  <Label htmlFor="slot-spots">{form.length === "whole" ? "Spots" : "Spots per time"}</Label>
                   <Input
                     id="slot-spots"
                     type="number"
@@ -820,79 +1055,211 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                 </div>
               </div>
 
+              {/* Ticket type, as in the event builder: Paid, Free or Pay what you want. */}
               <div className="space-y-1">
-                <Label htmlFor="slot-price">Compensation</Label>
-                <div className="flex flex-wrap items-center gap-2">
-                  {form.priceUnit !== "different" && (
-                    <div className="flex h-10 w-28 items-center rounded-md border border-input px-2">
-                      <span className="text-sm text-gray-500">€</span>
-                      <input
-                        id="slot-price"
-                        type="number"
-                        min={0}
-                        step="0.5"
-                        value={form.price}
-                        placeholder="0"
-                        onChange={(event) => setForm((current) => ({ ...current, price: event.target.value }))}
-                        className="w-full bg-transparent pl-1 text-sm outline-none"
-                        data-testid="slot-price"
-                      />
-                    </div>
-                  )}
-                  {SLOT_PRICE_UNITS.map((unit) => (
+                <Label>Ticket type</Label>
+                <div className="flex gap-1 rounded-xl bg-[#EEEBFF] p-1" role="radiogroup" aria-label="Ticket type">
+                  {SLOT_TICKET_TYPES.map((type) => (
                     <button
-                      key={unit.id}
+                      key={type.id}
                       type="button"
-                      onClick={() => setForm((current) => ({ ...current, priceUnit: unit.id }))}
-                      className={`h-8 rounded-full px-3 text-xs font-extrabold ${form.priceUnit === unit.id ? "bg-primary text-white" : "border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:text-white"}`}
-                      data-testid={`slot-unit-${unit.id}`}
+                      role="radio"
+                      aria-checked={form.ticketType === type.id}
+                      onClick={() => setForm((current) => ({ ...current, ticketType: type.id }))}
+                      className={`flex-1 rounded-[9px] px-1 py-2 text-center text-xs ${form.ticketType === type.id ? "bg-white font-extrabold text-[#4326E6] shadow-sm" : "font-semibold text-gray-800"}`}
+                      data-testid={`slot-ticket-${type.id}`}
                     >
-                      {unit.label}
+                      {type.label}
                     </button>
                   ))}
                 </div>
-                {form.priceUnit === "different" && (
-                  <Input
-                    value={form.priceNote}
-                    placeholder="A free spot for each 7 people"
-                    onChange={(event) => setForm((current) => ({ ...current, priceNote: event.target.value }))}
-                    data-testid="slot-price-note"
-                  />
+                {form.ticketType === "free" && (
+                  <p className="text-xs text-gray-500">People book a time and their spot is held at once.</p>
                 )}
-                <p className="text-xs leading-relaxed text-gray-500">
-                  What you ask for this slot. Pick "different" to write it in words, for example a free spot for each 7
-                  people, or a share of ticket sales.
-                </p>
+              </div>
+
+              {form.ticketType === "paid" && (
+                <div className="space-y-1">
+                  <Label htmlFor="slot-price">Compensation</Label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {form.priceUnit !== "different" && (
+                      <div className="flex h-10 w-28 items-center rounded-md border border-input px-2">
+                        <span className="text-sm text-gray-500">€</span>
+                        <input
+                          id="slot-price"
+                          type="number"
+                          min={0}
+                          step="0.5"
+                          value={form.price}
+                          placeholder="0"
+                          onChange={(event) => setForm((current) => ({ ...current, price: event.target.value }))}
+                          className="w-full bg-transparent pl-1 text-sm outline-none"
+                          data-testid="slot-price"
+                        />
+                      </div>
+                    )}
+                    {SLOT_PRICE_UNITS.map((unit) => (
+                      <button
+                        key={unit.id}
+                        type="button"
+                        onClick={() => setForm((current) => ({ ...current, priceUnit: unit.id }))}
+                        className={`h-8 rounded-full px-3 text-xs font-extrabold ${form.priceUnit === unit.id ? "bg-primary text-white" : "border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:text-white"}`}
+                        data-testid={`slot-unit-${unit.id}`}
+                      >
+                        {unit.label}
+                      </button>
+                    ))}
+                  </div>
+                  {form.priceUnit === "different" && (
+                    <Input
+                      value={form.priceNote}
+                      placeholder="A free spot for each 7 people"
+                      onChange={(event) => setForm((current) => ({ ...current, priceNote: event.target.value }))}
+                      data-testid="slot-price-note"
+                    />
+                  )}
+                  <p className="text-xs leading-relaxed text-gray-500">
+                    What you ask for this slot. Pick "different" to write it in words, for example a free spot for each 7
+                    people, or a share of ticket sales.
+                  </p>
+                </div>
+              )}
+
+              {form.ticketType === "pwyw" && (
+                <div className="space-y-1">
+                  <Label htmlFor="slot-price">Suggested price <span className="font-normal text-gray-500">(optional)</span></Label>
+                  <div className="flex h-10 w-28 items-center rounded-md border border-input px-2">
+                    <span className="text-sm text-gray-500">€</span>
+                    <input
+                      id="slot-price"
+                      type="number"
+                      min={0}
+                      step="0.5"
+                      value={form.price}
+                      placeholder="0"
+                      onChange={(event) => setForm((current) => ({ ...current, price: event.target.value }))}
+                      className="w-full bg-transparent pl-1 text-sm outline-none"
+                      data-testid="slot-price"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Optional paid extras from the venue's own add-on catalog. */}
+              <div className="space-y-1" data-testid="slot-addons">
+                <Label>Add-ons <span className="font-normal text-gray-500">(optional)</span></Label>
+                {catalog.length === 0 ? (
+                  <p className="text-xs leading-relaxed text-gray-500">
+                    You have no add-ons yet. Add them, for example a coffee, under Add-ons in your{" "}
+                    <a href={`/venue-profile-setup?edit=${encodeURIComponent(venueId)}`} className="font-semibold text-primary underline">venue profile</a>.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    {catalog.map((item) => {
+                      const checked = form.addonIds.includes(item.id);
+                      return (
+                        <label key={item.id} className="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => setForm((current) => ({
+                              ...current,
+                              addonIds: checked ? current.addonIds.filter((id) => id !== item.id) : [...current.addonIds, item.id],
+                            }))}
+                            className="h-4 w-4 accent-[#4326E6]"
+                            data-testid={`slot-addon-${item.id}`}
+                          />
+                          <span>{item.name}</span>
+                          <span className="text-gray-500">{formatSlotPrice(item.venuePrice)}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div>
                 <p className="mb-1.5 text-[11px] font-extrabold uppercase tracking-wider text-gray-500">How it shows in the Events stack</p>
                 <div className="overflow-hidden rounded-2xl border" data-testid="slot-preview">
-                  {venue?.coverImageUrl ? (
-                    <img src={venue.coverImageUrl} alt="" className="h-28 w-full object-cover" />
+                  {form.photoUrl ? (
+                    <PhotoPreview
+                      src={form.photoUrl}
+                      alt=""
+                      onRemove={() => setForm((current) => ({ ...current, photoUrl: "" }))}
+                      className="h-32 w-full rounded-none"
+                    />
                   ) : (
-                    <div className="flex h-28 items-center justify-center bg-gray-100 text-xs text-gray-400">
-                      <ImageIcon className="mr-1 h-4 w-4" /> Cover photo
-                    </div>
+                    <SharedPhotoUpload
+                      onUploadComplete={(url) => setForm((current) => ({ ...current, photoUrl: absoluteUrl(url) }))}
+                      maxFileSize={10 * 1024 * 1024}
+                      multiple={false}
+                      className="rounded-none border-0"
+                    >
+                      {previewPhoto ? (
+                        <div className="relative">
+                          <img src={previewPhoto} alt="" className="h-32 w-full object-cover" />
+                          <span className="absolute bottom-2 right-2 rounded-full bg-white/90 px-3 py-1 text-xs font-extrabold text-primary">+ Add photo</span>
+                        </div>
+                      ) : (
+                        <AddPhotoSlot>+ Add photo</AddPhotoSlot>
+                      )}
+                    </SharedPhotoUpload>
                   )}
                   <div className="space-y-1 p-3">
-                    <p className="font-extrabold">{form.title.trim() || "Name of the slot"}</p>
+                    <p className="font-extrabold">{form.title.trim() || "Title"}</p>
+                    {form.description.trim() && <p className="line-clamp-2 text-xs text-gray-700">{form.description.trim()}</p>}
                     <p className="text-xs text-gray-600">
                       {[
                         repeatingEdit && editing ? formatSlotDays(editing.weekdays) : formatSlotDay(form.date),
                         `${form.from} to ${form.to}`,
                         venue?.name,
-                        `${spotsCount} ${spotsCount === 1 ? "spot" : "spots"}`,
+                        form.length === "whole" ? `${spotsCount} ${spotsCount === 1 ? "spot" : "spots"}` : formatSlotLength(formMinutes(form)),
                       ].filter(Boolean).join(" · ")}
                     </p>
+                    {chosenAddons.length > 0 && (
+                      <p className="text-xs text-gray-500">Add {chosenAddons.map((item) => `${item.name} ${formatSlotPrice(item.venuePrice)}`).join(", ")}</p>
+                    )}
                     <div className="flex items-center justify-between pt-1">
                       <span className="text-sm font-extrabold">{previewPrice}</span>
                       <span className="rounded-full bg-primary px-4 py-1.5 text-sm font-extrabold text-white">Book</span>
                     </div>
                   </div>
                 </div>
+                <p className="mt-1 text-xs text-gray-500">The photo is optional. Without one, the card shows your venue photo.</p>
               </div>
             </>
+          )}
+
+          {overlap && (
+            <div className="space-y-2 rounded-xl border border-[#F5C26B] bg-[#FFF8EA] p-3 text-sm" role="alert" data-testid="slot-overlap">
+              <p className="font-semibold text-[#8A5A00]">
+                This time overlaps {overlap.list[0].slot.title} ({overlap.list[0].slot.startTime} to {overlap.list[0].slot.endTime}) on{" "}
+                {formatSlotDay(overlap.list[0].day)}
+                {overlap.list.length > 1 ? ` and ${overlap.list.length - 1} more` : ""}.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => submit(overlap.status, true)}
+                  disabled={save.isPending}
+                  className="h-9 flex-1 rounded-xl bg-primary text-xs font-extrabold text-white disabled:opacity-50"
+                  data-testid="slot-overlap-keep"
+                >
+                  Keep both
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOverlap(null);
+                    fromRef.current?.focus();
+                  }}
+                  className="h-9 flex-1 rounded-xl border border-gray-300 bg-white text-xs font-extrabold"
+                  data-testid="slot-overlap-change"
+                >
+                  Change the time
+                </button>
+              </div>
+            </div>
           )}
 
           {problem && <p className="text-sm text-red-600" role="alert">{problem}</p>}
@@ -914,7 +1281,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                 <button
                   type="button"
                   disabled={save.isPending}
-                  onClick={() => save.mutate("draft")}
+                  onClick={() => submit("draft")}
                   className="h-11 flex-1 rounded-2xl border border-gray-300 text-sm font-extrabold disabled:opacity-50"
                   data-testid="slot-save-draft"
                 >
@@ -923,11 +1290,11 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                 <button
                   type="button"
                   disabled={save.isPending}
-                  onClick={() => save.mutate("published")}
+                  onClick={() => submit("published")}
                   className="h-11 flex-1 rounded-2xl bg-primary text-sm font-extrabold text-white disabled:opacity-50"
                   data-testid="slot-open"
                 >
-                  {form.editingId ? "Save and open" : "Open slot"}
+                  Publish
                 </button>
               </>
             )}
@@ -1001,8 +1368,18 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                       <td className="py-2">
                         {slotIsSingleDate(slot) ? formatSlotDay(slot.startsOn) : `${formatSlotDays(slot.weekdays)}${next ? `, next ${formatSlotDay(next)}` : ""}`} {slot.startTime}
                       </td>
-                      <td className="py-2 font-semibold">{slot.title}</td>
-                      <td className="py-2">{slot.spots}</td>
+                      <td className="py-2">
+                        <span className="font-semibold">{slot.title}</span>
+                        {formatSlotLength(slot.slotMinutes) && (
+                          <span className="block text-[11px] text-gray-500">{formatSlotLength(slot.slotMinutes)}, {slot.spots} spots each</span>
+                        )}
+                        {/* What the venue gets per booking and when (La Huella, 10 Dec). */}
+                        <span className="block text-[11px] text-gray-500" data-testid="slot-payout-line">{slotPayout(slot).line}</span>
+                      </td>
+                      <td className="py-2">
+                        {slot.spots}
+                        {bookedCount(slot) > 0 && <span className="block text-[11px] font-semibold text-[#1F7A4D]">{bookedCount(slot)} booked</span>}
+                      </td>
                       <td className="py-2">{formatSlotPriceWithUnit(slot)}</td>
                       <td className="py-2">
                         <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${status.className}`}>{status.label}</span>

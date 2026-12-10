@@ -130,11 +130,11 @@ export default function About() {
               </p>
               <p className="flex items-start gap-3">
                 <span className="flex-shrink-0 w-6 h-6 bg-primary text-white rounded-full flex items-center justify-center text-sm font-bold">2</span>
-                <span><strong>Connect & Build:</strong> Meet the others going in the group chat. Watch the MVG progress together.</span>
+                <span><strong>Connect & Build:</strong> Meet the others going in the group chat. Watch the group fill up together.</span>
               </p>
               <p className="flex items-start gap-3">
                 <span className="flex-shrink-0 w-6 h-6 bg-success text-white rounded-full flex items-center justify-center text-sm font-bold">3</span>
-                <span><strong>Trip Confirms:</strong> When MVG is reached, your trip is confirmed. Get ready for an unforgettable adventure!</span>
+                <span><strong>Trip Confirms:</strong> When the minimum group is reached, your trip is confirmed. Get ready for an unforgettable adventure!</span>
               </p>
             </div>
             <div className="mt-8">

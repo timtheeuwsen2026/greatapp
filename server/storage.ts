@@ -1,6 +1,6 @@
 import { withoutEventFeeOverrides } from "@shared/platformFees";
 import { cityOfEvent, normalizeCityName } from "@shared/cities";
-import { countsTowardsMinimum, isPaidBooking, summariseJoined, GROUP_COUNTED_STATUSES } from "@shared/groupCount";
+import { countsTowardsMinimum, instagramHandle, isPaidBooking, summariseJoined, GROUP_COUNTED_STATUSES } from "@shared/groupCount";
 import { invitedSlotHold } from "@shared/invitedSlotHold";
 import { withSanitisedConcept } from "@shared/conceptIdea";
 import { connectPartnerPromotion } from './partnerPromotionStorage';
@@ -346,8 +346,8 @@ export interface IStorage {
     firstName: string | null;
     displayName: string | null;
   }>>;
-  getExperienceSocialProof(experienceId: string): Promise<{
-    participants: Array<{ userId?: string | null; avatarUrl: string | null; firstName: string | null; displayName: string | null; isPlaceholder?: boolean }>;
+  getExperienceSocialProof(experienceId: string, limit?: number): Promise<{
+    participants: Array<{ userId?: string | null; avatarUrl: string | null; firstName: string | null; displayName: string | null; isPlaceholder?: boolean; instagram?: string | null }>;
     totalCount: number;
   }>;
 
@@ -1983,8 +1983,8 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  async getExperienceSocialProof(experienceId: string): Promise<{
-    participants: Array<{ userId?: string | null; avatarUrl: string | null; firstName: string | null; displayName: string | null; isPlaceholder?: boolean }>;
+  async getExperienceSocialProof(experienceId: string, limit = 6): Promise<{
+    participants: Array<{ userId?: string | null; avatarUrl: string | null; firstName: string | null; displayName: string | null; isPlaceholder?: boolean; instagram?: string | null }>;
     totalCount: number;
   }> {
     // The people behind "N joined", by the same rule as the number
@@ -2023,12 +2023,28 @@ export class DatabaseStorage implements IStorage {
     // Build the participants list — anonymous users are excluded, ghost users (no profile) get a placeholder.
     // In booking order, one row per person.
     const rowsByUserId = new Map(rows.map(r => [r.userId, r]));
-    const participants = userIds
+    const visible = userIds
       .map(userId => rowsByUserId.get(userId))
       .filter((r): r is NonNullable<typeof r> => !!r)
       .filter(r => !isAnon(r.firstName, r.lastName, r.displayName))
-      .slice(0, 6)
-      .map(r => {
+      .slice(0, Math.max(1, Math.min(50, Math.floor(limit) || 6)));
+
+    // The Instagram handle someone already put on their public organiser
+    // profile, for the event's people list (Tim, 8 Dec). Participants have no
+    // handle field of their own yet.
+    const instagramByUserId = new Map<string, string>();
+    if (visible.length > 0) {
+      const socialRows = await db
+        .select({ userId: creatorProfiles.userId, socialLinks: creatorProfiles.socialLinks })
+        .from(creatorProfiles)
+        .where(inArray(creatorProfiles.userId, visible.map(r => r.userId)));
+      for (const row of socialRows) {
+        const handle = instagramHandle((row.socialLinks as any)?.instagram);
+        if (handle) instagramByUserId.set(row.userId, handle);
+      }
+    }
+
+    const participants = visible.map(r => {
         const hasProfile = r.displayName !== null || r.avatarUrl !== null;
         return {
           userId: r.userId || null,
@@ -2036,6 +2052,7 @@ export class DatabaseStorage implements IStorage {
           firstName: r.firstName || null,
           displayName: r.displayName || null,
           isPlaceholder: !hasProfile && !r.firstName,
+          instagram: instagramByUserId.get(r.userId) ?? null,
         };
       });
 

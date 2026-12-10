@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Users, Clock, CheckCircle, AlertCircle, Shield, Zap } from "lucide-react";
+import { Users, Clock, CheckCircle, AlertCircle, Zap } from "lucide-react";
 import { MVGProgressData } from "@shared/schema";
 import { formatMvgParticipantCount } from "@/lib/participantCounts";
 
@@ -175,20 +175,12 @@ export default function MVGProgressWidget({
           </span>
         </div>
 
-        {/* Time remaining and status information */}
-        {mvgDeadline && !isFreeExperience && !isComplete && mvgStatus !== "failed" && (
-          <Alert className="mt-3">
-            <Shield className="h-4 w-4" />
-            <AlertDescription className="text-sm">
-              <strong>Payment Protection:</strong> Your payment is held securely until we reach {mvgMin} participants.
-              {daysRemaining > 0 && (
-                <> Time remaining: <strong>{daysRemaining}d {hoursRemaining}h</strong></>
-              )}
-              {daysRemaining === 0 && hoursRemaining > 0 && (
-                <> Time remaining: <strong>{hoursRemaining} hours</strong></>
-              )}
-            </AlertDescription>
-          </Alert>
+        {/* Time left. What happens to the money is said once by the page
+            around this widget (Tim, 8 Dec), not again in here. */}
+        {mvgDeadline && !isComplete && mvgStatus !== "failed" && (daysRemaining > 0 || hoursRemaining > 0) && (
+          <p className={`text-xs ${colorScheme.textTertiary}`} data-testid="mvg-time-left">
+            {daysRemaining > 0 ? `${daysRemaining}d ${hoursRemaining}h left` : `${hoursRemaining} hours left`}
+          </p>
         )}
 
         {isComplete && (

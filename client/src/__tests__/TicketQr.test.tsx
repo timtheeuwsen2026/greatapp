@@ -145,4 +145,19 @@ describe('participant check-in code', () => {
 
     expect(onCardClick).not.toHaveBeenCalled();
   });
+
+  // Tim, 8 Dec: no check-in code while the group is still forming.
+  it('waits for the group: one line instead of the code, and no request for it', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TicketQr bookingId="bk-1" defaultRevealed waitsForGroup={10} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId('ticket-qr-waiting').textContent)
+      .toBe('Your check-in QR appears here once 10 people have joined.');
+    expect(screen.queryByTestId('ticket-qr-image-bk-1')).toBeNull();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
 });

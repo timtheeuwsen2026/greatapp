@@ -16,7 +16,6 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
-import { Badge } from "@/components/ui/badge";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -24,7 +23,7 @@ import { MapPin, Calendar, Users, Lock, Clock, Shield, AlertCircle, CheckCircle,
 import { normalizeImageUrl, getBaseUrl } from "@/lib/utils";
 import { getAttribution, clearAttribution } from "@/hooks/usePromoterAttribution";
 import { ensurePostCheckoutReferral } from "@/lib/postCheckoutReferral";
-import { formatCapacityParticipantCount } from "@/lib/participantCounts";
+import { formatGroupNumbers } from "@/lib/participantCounts";
 
 type Experience = {
   id: string;
@@ -332,13 +331,7 @@ const CheckoutForm = ({ experience, paymentInfo, paymentMode }: {
             <span>{groupPaymentPromise(paymentInfo?.mvgMin ?? experience.minimumParticipants, paymentInfo?.mvgDeadline ?? experience.mvgDeadline)}</span>
           </div>
           <div>💳 Deposit: {formatCurrency(paymentInfo?.depositAmount || 0, experience.currency)} charged immediately</div>
-          <div>💸 Full refund if minimum not met by deadline</div>
           <div>✅ Balance ({formatCurrency(paymentInfo?.balanceAmount || 0, experience.currency)}) charged when event confirms</div>
-          {paymentInfo?.mvgMin && (
-            <div className="mt-2 font-medium">
-              Minimum group size: {paymentInfo.mvgMin} participants
-            </div>
-          )}
         </div>
       )}
       
@@ -448,11 +441,9 @@ export default function Checkout() {
     enabled: !!experienceId && isAuthenticated,
   });
 
-  const { data: bookingStats } = useQuery<{ currentBookings: number; confirmedBookings: number }>({
-    queryKey: ["/api/experiences", experienceId, "booking-stats"],
-    enabled: !!experienceId && !!experience?.requireMinimumParticipants,
-    refetchInterval: 30000,
-  });
+  // No separate booking count here (Tim, 8 Dec): booking-stats counted test
+  // bookings too, so it said 3 where the group progress said 2. The group
+  // progress and the event's own count are the one count.
 
   const createPaymentIntent = useCallback(async (
     mode: 'deposit' | 'full',
@@ -1087,6 +1078,13 @@ export default function Checkout() {
 
   const depositAvailable = paymentInfo?.hasDeposit && paymentInfo.depositAmount > 0;
   const isDepositMode = paymentMode === 'deposit' && depositAvailable;
+  const summaryQuantity = paymentInfo?.ticketQuantity || ticketQuantity;
+  // One ticket with no add-on, discount or deposit: the summary is one line.
+  const oneLineTicket = summaryQuantity === 1
+    && !paymentInfo?.addonItems?.length
+    && !((paymentInfo?.addonQuantity ?? 0) > 0)
+    && discountTotal <= 0
+    && !depositAvailable;
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -1128,17 +1126,22 @@ export default function Checkout() {
                     <MapPin className="h-4 w-4 mr-3 text-gray-400" />
                     <span>{experience.location}</span>
                   </div>
-                  <div className="flex items-center">
+                  <div className="flex items-center" data-testid="checkout-date">
                     <Calendar className="h-4 w-4 mr-3 text-gray-400" />
-                    <span>{formatDate(experience.startDate)} - {formatDate(experience.endDate)}</span>
+                    {/* A one-day event shows its date once (Tim, 8 Dec). */}
+                    <span>
+                      {!experience.endDate || formatDate(experience.endDate) === formatDate(experience.startDate)
+                        ? formatDate(experience.startDate)
+                        : `${formatDate(experience.startDate)} - ${formatDate(experience.endDate)}`}
+                    </span>
                   </div>
-                  <div className="flex items-center">
+                  {/* One count, said once (Tim, 8 Dec: "3 / 80 participants"
+                      beside "2 of 10 joined"). How many joined is in the group
+                      progress below; this line says what the numbers are. */}
+                  <div className="flex items-center" data-testid="checkout-group-numbers">
                     <Users className="h-4 w-4 mr-3 text-gray-400" />
                     <span>
-                      {formatCapacityParticipantCount(
-                        bookingStats?.currentBookings ?? experience.currentParticipants,
-                        experience.maxParticipants,
-                      )}
+                      {formatGroupNumbers(experience)}
                     </span>
                   </div>
                 </div>
@@ -1156,6 +1159,15 @@ export default function Checkout() {
                 {experience.requireMinimumParticipants && <Separator />}
 
                 <div className="space-y-3">
+                  {/* One ticket, nothing on top: one line, "1 × Ticket · €12"
+                      (Tim, 8 Dec), instead of Ticket, Quantity, Full price
+                      and Total saying the same price four ways. */}
+                  {oneLineTicket ? (
+                    <p className="text-lg font-semibold text-gray-900" data-testid="summary-one-ticket">
+                      1 × {paymentInfo?.ticketName || "Ticket"} · {formatCurrency(paymentInfo?.fullPrice || experience.pricePerPerson || experience.price, experience.currency)}
+                    </p>
+                  ) : (
+                  <>
                   {paymentInfo?.ticketName && (
                     <div className="flex justify-between items-center">
                       <span className="text-sm text-gray-600">Ticket</span>
@@ -1165,10 +1177,12 @@ export default function Checkout() {
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-gray-600">Quantity</span>
                     <span className="font-medium text-gray-900">
-                      {paymentInfo?.ticketQuantity || ticketQuantity}
+                      {summaryQuantity}
                     </span>
                   </div>
-                  
+                  </>
+                  )}
+
                   {/* The add-on shows on its own line: a €0 RSVP with a €5.50
                       coffee must not read as a €5.50 ticket. */}
                   {!!paymentInfo?.addonItems?.length && paymentInfo.addonItems.map(item => (
@@ -1214,11 +1228,13 @@ export default function Checkout() {
                     </div>
                   )}
 
+                  {!oneLineTicket && (
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-gray-600">Full Price</span>
                     <span className="font-medium">{formatCurrency(paymentInfo?.fullPrice || experience.price, experience.currency)}</span>
                   </div>
-                  
+                  )}
+
                   {depositAvailable && (
                     <>
                       <div className="flex justify-between items-center text-blue-700 dark:text-blue-300">
@@ -1232,19 +1248,8 @@ export default function Checkout() {
                     </>
                   )}
                   
-                  {experience.requireMinimumParticipants && (
-                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-sm font-medium text-blue-900">Minimum Group Requirement</span>
-                        <Badge variant="secondary" className="text-xs">
-                          {experience.minimumParticipants || 6} people
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-blue-700">
-                        Your payment will be held securely until the minimum group size is reached.
-                      </p>
-                    </div>
-                  )}
+                  {/* What happens to the money if the group does not form is
+                      said once, beside the pay button (Tim, 8 Dec). */}
 
                   {depositAvailable && (
                     <div className="space-y-2 pt-2">
@@ -1288,6 +1293,7 @@ export default function Checkout() {
                     </div>
                   )}
                   
+                  {!oneLineTicket && (
                   <div className="flex justify-between items-center text-lg font-semibold border-t pt-3">
                     <span>{isDepositMode ? 'Due Today' : 'Total'}</span>
                     <span>{formatCurrency(
@@ -1295,18 +1301,12 @@ export default function Checkout() {
                       experience.currency
                     )}</span>
                   </div>
+                  )}
                 </div>
 
                 <div className="text-xs text-gray-500">
                   {experience.requireMinimumParticipants && experience.escrowEnabled ? (
-                    <>
-                      <div className="flex items-center mb-2">
-                        <Shield className="h-3 w-3 mr-1 text-green-600" />
-                        <span className="text-green-700 font-medium">Full refund if the group doesn't form</span>
-                      </div>
-                      <p>• {groupPaymentPromise(experience.minimumParticipants, experience.mvgDeadline)}</p>
-                      <p>• Secure payment processing with Stripe</p>
-                    </>
+                    <p>• Secure payment processing with Stripe</p>
                   ) : (
                     <>
                       <p>• Free cancellation up to 24 hours before the experience</p>

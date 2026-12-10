@@ -110,7 +110,7 @@ describe('My Bookings payment summary', () => {
     renderBookings([heldMvgBooking]);
 
     const badge = await screen.findByTestId('badge-booking-status-bk-2');
-    expect(badge.textContent).toBe('Going, waiting for 10 people (3 of 10)');
+    expect(badge.textContent).toBe('Going, waiting for 7 people (3 of 10)');
     expect(badge.textContent).not.toContain('Pending');
   });
 });

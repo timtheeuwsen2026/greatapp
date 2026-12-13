@@ -35,6 +35,8 @@ import { registerAppLinkRoutes } from "./appLinks";
 import { registerAccountDeletionRoutes } from "./accountDeletion";
 import { registerActivityFeedRoutes } from "./activityFeed";
 import { registerProfileAndSlotRoutes } from "./profilesAndSlots";
+import { EVENT_DESCRIPTION_MIN, EVENT_TITLE_MIN, descriptionProblem, titleProblem } from "@shared/eventTextRules";
+import { followIdeaInviteOnEvent, ideaInvitesForPartnerHome, isIdeaInviteToken, registerIdeaPartnerRoutes } from "./ideaPartners";
 import { removeVenue, venueRemovalMessage } from "./venueRemoval";
 import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { registerPushRoutes } from "./pushRoutes";
@@ -1257,6 +1259,9 @@ async function syncPartnersForExperience(experience: any, organizerId: string): 
     const baseUrl = publicAppBaseUrl();
     for (const row of rows) {
       if (row.status !== "invited") continue;
+      // A partner the idea already invited carries that invite's token: they
+      // had their email then, and must not get a second one (Tim, 11 Dec).
+      if (await isIdeaInviteToken(row.inviteToken)) continue;
       const account = row.partnerUserId ? await storage.getUser(row.partnerUserId).catch(() => null) : null;
       const recipient = row.partnerEmail || account?.email;
       if (!recipient) continue;
@@ -2341,6 +2346,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerAccountDeletionRoutes(app);
   registerActivityFeedRoutes(app, db);
   registerProfileAndSlotRoutes(app);
+  registerIdeaPartnerRoutes(app);
   registerPushRoutes(app, { isAdmin: checkIsAdmin });
   registerReportRoutes(app, checkIsAdmin);
   // Reports > Suspend user (Tim, 2 Dec).
@@ -5216,15 +5222,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // Required: title
     if (!data.title || data.title.trim() === '') {
       errors.push("Please add a compelling title for your experience");
-    } else if (data.title.length < 10) {
-      errors.push("Experience title should be at least 10 characters to help participants understand what to expect");
+    } else if (data.title.trim().length < EVENT_TITLE_MIN) {
+      // The one title rule (@shared/eventTextRules), also said under the title in both builders.
+      errors.push(titleProblem(data.title)!);
     }
     
     // Required: description
     if (!data.description || data.description.trim() === '') {
       errors.push("Please add a detailed description to help participants understand your experience");
-    } else if (data.description.length < 50) {
-      errors.push("Description should be at least 50 characters to provide enough detail for participants");
+    } else if (data.description.trim().length < EVENT_DESCRIPTION_MIN) {
+      errors.push(descriptionProblem(data.description)!);
     }
     
     // Required: at least one date
@@ -13764,8 +13771,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const poster = await storage.getUser(idea.posterId).catch(() => null);
+      // The idea became an event and this invite a partner on it: its deal
+      // is answered on the event's own invite page, with the same token.
+      const eventPartner = await storage.getExperiencePartnerByToken(invite.token).catch(() => undefined);
       res.json({
         invite: { id: invite.id, partnerType: invite.partnerType, status: invite.status, email: invite.email },
+        eventDealPath: eventPartner && eventPartner.status !== "declined" ? `/invite/${invite.token}` : null,
         idea: {
           id: idea.id,
           title: idea.title,
@@ -13810,6 +13821,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (invite.status !== "declined") {
         await storage.updateCollabIdeaInvite(invite.id, { status: "declined" });
       }
+      // Once the idea is an event, its partner row made from this invite follows.
+      await followIdeaInviteOnEvent(invite.token, userId, "declined");
       res.json({ declined: true });
     } catch (error) {
       console.error("Error declining collab invite:", error);
@@ -13845,6 +13858,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       await storage.updateCollabIdeaInvite(invite.id, { accepted: true, invitedUserId: userId });
+      // Once the idea is an event, the partner row made from this invite is
+      // claimed for this account, so its deal waits on their Partner Home.
+      await followIdeaInviteOnEvent(invite.token, userId, "accepted");
 
       // Accepting records interest through the same path the board uses, so the
       // poster sees one list of interested parties rather than two.
@@ -14246,6 +14262,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const entries = await storage.getPartnerEntriesForUser(userId);
       const baseUrl = getAppBaseUrl(req);
+      // Invites from an organiser's idea (Tim, 11 Dec): the invite page says
+      // they are on Partner Home, so they are, before and after the event exists.
+      const ideaInvites = await ideaInvitesForPartnerHome(userId).catch((error) => {
+        console.error("Partner home: the idea invites did not load:", error);
+        return [];
+      });
 
       const events = await Promise.all(entries.map(async (entry) => {
         const experience = await storage.getExperience(entry.experienceId).catch(() => null);
@@ -14298,7 +14320,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }, 0);
 
       res.json({
-        hasAccess: entries.length > 0,
+        hasAccess: entries.length > 0 || ideaInvites.length > 0,
+        ideaInvites,
         stats: {
           peopleBrought,
           activeEvents: confirmed.length,
@@ -14325,9 +14348,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!userId) return res.status(401).json({ message: "Not authenticated" });
 
       const entries = await storage.getPartnerEntriesForUser(userId);
+      const ideaInvites = await ideaInvitesForPartnerHome(userId).catch(() => []);
       res.json({
-        hasAccess: entries.length > 0,
-        pendingCount: entries.filter((entry) => entry.status === "invited").length,
+        hasAccess: entries.length > 0 || ideaInvites.length > 0,
+        pendingCount: entries.filter((entry) => entry.status === "invited").length
+          + ideaInvites.filter((invite) => invite.waitingOnYou).length,
       });
     } catch (error) {
       // Reported as unavailable rather than as "no access": hiding the entry on

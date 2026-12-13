@@ -221,8 +221,12 @@ describe("buildIdeaDraftFields — where each answer goes", () => {
       buildIdeaDraftFields(idea({ dateMode: "open" })),
     ]) {
       expect(fields.category).toBe("");
-      expect(fields.venueType).toBe("catalog");
+      expect(fields.venueType).toBeTruthy();
     }
+    // A place that is not a Great venue is the builder's Manual Address (Tim, 11 Dec).
+    expect(buildIdeaDraftFields(idea({ place: "Barceloneta" })).venueType).toBe("outdoor");
+    expect(buildIdeaDraftFields(idea({ place: "Raro Coffee", linkedVenueId: "venue-1" })).venueType).toBe("catalog");
+    expect(buildIdeaDraftFields(idea({ dateMode: "open" })).venueType).toBe("catalog");
   });
 
   it("sends a null for every cleared answer, so going back can undo an earlier save", () => {

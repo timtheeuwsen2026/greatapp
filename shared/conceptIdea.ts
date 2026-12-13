@@ -21,6 +21,7 @@
 
 import { ACTIVITIES, EVENT_CATEGORIES, activityLabel, currentCategory, isActivity } from "./eventCategories";
 import { toCalendarDateISO } from "./calendarDates";
+import { EVENT_TITLE_MAX, titleProblem } from "./eventTextRules";
 import {
   DATE_OPTIONS_MAX,
   DATE_OPTIONS_MIN,
@@ -218,7 +219,8 @@ export function emptySlot(need: IdeaNeedId): IdeaSlot {
 
 export const IDEA_NOTE_MAX = 1000;
 
-export const IDEA_TITLE_MAX = 120;
+/** The one title rule (@shared/eventTextRules): the builder holds to the same number. */
+export const IDEA_TITLE_MAX = EVENT_TITLE_MAX;
 export const IDEA_LINE_MAX = 280;
 export const IDEA_AUDIENCE_MAX = 160;
 export const IDEA_PLACE_MAX = 255;
@@ -267,6 +269,19 @@ export interface ConceptIdea {
   /** The Collab board posting written from the slots, once sent. */
   collabIdeaId?: string | null;
   sentAt?: string | null;
+  /**
+   * What the event builder already took over from the idea (Tim, 11 Dec,
+   * point 1). `carried`: the answers were copied into the builder's fields
+   * once, so a change made in the builder is never overwritten again.
+   * `inviteTokens`: the idea invites already put on the Partners list, so one
+   * the organiser removed there does not come back.
+   */
+  handoff?: IdeaHandoff | null;
+}
+
+export interface IdeaHandoff {
+  carried?: boolean;
+  inviteTokens?: string[];
 }
 
 /** The raw answers on the idea screens. Numbers may arrive as typed text. */
@@ -307,6 +322,13 @@ export interface IdeaInput {
   photoUrl: string;
   collabIdeaId: string | null;
   sentAt: string | null;
+  /**
+   * The full description written in the event builder, when it is more than
+   * the one line. Kept so saving the idea again never cuts it back to one line.
+   */
+  keptDescription?: string;
+  /** Carried through untouched: what the builder already took over. */
+  handoff?: IdeaHandoff | null;
 }
 
 export const EMPTY_IDEA: IdeaInput = {
@@ -435,9 +457,10 @@ export function dateOptionsOf(input: IdeaInput): IdeaDateOption[] {
 export function validateIdeaBasics(input: IdeaInput, today: string = localToday()): IdeaErrors {
   const errors: IdeaErrors = {};
 
-  const title = input.title.trim();
-  if (!title) errors.title = "Give your idea a short title.";
-  else if (title.length > IDEA_TITLE_MAX) errors.title = `Keep the title under ${IDEA_TITLE_MAX} characters.`;
+  // The same rule as the event builder and publishing (@shared/eventTextRules),
+  // so a title the idea accepts is never refused later.
+  const title = titleProblem(input.title);
+  if (title) errors.title = title;
 
   if (input.oneLiner.trim().length > IDEA_LINE_MAX) {
     errors.oneLiner = `Keep this to ${IDEA_LINE_MAX} characters.`;
@@ -719,7 +742,47 @@ export function buildConcept(input: IdeaInput): ConceptIdea {
     note: cleanText(input.note, IDEA_NOTE_MAX),
     collabIdeaId: cleanText(input.collabIdeaId, 64),
     sentAt: cleanText(input.sentAt, 40),
+    ...(sanitiseHandoff(input.handoff) ? { handoff: sanitiseHandoff(input.handoff) } : {}),
   };
+}
+
+/** The handoff marker, cleaned. Null when there is nothing to keep. */
+export function sanitiseHandoff(raw: unknown): IdeaHandoff | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  const tokens = Array.isArray(value.inviteTokens)
+    ? Array.from(new Set(value.inviteTokens.map((token) => cleanText(token, 64)).filter((token): token is string => !!token))).slice(0, 50)
+    : [];
+  const out: IdeaHandoff = {};
+  if (value.carried === true) out.carried = true;
+  if (tokens.length) out.inviteTokens = tokens;
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * The idea's minimum group, as the builder's "Minimum Viable Group" fields
+ * (Tim, 11 Dec, point 1). The builder takes 2 to 50; the idea 1 to 200. A
+ * minimum of 1 means it goes ahead with anyone, so the minimum is switched
+ * off; above 50 the builder's own maximum is used. Null when no minimum was given.
+ */
+export const BUILDER_MIN_GROUP_MAX = 50;
+export function ideaMinimumGroupFields(min: unknown): { mvgEnabled: boolean; mvgMinimumSize?: number } | null {
+  const value = parseGroupSize(min);
+  if (value === null) return null;
+  if (value <= 1) return { mvgEnabled: false };
+  return { mvgEnabled: true, mvgMinimumSize: Math.min(value, BUILDER_MIN_GROUP_MAX) };
+}
+
+/**
+ * How the builder holds the idea's Where (Tim, 11 Dec, point 1). A Great
+ * venue linked in the place field is a catalog venue. Any other place (a
+ * park, a beach, an address) is the builder's "Manual Address", which only
+ * needs the place itself, its city and pin. Nothing given stays on the
+ * builder's own default.
+ */
+export function ideaVenueType(input: { place?: string | null; linkedVenueId?: string | null }): "catalog" | "outdoor" {
+  if (cleanText(input.linkedVenueId, 64)) return "catalog";
+  return (input.place ?? "").trim() ? "outdoor" : "catalog";
 }
 
 export type SlotErrors = Partial<Record<"find" | "invite" | "inviteEmail" | "amountPerPerson" | "commissionPct" | "feeAmount" | "kindOfSpace" | "need" | "service", string>>;
@@ -867,7 +930,12 @@ export function ideaInputFromDraft(draft: Record<string, any> | null | undefined
   return {
     ...EMPTY_IDEA,
     title: String(draft.title ?? ""),
-    oneLiner: String(draft.description ?? ""),
+    // The one line lives in the short description (cards and search); drafts
+    // saved before that kept it in the full description.
+    oneLiner: String(draft.shortDescription || draft.description || "").slice(0, IDEA_LINE_MAX),
+    keptDescription: draft.shortDescription && draft.description && String(draft.description).trim() !== String(draft.shortDescription).trim()
+      ? String(draft.description)
+      : "",
     dateMode: concept.dateMode,
     exactStart: concept.dateMode === "exact" ? startDay : "",
     exactEnd: concept.dateMode === "exact" && endDay && endDay !== startDay ? endDay : "",
@@ -903,6 +971,7 @@ export function ideaInputFromDraft(draft: Record<string, any> | null | undefined
     photoUrl: String(draft.coverImageUrl ?? ""),
     collabIdeaId: concept.collabIdeaId ?? null,
     sentAt: concept.sentAt ?? null,
+    handoff: concept.handoff ?? null,
   };
 }
 
@@ -952,6 +1021,7 @@ export function sanitiseConcept(raw: unknown): ConceptIdea | null {
     note: cleanText(value.note, IDEA_NOTE_MAX),
     collabIdeaId: cleanText(value.collabIdeaId, 64),
     sentAt: cleanText(value.sentAt, 40),
+    ...(sanitiseHandoff(value.handoff) ? { handoff: sanitiseHandoff(value.handoff) } : {}),
   };
 }
 
@@ -979,9 +1049,16 @@ export function buildIdeaDraftFields(input: IdeaInput) {
   const max = parseGroupSize(input.groupSizeMax);
   const linked = cleanText(input.linkedVenueId, 64);
 
+  const oneLine = input.oneLiner.trim().slice(0, IDEA_LINE_MAX);
+  const minimum = ideaMinimumGroupFields(input.groupSizeMin);
+
   return {
     title: input.title.trim().slice(0, IDEA_TITLE_MAX),
-    description: input.oneLiner.trim().slice(0, IDEA_LINE_MAX),
+    // The one line is the card's short description (Tim, 11 Dec, point 1),
+    // and the start of the full description, which the builder then asks to
+    // make longer. A full description already written in the builder is kept.
+    shortDescription: oneLine,
+    description: input.keptDescription?.trim() ? input.keptDescription : oneLine,
     type: spansDays ? ("multi-day" as const) : ("one-day" as const),
     startDate,
     endDate,
@@ -998,8 +1075,13 @@ export function buildIdeaDraftFields(input: IdeaInput) {
     // Left out, the draft would take the table's default, a category nobody chose.
     category: currentCategory(firstActivity(input.interests)) ?? currentCategory(sanitiseInterests(input.interests)[0]) ?? "",
     activity: firstActivity(input.interests),
-    venueType: "catalog" as const,
+    // A place that is not a Great venue is the builder's "Manual Address"
+    // (Tim, 11 Dec, point 1), not a catalog venue nobody picked.
+    venueType: ideaVenueType({ place: input.place, linkedVenueId: linked }),
     maxParticipants: max,
+    // The minimum group, only when the idea gave one, so a minimum set in the
+    // builder is not reset by saving the idea again without one.
+    ...(minimum ?? {}),
     // The review screen's optional photo is the event's cover. Only a full URL:
     // the draft schema refuses anything else, and one bad field fails the whole save.
     coverImageUrl: /^https?:\/\//i.test(input.photoUrl ?? "") ? input.photoUrl.trim() : "",

@@ -95,6 +95,17 @@ import AddPartnerModal from "@/components/AddPartnerModal";
 import AddressAutocomplete from "@/components/AddressAutocomplete";
 import MinimalSection from "@/components/EventBuilder/MinimalSection";
 import VenueDealEditor from "@/components/EventBuilder/VenueDealEditor";
+import { IdeaPartnersPanel, useIdeaPartnerInvites } from "@/components/EventBuilder/IdeaPartnersPanel";
+import { carryIdeaIntoBuilder } from "@shared/ideaHandoff";
+import { isConceptDraft } from "@shared/conceptIdea";
+import {
+  EVENT_DESCRIPTION_MIN,
+  EVENT_TITLE_MAX,
+  descriptionProblem,
+  titleOutsideRule,
+  titleProblem,
+  titleRuleHint,
+} from "@shared/eventTextRules";
 import {
   brandBarterPerkSource,
   DEAL_TIERS,
@@ -221,7 +232,9 @@ function countNightsBetween(start: unknown, end: unknown): number {
 // 11-step Event Builder schema aligned with database fields
 const eventBuilderSchema = z.object({
   // Step 1: Basic Info
-  title: z.string().min(1, "Title is required").max(255, "Title too long").optional().or(z.literal('')),
+  // One title rule in both builders (@shared/eventTextRules). The lower limit
+  // is shown under the field while typing and checked before publishing.
+  title: z.string().min(1, "Title is required").max(EVENT_TITLE_MAX, `Keep the title to ${EVENT_TITLE_MAX} characters.`).optional().or(z.literal('')),
   shortDescription: z.string().max(500, "Short description too long").optional(),
   description: z.string().min(10, "Description must be at least 10 characters").optional().or(z.literal('')),
   category: z.enum(ALL_EVENT_CATEGORY_VALUES as unknown as [string, ...string[]]).optional(),
@@ -1394,7 +1407,10 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
         const draft = await fetchJsonOrNull(`/api/experience-drafts/${draftId}`);
 
         if (draft?.id) {
-          const mappedData = normalizeLoadedData(draft);
+          // An idea saved before its answers were written into the builder's
+          // own fields (minimum group, the one line, an outside place) gets
+          // them now, once, and only where the builder still has its default.
+          const mappedData = normalizeLoadedData({ ...draft, ...(carryIdeaIntoBuilder(draft) ?? {}) });
 
           form.reset(mappedData);
           setCurrentStep(draft.currentStep || 1);
@@ -1447,6 +1463,9 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
   // Both steps that can create the clash read the same answer as the gate
   // below, so what the creator is told and what they are allowed to do can
   // never drift apart.
+  // The idea's partner invites become partners on the list (Tim, 11 Dec).
+  useIdeaPartnerInvites(form, currentDraftId, draftLoaded && !editingExperienceId && !isPublished);
+
   const watchedVenueId = form.watch('selectedVenueId');
   const watchedStartDate = form.watch('startDate');
   const watchedEndDate = form.watch('endDate');
@@ -1842,15 +1861,12 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
       }
     }
     
-    // Required: title
-    if (!data.title || data.title.trim() === '') {
-      errors.push("Title is required");
-    }
-    
-    // Required: description
-    if (!data.description || data.description.trim() === '') {
-      errors.push("Description is required");
-    }
+    // Title and description: the same rule the server publishes with
+    // (@shared/eventTextRules), so the checklist never passes what publishing refuses.
+    const titleIssue = titleProblem(data.title);
+    if (titleIssue) errors.push(titleIssue);
+    const descriptionIssue = descriptionProblem(data.description);
+    if (descriptionIssue) errors.push(descriptionIssue);
     
     // Required: at least one date
     if (!data.startDate) {
@@ -2027,8 +2043,12 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
         : [];
       const hasExternalInvites = externalInvites.length > 0;
       const hasOpenToOffers = !!data.promoterEnabled;
+      // The partner list is itself who the deal goes to: every partner on it
+      // is invited directly (an idea invite included), so it counts.
+      const hasListedPartners = sanitisePartnerEntries(data.eventPartners)
+        .some((partner) => partner.status !== 'declined');
 
-      if (!hasOpenToOffers && selectedPartners.length === 0 && !hasExternalInvites) {
+      if (!hasOpenToOffers && !hasListedPartners && selectedPartners.length === 0 && !hasExternalInvites) {
         errors.push("Choose at least one promotion distribution option: platform partners, external invites, or open to offers");
       }
 
@@ -2613,11 +2633,11 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
                   />
                   <ChecklistItem 
                     label="Title" 
-                    completed={!!form.watch('title')?.trim()} 
+                    completed={!titleProblem(form.watch('title'))} 
                   />
                   <ChecklistItem 
                     label="Description" 
-                    completed={!!form.watch('description')?.trim()} 
+                    completed={!descriptionProblem(form.watch('description'))} 
                   />
                   <ChecklistItem 
                     label="Start Date" 
@@ -2834,7 +2854,7 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
       case 7:
         return <RoomsStep form={form} />;
       case 8:
-        return <PromotionStep form={form} goToStep={goToStep} manualDealUnlocked={manualDealUnlocked} experienceId={editingExperienceId} />;
+        return <PromotionStep form={form} goToStep={goToStep} manualDealUnlocked={manualDealUnlocked} experienceId={editingExperienceId} draftId={editingExperienceId ? undefined : currentDraftId} />;
       case 9:
         return <ItineraryStep form={form} />;
       case 10:
@@ -2909,6 +2929,36 @@ function ChecklistItem({ label, completed }: { label: string; completed: boolean
   );
 }
 
+/**
+ * Under the full description. An event that started as an idea opens with the
+ * idea's one line here, and publishing needs 50 characters (Tim, 11 Dec,
+ * point 1). So this asks for more once, in plain words, on this step, rather
+ * than failing at Submit.
+ */
+function DescriptionLengthHint({ description, shortDescription, fromIdea }: {
+  description?: string | null;
+  shortDescription?: string | null;
+  fromIdea: boolean;
+}) {
+  const text = String(description ?? "").trim();
+  const count = text.length;
+  if (count >= EVENT_DESCRIPTION_MIN) {
+    return (
+      <FormDescription data-testid="text-description-hint">
+        Say what people will do, what to bring and who it is for.
+      </FormDescription>
+    );
+  }
+  const isTheOneLine = fromIdea && count > 0 && text === String(shortDescription ?? "").trim();
+  return (
+    <p className="text-sm text-amber-700 dark:text-amber-400" data-testid="text-description-hint">
+      {isTheOneLine
+        ? `This is the one line from your idea. Add a bit more: what people will do, what to bring, who it is for. At least ${EVENT_DESCRIPTION_MIN} characters, ${count} so far.`
+        : `Say what people will do, what to bring and who it is for. At least ${EVENT_DESCRIPTION_MIN} characters${count ? `, ${count} so far` : ""}.`}
+    </p>
+  );
+}
+
 // Step Components
 function BasicInfoStep({ form }: { form: any }) {
   return (
@@ -2929,8 +2979,12 @@ function BasicInfoStep({ form }: { form: any }) {
                   data-testid="input-experience-title"
                 />
               </FormControl>
-              <FormDescription>
-                Choose a clear, engaging title that captures the essence of your experience.
+              {/* The one title rule, said where the title is typed (Tim, 11 Dec, point 1). */}
+              <FormDescription
+                className={cn(titleOutsideRule(field.value) && "text-amber-700 dark:text-amber-400")}
+                data-testid="text-title-rule"
+              >
+                {titleRuleHint(field.value)} A clear title says what people will do.
               </FormDescription>
               <FormMessage />
             </FormItem>
@@ -2952,7 +3006,7 @@ function BasicInfoStep({ form }: { form: any }) {
                 />
               </FormControl>
               <FormDescription>
-                A brief summary that appears in search results and cards (optional, max 500 characters).
+                One line, shown on cards and in search. Optional.
               </FormDescription>
               <FormMessage />
             </FormItem>
@@ -2974,9 +3028,11 @@ function BasicInfoStep({ form }: { form: any }) {
                   data-testid="textarea-description"
                 />
               </FormControl>
-              <FormDescription>
-                Provide a detailed description of your experience. Include what participants will do, what makes it unique, and what they should expect.
-              </FormDescription>
+              <DescriptionLengthHint
+                description={field.value}
+                shortDescription={form.watch('shortDescription')}
+                fromIdea={isConceptDraft({ concept: form.watch('concept') })}
+              />
               <FormMessage />
             </FormItem>
           )}
@@ -5337,9 +5393,11 @@ function RoomsStep({ form }: { form: any }) {
  * from the list. The payout engine, the Experience Pool and the promotion-deal
  * handshake all read them, and rewriting those was not the job here.
  */
-function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceId }: {
+function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceId, draftId }: {
   form: any;
   experienceId?: string;
+  /** The draft, for the idea's invites and board replies. */
+  draftId?: string;
   /**
    * The Venue tile routes to the Venue step rather than opening Add Partner.
    * Which venue an event is at is not a deal term — it carries an address, a
@@ -5577,6 +5635,8 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
           included.
         </p>
       </div>
+
+      <IdeaPartnersPanel form={form} draftId={draftId} />
 
       {/* ── Five tiles, Venue among them ───────────────────────────────────
           Venue is on this row because its deal is now agreed on this step
@@ -5831,7 +5891,11 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
                     </div>
                   )}
 
-                  {partner.source === 'invite_link' && (
+                  {partner.id.startsWith('idea-') && partner.inviteToken ? (
+                    <p className="mt-2 text-xs text-gray-500" data-testid={`partner-from-idea-${partner.id}`}>
+                      Invited from your idea. Their invite link stays the same, and publishing does not email them again.
+                    </p>
+                  ) : partner.source === 'invite_link' && (
                     <p className="mt-2 text-xs text-gray-500">
                       Their invite link is issued when you publish
                       {partner.email ? `, and emailed to ${partner.email}` : ''}.

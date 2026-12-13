@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import ActivityPicker from "@/components/ActivityPicker";
 import { categoryLabel, isActivity } from "@shared/eventCategories";
 import { DATE_OPTIONS_MAX } from "@shared/ideaDates";
+import { titleOutsideRule, titleRuleHint } from "@shared/eventTextRules";
 import { AddPhotoSlot, IdeaCardFace } from "@/components/events/IdeaCard";
 import { useAuth } from "@/hooks/useAuth";
 import { readPlaceFromSearch } from "@/lib/placeHandoff";
@@ -606,8 +607,20 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                   onChange={(event) => patch({ title: event.target.value })}
                   className="mt-2 h-12 rounded-xl text-base"
                   aria-invalid={!!errors.title || undefined}
+                  aria-describedby="idea-title-rule"
                   data-testid="idea-title"
                 />
+                {/* The one title rule (Tim, 11 Dec, point 1), said where the
+                    title is typed rather than when the event is published. */}
+                {!errors.title && (
+                  <p
+                    id="idea-title-rule"
+                    className={cn("mt-1.5 text-sm", titleOutsideRule(input.title) ? "text-amber-700" : "text-gray-500")}
+                    data-testid="idea-title-rule"
+                  >
+                    {titleRuleHint(input.title)}
+                  </p>
+                )}
                 <FieldError message={errors.title} testId="idea-error-title" />
               </div>
 
@@ -624,7 +637,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                   className="mt-2 min-h-[96px] rounded-xl text-base"
                   data-testid="idea-one-liner"
                 />
-                <p className="mt-1.5 text-sm text-gray-500">We use this to prefill your event later.</p>
+                <p className="mt-1.5 text-sm text-gray-500">Shown on your event's card. We also use it to start the full description.</p>
                 <FieldError message={errors.oneLiner} testId="idea-error-one-liner" />
               </div>
 

@@ -32,7 +32,7 @@ describe('dashboard menus on a phone', () => {
       expect(within(menu).getByText(item.label)).toBeTruthy();
     }
     expect(ORGANISER_MENU.map((item) => item.label)).toEqual([
-      'Overview', 'My events', 'Orders', 'Money', 'Deals', 'Promote', 'Community', 'Analytics', 'Settings',
+      'Overview', 'My events', 'Orders', 'Money', 'Deals', 'Collab board', 'Promote', 'Community', 'Analytics', 'Settings',
     ]);
     const list = menu.querySelector('ul')!;
     expect(list.className).toContain('grid');

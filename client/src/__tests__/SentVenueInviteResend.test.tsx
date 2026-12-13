@@ -2,42 +2,35 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import CreatorDashboard from '../pages/creator-dashboard';
+import DealsPage from '../pages/deals';
 
 // Bandido Cafe never received their invitation and the creator had no way to
-// send it again short of rebuilding the whole event.
+// send it again short of rebuilding the whole event. Since point 91 an email
+// invite is a thread on the one Deals page ("Awaiting venue"), and the same
+// card with Resend opens at /deals/invite/:id.
 
 const toast = vi.fn();
+const PATH = '/deals/invite/invite-1';
 
 vi.mock('wouter', () => ({
-  useLocation: () => ['/creator-dashboard', vi.fn()],
-  // The section comes from the address (27 Nov, point 5).
-  useSearch: () => 'tab=venue-offers',
-  Link: ({ children, href }: any) => <a href={href}>{children}</a>,
+  useLocation: () => [PATH, vi.fn()],
+  useSearch: () => '',
+  useRoute: (pattern: string) => {
+    const names: string[] = [];
+    const re = new RegExp('^' + pattern.replace(/:([A-Za-z]+)/g, (_m: string, name: string) => { names.push(name); return '([^/]+)'; }) + '$');
+    const match = PATH.match(re);
+    if (!match) return [false, null];
+    return [true, Object.fromEntries(names.map((name, index) => [name, match[index + 1]]))];
+  },
+  Link: ({ children, href, ...rest }: any) => <a href={href} {...rest}>{children}</a>,
 }));
 
 vi.mock('@/components/navigation', () => ({ default: () => <nav /> }));
-vi.mock('@/components/ProtectedRoute', () => ({ default: ({ children }: any) => <>{children}</> }));
-vi.mock('@/components/DashboardGuard', () => ({ default: ({ children }: any) => <>{children}</> }));
-vi.mock('@/components/Breadcrumb', () => ({ default: () => <div /> }));
-vi.mock('@/components/CreatorFlashDealFeed', () => ({ CreatorFlashDealFeed: () => <div /> }));
-vi.mock('@/components/embedded-pricing-calculator', () => ({ default: () => <div /> }));
-vi.mock('@/hooks/useBreadcrumbs', () => ({ useBreadcrumbs: () => [] }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
-const MOCK_USER = { id: 'creator-1', role: 'creator' };
+const MOCK_USER = { id: 'creator-1', role: 'creator', roles: ['participant', 'creator'] };
 
-vi.mock('@/hooks/useRoleAuth', () => ({
-  useCreatorAuth: () => ({
-    user: MOCK_USER,
-    isAuthenticated: true,
-    hasRequiredRole: true,
-    isLoading: false,
-  }),
-}));
-// The partner tooling gate reads the session directly, so a component tree with
-// no AuthProvider would sit on "Checking access…" forever and hide the tab this
-// file is about. Mocked here rather than wrapped in a provider: the real one
-// talks to Supabase.
+// The partner tooling gate reads the session directly. Mocked here rather than
+// wrapped in a provider: the real one talks to Supabase.
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ user: MOCK_USER, isAuthenticated: true, isLoading: false }),
 }));
@@ -60,7 +53,7 @@ const sentInvite = {
 let resendResponse: { status: number; body: any };
 let requests: Array<{ url: string; method: string }>;
 
-function renderDashboard() {
+function renderInvite() {
   requests = [];
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -87,8 +80,7 @@ function renderDashboard() {
     }
     const body = url.includes('/api/creator/venue-invites')
       ? [sentInvite]
-      // An approved creator: the Partners tab is gated on approval, not on the
-      // role, so the fixture has to say which of the two this account is.
+      // An approved creator: the deal tools are gated on approval.
       : url.includes('/api/partner-access')
         ? { state: "approved", canUseTooling: true, onboardingHref: null, title: "", message: "" }
         : url.includes('/api/creator-profile')
@@ -104,19 +96,16 @@ function renderDashboard() {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <CreatorDashboard />
+      <DealsPage />
     </QueryClientProvider>,
   );
 }
 
-/** The sent-invitations list lives on the Venue Offers tab. */
+/** The invite opens as its own thread on the Deals page. */
 async function openVenueOffers() {
   const user = userEvent.setup();
-  renderDashboard();
-  // Offers moved under the Partners group in the dashboard nav cleanup.
-  // Deals opens from the menu on the left (27 Nov, point 5): ?tab=venue-offers is already the section.
+  renderInvite();
   await screen.findByTestId('organiser-menu');
-  await user.click(await screen.findByTestId('partners-subtab-venue-offers'));
   return user;
 }
 

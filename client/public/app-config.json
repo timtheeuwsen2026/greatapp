@@ -16,8 +16,16 @@
       { "id": "home", "label": "Home", "icon": "house", "url": "/business" },
       { "id": "match", "label": "Match", "icon": "heart", "url": "/match" },
       { "id": "plan", "label": "Plan", "icon": "calendar-plus", "url": "/business/plan" },
-      { "id": "deals", "label": "Deals", "icon": "message-circle", "url": "/deal-rooms" },
+      { "id": "deals", "label": "Deals", "icon": "message-circle", "url": "/deals" },
       { "id": "promote", "label": "Promote", "icon": "star", "url": "/promoter" }
+    ]
+  },
+  "_aboutPromoterTabBar": "Point 91: the light tab bar for an account used \"As promoter\", in the same format. The site asks for it with window.AppForge.setTabBar(\"promoter\"), but only when window.AppForge.tabBarModes() returns a list that includes \"promoter\"; otherwise it asks for \"b2b\". A build that gets a value it does not know should show b2bTabBar for anything but \"participant\". The great:app-mode event carries detail.mode (the tab bar: participant, b2b or promoter) and detail.role (participant, creator, venue_provider, promoter, sponsor, service_provider or admin).",
+  "promoterTabBar": {
+    "items": [
+      { "id": "promote", "label": "Promote", "icon": "star", "url": "/promoter" },
+      { "id": "deals", "label": "Deals", "icon": "message-circle", "url": "/deals" },
+      { "id": "plan", "label": "Plan", "icon": "calendar-plus", "url": "/business/plan" }
     ]
   }
 }

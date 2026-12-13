@@ -1339,8 +1339,10 @@ export default function PromoterDashboard() {
         {/* Referral Code */}
         <PromoterInfoCard data={promoterInfo} isLoading={infoLoading} official={isOfficialDashboard} />
 
-        {/* Cashback / Earnings Summary */}
-        <EarningsSummaryCard data={earnings} isLoading={earningsLoading} official={isOfficialDashboard} />
+        {/* Cashback / Earnings Summary. "Money" in the promoter menu lands here (point 91). */}
+        <div id="money" className="scroll-mt-20">
+          <EarningsSummaryCard data={earnings} isLoading={earningsLoading} official={isOfficialDashboard} />
+        </div>
 
         {/* How Cashback / Earnings Work */}
         <Card className="mb-8 bg-blue-50/50 dark:bg-blue-950/20 border-blue-200 dark:border-blue-800">

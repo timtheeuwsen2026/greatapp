@@ -15,10 +15,16 @@ export function useRoleAuth(requiredRole: UserRole | 'any') {
   const isError = false;
   const { toast } = useToast();
 
+  // Every role the account really has (`roles` from /api/auth/user), not
+  // only the one in use: an organiser that also owns a venue is a venue
+  // (Tim, point 91: "requires venue provider privileges" for Bandidos).
+  const roles: string[] = Array.isArray((user as any)?.roles) ? (user as any).roles : [];
   const hasRequiredRole =
     requiredRole === 'any' ||
     user?.role === requiredRole ||
-    user?.role === 'admin';
+    user?.role === 'admin' ||
+    roles.includes(requiredRole) ||
+    roles.includes('admin');
   const isAuthorized = isAuthenticated && hasRequiredRole;
 
   useEffect(() => {

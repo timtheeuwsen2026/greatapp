@@ -118,7 +118,8 @@ export function buildProfileMenu(input: {
       roleItems.push({ key: "admin", label: "Admin dashboard", href: "/admin", icon: Shield });
     }
     if (isPartnerRole(role) || isAdmin) {
-      roleItems.push({ key: "deals", label: "Deals", description: "Agreements and proposals", href: "/deal-rooms", icon: Briefcase });
+      // One Deals page for every role (point 91, board U2b).
+      roleItems.push({ key: "deals", label: "Deals", description: "Chats, offers and agreements in one list", href: "/deals", icon: Briefcase });
     }
     roleItems.push(
       // "Collab ideas" (Tim, point 79): ideas posted by other partners. They

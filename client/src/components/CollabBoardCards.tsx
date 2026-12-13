@@ -128,7 +128,7 @@ export default function CollabBoardCards() {
         title: "Request sent",
         description: "It is in a deal room, where you can talk it through.",
         action: room?.id ? (
-          <ToastAction altText="Open the deal room" onClick={() => navigate(`/deal-rooms/${room.id}`)}>
+          <ToastAction altText="Open the deal room" onClick={() => navigate(`/deals/${room.id}`)}>
             Open
           </ToastAction>
         ) : undefined,

@@ -1,15 +1,7 @@
 import { Link } from "wouter";
 import { activityById, currentCategory, eventCategoryLabel, type EventCategoryId } from "@shared/eventCategories";
 import { eventStartsAt, eventTimeZone, formatInZone, parseClockTime } from "@shared/eventTime";
-import {
-  formatSlotPriceWithUnit,
-  formatSlotTime,
-  formatSpotsLeft,
-  slotBookHref,
-  slotIsFree,
-  slotTimesWithSpots,
-  type ListedOpenSlot,
-} from "@shared/venueOpenSlots";
+import { formatSlotPriceWithUnit, formatSlotTime, formatSpotsLeft, slotBookHref, slotIsFree, slotTimesWithSpots, type ListedOpenSlot, slotBookingLine, slotDaySummary } from "@shared/venueOpenSlots";
 import { GoingBadge } from "./GoingBadge";
 
 /**
@@ -170,20 +162,12 @@ export function slotCover(slot: ListedOpenSlot): string | null {
  * times there are. A paid slot is still a request: the spots it opened.
  */
 export function slotSpotsText(slot: ListedOpenSlot, day: string): string {
-  const times = slotTimesWithSpots(slot, day, slot.booked || {});
-  if (times.length > 1) {
-    const open = times.filter((time) => !time.full).length;
-    return open === 0 && slotIsFree(slot) ? "Full" : `${times.length} times`;
-  }
-  const spots = Number(slot.spots) || 0;
-  if (slotIsFree(slot) && times[0]) return formatSpotsLeft(times[0].left);
-  return `${spots} ${spots === 1 ? "spot" : "spots"}`;
+  return slotDaySummary(slot, day);
 }
 
 /** What Book does, in a line, when the venue wrote no line of its own. */
 export function slotBookLine(slot: ListedOpenSlot): string {
-  if (slotIsFree(slot)) return "Pick a time and your spot is held.";
-  return `Send a request and ${slot.venueName || "the venue"} confirms it in a chat. Nothing is charged now.`;
+  return slotBookingLine(slot, slot.venueName);
 }
 
 /**

@@ -99,7 +99,7 @@ describe('Events: open slots and Going', () => {
     const row = await screen.findByTestId(`slot-row-casa-${tomorrow}`);
     expect(row.textContent).toContain('La Casa Coffee');
     expect(row.textContent).toContain('12:00 to 13:00');
-    expect(row.textContent).toContain('4 spots');
+    expect(row.textContent).toContain('4 left');
     expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).textContent).toBe('€10 per person · Book');
     expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).getAttribute('href'))
       .toBe(`/v/la-casa-coffee?slot=casa&date=${tomorrow}`);

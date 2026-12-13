@@ -9,9 +9,7 @@ import { eventCategoryLabel } from "@shared/eventCategories";
 import { isConceptDraft } from "@shared/conceptIdea";
 import { isBookingStanding, participantStatus } from "@shared/participantStatus";
 import { MySlotBookings } from "@/components/events/MySlotBookings";
-import { slotHref } from "@/components/events/eventBits";
 import { attentionItems, type AttentionItem } from "@/lib/planAttention";
-import { formatSlotDay, localToday, type ListedOpenSlot } from "@shared/venueOpenSlots";
 
 /** The start flow that already works in the app (Create experience). */
 const START_HREF = "/create-experience";
@@ -48,9 +46,6 @@ type JoinedIdea = {
   joinCount: number;
   posterFirstName: string | null;
 };
-
-/** A slot saved with a swipe on Swipe (GET /api/saved-slots). */
-type SavedSlotRow = { id: string; slotId: string; day: string; start?: string | null; slot?: ListedOpenSlot | null };
 
 type DraftRow = {
   id: string;
@@ -162,12 +157,6 @@ export default function PlanPage() {
     queryKey: ["/api/experience-drafts"],
     enabled: isAuthenticated,
   });
-  // Open slots saved with a swipe. The list may not exist yet: then none.
-  const { data: savedSlots = [] } = useQuery<SavedSlotRow[]>({
-    queryKey: ["/api/saved-slots"],
-    enabled: isAuthenticated,
-    retry: false,
-  });
   // For "Needs your attention": the same reads as the top bar and Partner Home.
   const { data: inbox } = useQuery<{ unreadCount: number }>({
     queryKey: ["/api/messages/inbox"],
@@ -198,10 +187,6 @@ export default function PlanPage() {
     ideas: Array.isArray(openIdeas) ? openIdeas : [],
     now,
   });
-  const today = localToday();
-  const upcomingSavedSlots = (Array.isArray(savedSlots) ? savedSlots : [])
-    .filter((entry) => entry && entry.day >= today)
-    .sort((a, b) => a.day.localeCompare(b.day));
   const myDrafts = (Array.isArray(drafts) ? drafts : [])
     .slice()
     .sort((a, b) => new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime());
@@ -281,7 +266,8 @@ export default function PlanPage() {
               const booked = new Set(tickets.map((booking) => booking.experience?.id));
               const upcomingSaved = (Array.isArray(saved) ? saved : [])
                 .filter((event) => event.status !== "cancelled" && !booked.has(event.id) && isUpcoming(event, now));
-              return (upcomingSaved.length > 0 || upcomingSavedSlots.length > 0) && (
+              // Saved open slots are listed by MySlotBookings above, with Remove and Book.
+              return upcomingSaved.length > 0 && (
                 <Section title="Saved" icon={Bookmark} testId="plan-saved">
                   {upcomingSaved.map((event) => (
                     <Row
@@ -291,16 +277,6 @@ export default function PlanPage() {
                       sub={[formatEventWhen(event, { weekday: true }), event.location].filter(Boolean).join(" · ")}
                       tag="Saved"
                       testId={`plan-saved-${event.id}`}
-                    />
-                  ))}
-                  {upcomingSavedSlots.map((entry) => (
-                    <Row
-                      key={entry.id}
-                      href={entry.slot ? slotHref(entry.slot, entry.day) : "/venues"}
-                      title={entry.slot?.title || "Open slot"}
-                      sub={[`${formatSlotDay(entry.day)}${entry.start ? `, ${entry.start}` : ""}`, entry.slot?.venueName].filter(Boolean).join(" · ")}
-                      tag="Saved open slot"
-                      testId={`plan-saved-slot-${entry.id}`}
                     />
                   ))}
                 </Section>

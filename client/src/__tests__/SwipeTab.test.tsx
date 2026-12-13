@@ -202,7 +202,7 @@ describe('Swipe tab', () => {
     data['/api/venue-open-slots'] = [plain];
     renderSwipe();
     const slotCard = within(await screen.findByTestId(/^deck-card-slot:gym\|/));
-    expect(slotCard.getByTestId('card-count').textContent).toBe('3 times');
+    expect(slotCard.getByTestId('card-count').textContent).toBe('3 times · 30 spots left');
   });
 
   it('swipe right saves an event to Plan', async () => {

@@ -38,7 +38,7 @@ const inTwoDays = (() => {
 })();
 
 describe('Plan: Needs your attention', () => {
-  it('shows what waits at the top, each with its action, and the saved slots under Saved', async () => {
+  it('shows what waits at the top, each with its action', async () => {
     renderPlan({
       '/api/bookings/my-bookings': [{
         id: 'b1',
@@ -63,10 +63,9 @@ describe('Plan: Needs your attention', () => {
     // Invites only when the account has Partner Home.
     expect(within(strip).queryByTestId('plan-attention-invites')).toBeNull();
 
-    const saved = await screen.findByTestId('plan-saved-slot-s1');
-    expect(saved.textContent).toContain('Open gym');
-    expect(saved.textContent).toContain('La Huella');
-    expect(saved.getAttribute('href')).toBe(`/v/la-huella?slot=gym&date=${inTwoDays}`);
+    // Saved open slots are listed by MySlotBookings (its own test covers them), once.
+    expect(screen.getByTestId('my-slot-bookings')).toBeTruthy();
+    expect(screen.queryByTestId('plan-saved-slot-s1')).toBeNull();
   });
 
   it('shows no strip when nothing waits, and copes with no saved-slots list yet', async () => {

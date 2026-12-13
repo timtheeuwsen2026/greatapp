@@ -34,6 +34,8 @@ export default function CollabInvitePage() {
 
   const { data, isLoading, isError, refetch } = useQuery<{
     invite: { id: string; partnerType: string; status: string; email: string | null };
+    /** Set once the idea is an event and this invite a partner on it. */
+    eventDealPath?: string | null;
     idea: {
       id: string;
       title: string;
@@ -223,7 +225,16 @@ export default function CollabInvitePage() {
               <p className="mt-4 whitespace-pre-line text-sm text-gray-700">{idea.description}</p>
             )}
 
-            {alreadyAccepted ? (
+            {data?.eventDealPath && !declined ? (
+              <div className="mt-5" data-testid="collab-invite-event-deal">
+                <p className="text-sm text-gray-600">
+                  This idea is now an event, and you are on it as a partner. See the deal and answer it there.
+                </p>
+                <Button className="mt-3 w-full" onClick={() => navigate(data.eventDealPath!)} data-testid="button-collab-invite-see-deal">
+                  See the deal
+                </Button>
+              </div>
+            ) : alreadyAccepted ? (
               <p className="mt-5 text-sm text-gray-600" data-testid="text-collab-invite-accepted">
                 You've already accepted this one — it's on your Partner Home.
               </p>

@@ -6674,7 +6674,8 @@ export class DatabaseStorage implements IStorage {
         } else {
           const [created] = await tx
             .insert(experiencePartners)
-            .values({ ...values, refCode: `${(values.refCode || "partner").slice(0, 50)}-${randomBytes(5).toString("hex")}`, status: "invited" })
+            // A partner who already said no to the idea's invite arrives declined, never invited again.
+            .values({ ...values, refCode: `${(values.refCode || "partner").slice(0, 50)}-${randomBytes(5).toString("hex")}`, status: entry.status === "declined" ? "declined" : "invited" })
             .returning();
           if (created) keptIds.add(created.id);
         }

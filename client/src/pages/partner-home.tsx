@@ -21,6 +21,20 @@ import {
   Handshake, Loader2, MessageSquare, Shield, Users,
 } from "lucide-react";
 
+/** An invite from an organiser's idea (Tim, 11 Dec): before the idea is an event, or when its deal waits for you. */
+type IdeaInvite = {
+  id: string;
+  ideaTitle: string;
+  posterName: string;
+  needLabel: string;
+  dealLine: string | null;
+  status: string;
+  statusLabel: string;
+  url: string;
+  isEvent: boolean;
+  waitingOnYou: boolean;
+};
+
 type PartnerEvent = {
   id: string;
   status: string;
@@ -70,6 +84,7 @@ export default function PartnerHome() {
     stats: { peopleBrought: number; activeEvents: number; creditsEarned: number };
     pending: PartnerEvent[];
     confirmed: PartnerEvent[];
+    ideaInvites?: IdeaInvite[];
   }>({
     queryKey: ["/api/partner-home"],
     enabled: isAuthenticated,
@@ -160,6 +175,7 @@ export default function PartnerHome() {
   const stats = data?.stats || { peopleBrought: 0, activeEvents: 0, creditsEarned: 0 };
   const pending = data?.pending || [];
   const confirmed = data?.confirmed || [];
+  const ideaInvites = data?.ideaInvites || [];
 
   // Not an error state: an account with no partner deals yet is a perfectly
   // ordinary account. It is told what would put something here.
@@ -280,6 +296,49 @@ export default function PartnerHome() {
                         Decline
                       </Button>
                     </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* ── Invites from an organiser's idea ───────────────────────────────
+            The invite page promises they are here, so they are: before the
+            idea is an event, and once it is, until the deal is answered. */}
+        {ideaInvites.length > 0 && (
+          <section className="mb-8" data-testid="section-idea-invites">
+            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">
+              Invites from ideas
+            </h2>
+            <div className="space-y-3">
+              {ideaInvites.map((invite) => (
+                <Card key={invite.id} data-testid={`idea-invite-${invite.id}`}>
+                  <CardContent className="p-4">
+                    <div className="mb-3 flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-gray-900">{invite.ideaTitle}</p>
+                        <p className="text-xs text-gray-600">
+                          {invite.posterName} is looking for {invite.needLabel.charAt(0).toLowerCase()}{invite.needLabel.slice(1)}
+                          {invite.dealLine ? ` · ${invite.dealLine}` : ""}
+                        </p>
+                      </div>
+                      <Badge
+                        className={
+                          invite.waitingOnYou
+                            ? "shrink-0 bg-amber-100 text-amber-800 hover:bg-amber-100"
+                            : "shrink-0 bg-emerald-100 text-emerald-800 hover:bg-emerald-100"
+                        }
+                        data-testid={`idea-invite-status-${invite.id}`}
+                      >
+                        {invite.statusLabel}
+                      </Badge>
+                    </div>
+                    <Link href={invite.url}>
+                      <Button size="sm" variant={invite.waitingOnYou ? "default" : "outline"} data-testid={`button-open-idea-invite-${invite.id}`}>
+                        {invite.isEvent ? "See the deal" : invite.waitingOnYou ? "See the idea and answer" : "See the idea"}
+                      </Button>
+                    </Link>
                   </CardContent>
                 </Card>
               ))}

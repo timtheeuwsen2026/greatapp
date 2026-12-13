@@ -40,7 +40,8 @@ export default function BusinessHome() {
   });
 
   const groups = groupDealThreads(rooms.data?.threads ?? []);
-  const openRooms = [...groups.needsYou, ...groups.open];
+  // Open deals that do not need you: the ones above are not listed twice.
+  const openRooms = groups.open;
   const unread = groups.needsYou;
   const matches = (suggestions.data?.suggestions ?? []).slice(0, 3);
   const firstName = user?.firstName || "";
@@ -146,7 +147,7 @@ export default function BusinessHome() {
           </div>
           {rooms.isLoading ? (
             <Skeleton className="h-16 w-full" />
-          ) : openRooms.length === 0 ? (
+          ) : openRooms.length === 0 && unread.length === 0 ? (
             <Card>
               <CardContent className="flex items-center justify-between gap-3 py-5 text-sm text-gray-600">
                 <span>No open deals. An offer or a match opens a deal room with the chat.</span>

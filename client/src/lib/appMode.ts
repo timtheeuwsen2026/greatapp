@@ -237,10 +237,8 @@ export function useAppMode(roles: readonly string[] | null | undefined, account?
   const options = useMemo(() => switchRoles(roles), [roles]);
   const fallback = firstLoginMode(roles, account?.signupRole, account?.role);
   const mode = resolveAppMode(stored, roles, fallback);
-  const setMode = useCallback((next: AppMode) => {
-    storeAppMode(next);
-    tellShellAppMode(next);
-  }, []);
+  // Stored here; useAppModeShellSync (App.tsx) tells the shell once it changes.
+  const setMode = useCallback((next: AppMode) => storeAppMode(next), []);
   return {
     mode,
     setMode,

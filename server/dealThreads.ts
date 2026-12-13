@@ -1,5 +1,5 @@
 import type { Express } from "express";
-import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, or } from "drizzle-orm";
 import { db } from "./db";
 import { storage } from "./storage";
 import {
@@ -146,8 +146,10 @@ export async function ensureDealRoomRow(input: EnsureInput): Promise<{ room: Dea
       createdAt: startedAt,
     });
   }
-  await markRead(room.id, input.initiatorId);
-  if (input.quiet) await markRead(room.id, input.counterpartId);
+  // Read up to the room's own start, so the dot compares like with like
+  // (the offer's date can come from the database clock).
+  await markRead(room.id, input.initiatorId, input.quiet ? startedAt : new Date());
+  if (input.quiet) await markRead(room.id, input.counterpartId, startedAt);
   return { room, created: true };
 }
 
@@ -285,7 +287,9 @@ export async function ensureVenueDealRoom(experienceId: string, opts: { quiet?: 
     currentTerms: contract ? { model: contract.model, note: terms } : {},
     openingMessage: contract ? `sent an offer${terms ? `: ${terms}` : ""}.` : null,
     openingIsAction: true,
-    startedAt: opts.quiet ? new Date(contract?.createdAt || event.createdAt || Date.now()) : null,
+    // Never later than now: a date written by the database clock can read
+    // as hours ahead when the database does not run on UTC.
+    startedAt: opts.quiet ? new Date(Math.min(new Date(contract?.createdAt || event.createdAt || Date.now()).getTime() || Date.now(), Date.now())) : null,
     quiet: opts.quiet,
   });
   return { room, created, organiserId, venueOwnerId };
@@ -315,7 +319,10 @@ async function openRoomsForOldOffers(userId: string, roomKeys: Set<string>): Pro
     .select({ experienceId: venueContracts.experienceId, venueId: venueContracts.venueId, status: venueContracts.status })
     .from(venueContracts)
     .innerJoin(experiences, eq(venueContracts.experienceId, experiences.id))
+    .innerJoin(venues, eq(venues.id, venueContracts.venueId))
     .where(and(
+      // An organiser booking its own venue has nobody to negotiate with.
+      ne(venues.createdBy, venueContracts.creatorId),
       venueIds.length
         ? or(eq(venueContracts.creatorId, userId), inArray(venueContracts.venueId, venueIds))
         : eq(venueContracts.creatorId, userId),

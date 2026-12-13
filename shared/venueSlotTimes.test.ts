@@ -181,7 +181,8 @@ describe("payout per booking (La Huella, 10 Dec)", () => {
   it("counts an hourly price over the length of a time", () => {
     const hourly = slotPayout(slot({ pricePerPerson: 20, ticketType: "paid", priceUnit: "hour", slotMinutes: 30 }));
     expect(hourly.perBooking).toBe(8.5);
-    expect(hourly.line).toContain("per booking");
+    // Paid online per person: each person books a time of that length.
+    expect(hourly.line).toBe("You get €8.50 per person · paid out 1 day after the session");
   });
 
   it("says free, pay what you want and words plainly", () => {
@@ -192,10 +193,21 @@ describe("payout per booking (La Huella, 10 Dec)", () => {
       .toContain("add-ons: you get the full price");
   });
 
-  it("says paid times are paid in the chat until online payment for slots is on", () => {
+  it("says paid times are paid online now, and what still goes through the chat", () => {
     expect(slotPayout(slot({ pricePerPerson: 10, ticketType: "paid", priceUnit: "person" })).line).toBe(
+      "You get €8.50 per person · paid out 1 day after the session",
+    );
+    expect(slotPayout(slot({ pricePerPerson: 10, ticketType: "paid", priceUnit: "person" }), { onlinePayment: false }).line).toBe(
       "For now people pay you as agreed in the chat. Once online payment is on: you get €8.50 per person · paid out 1 day after the session",
     );
+    // One price for the whole time is agreed in the chat.
+    expect(slotPayout(slot({ pricePerPerson: 80, ticketType: "paid", priceUnit: "slot" })).line).toBe("Paid as you agree in the chat");
     expect(slotPayout(slot({ ticketType: "free" })).line).toBe("Free: nothing to pay out");
+  });
+
+  it("says a minimum group is charged only once it is reached", () => {
+    expect(slotPayout(slot({ pricePerPerson: 10, ticketType: "paid", priceUnit: "person", minPeople: 4 })).line).toBe(
+      "You get €8.50 per person · paid out 1 day after the session · charged only once the minimum is reached",
+    );
   });
 });

@@ -163,7 +163,8 @@ export function BookRow({
     <div className="flex items-center gap-2.5 rounded-[14px] border bg-white px-3 py-2.5 dark:bg-gray-900" data-testid={testId}>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-extrabold text-gray-950 dark:text-white">{title}</p>
-        {sub && <p className="truncate text-xs text-gray-600 dark:text-gray-400">{sub}</p>}
+        {/* Two lines on a phone: the spots and the minimum must stay readable (Tim, 11 Dec). */}
+        {sub && <p className="line-clamp-2 text-xs text-gray-600 dark:text-gray-400">{sub}</p>}
       </div>
       {price && <span className="shrink-0 text-sm font-extrabold">{price}</span>}
       {action}

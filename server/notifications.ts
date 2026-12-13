@@ -2,6 +2,7 @@ import { formatEventWhen } from "@shared/eventTime";
 import { orderAddons } from "@shared/eventOrders";
 import { venueInviteTerms } from '@shared/venueInviteTerms';
 import { groupPaymentPromise } from "@shared/groupCount";
+import { isSlotEventSlug, slotHoldLine } from "@shared/venueOpenSlots";
 import sgMail from '@sendgrid/mail';
 import { createHash } from 'node:crypto';
 import { storage } from './storage';
@@ -1154,7 +1155,10 @@ The Great. Team
 
       if (bookingDecision.kind === 'pre_mvg') {
         subject = `Spot reserved! We need ${remainingMvgSpots} more people to confirm ${experience.title}`;
-        const bodyText = `Hey ${user.firstName || 'there'}, you are officially on the roster for ${experience.title}! ${groupPaymentPromise((experience as any).mvgMin || experience.minimumParticipants, (experience as any).mvgDeadline)} We still need ${remainingMvgSpots} more people to lock it in. The system just announced your arrival in the Community Hub. Jump in, say hi, and introduce yourself to the squad!`;
+        const bodyText = `Hey ${user.firstName || 'there'}, you are officially on the roster for ${experience.title}! ${['pending', 'deposit_authorized'].includes(String(booking.status)) && isSlotEventSlug((experience as any).slug)
+          // A paid open slot time only holds the card until the minimum (Tim, 11 Dec).
+          ? slotHoldLine((experience as any).mvgMin || experience.minimumParticipants, (experience as any).mvgDeadline)
+          : groupPaymentPromise((experience as any).mvgMin || experience.minimumParticipants, (experience as any).mvgDeadline)} We still need ${remainingMvgSpots} more people to lock it in. The system just announced your arrival in the Community Hub. Jump in, say hi, and introduce yourself to the squad!`;
         const email = renderBaseEmail({
           to: user.email,
           bodyText,

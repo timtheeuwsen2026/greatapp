@@ -1,13 +1,19 @@
 import type { Express } from "express";
-import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
-import { venueAvailability, venueOpenSlots, venueSlotBookings, venues } from "@shared/schema";
+import { bookings, venueAvailability, venueOpenSlots, venueSlotBookings, venues } from "@shared/schema";
+import { GROUP_COUNTED_STATUSES } from "@shared/groupCount";
 import {
   addDays,
   formatSlotDay,
+  slotBookingOpensAt,
   slotIsExpired,
   slotIsFree,
+  slotMinimum,
+  slotMinimumDeadline,
+  slotMinimumProgress,
+  slotMinScope,
   slotOccurrences,
   slotTicketType,
   slotTimeKey,
@@ -15,6 +21,7 @@ import {
   type OpenSlotInput,
   type SlotAddon,
 } from "@shared/venueOpenSlots";
+import { freeGroupRows } from "./slotGroups";
 import { DEFAULT_TIME_ZONE } from "@shared/eventTime";
 import { isAuthenticated } from "./supabaseAuth";
 import { storage } from "./storage";
@@ -22,9 +29,13 @@ import { storage } from "./storage";
 /**
  * Bookable times of a venue's open slots and the spots held on them (La
  * Huella, 10 Dec; board D7). A participant picks a day and one time; a free
- * time holds a spot at once and shows in Plan. Paid and pay what you want
- * slots are still a request in a chat (SlotBookSheet) until card payment for
- * slots is decided.
+ * time holds a spot at once and shows in Plan. A paid or pay what you want
+ * time goes through the event checkout (server/slotCheckout.ts); its row here
+ * points at the event booking, whose status decides whether the spot counts.
+ *
+ * With a minimum group (Tim, 11 Dec) a free time is reserved as usual; when
+ * the minimum is reached everyone is told it goes ahead, and when it is not
+ * reached by the deadline the bookings are cancelled (slotGroups.ts).
  */
 
 function signedInId(req: any): string | null {
@@ -32,7 +43,7 @@ function signedInId(req: any): string | null {
 }
 
 /** Today and the clock in Barcelona, where the slots are: "YYYY-MM-DD", "HH:MM". */
-export function cityNow(now: Date = new Date(), timeZone = DEFAULT_TIME_ZONE): { day: string; clock: string } {
+export function cityNow(now: Date = new Date(), timeZone = DEFAULT_TIME_ZONE): { day: string; clock: string; at: Date } {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-GB", {
       timeZone,
@@ -44,7 +55,7 @@ export function cityNow(now: Date = new Date(), timeZone = DEFAULT_TIME_ZONE): {
       hourCycle: "h23",
     }).formatToParts(now).map((part) => [part.type, part.value]),
   );
-  return { day: `${parts.year}-${parts.month}-${parts.day}`, clock: `${parts.hour}:${parts.minute}` };
+  return { day: `${parts.year}-${parts.month}-${parts.day}`, clock: `${parts.hour}:${parts.minute}`, at: now };
 }
 
 // ── Stored columns of a slot ────────────────────────────────────────────────
@@ -94,6 +105,8 @@ export function slotColumns(input: OpenSlotInput, catalog: unknown, previous: Sl
     photoUrl: input.photoUrl,
     ticketType: input.ticketType,
     addons: slotAddonsFrom(input.addonIds, catalog, previous),
+    minPeople: input.minPeople,
+    minScope: input.minScope,
   };
 }
 
@@ -124,12 +137,34 @@ export function slotAsInput(slot: any) {
     // Old slots say paid with no price: read them as they show, free.
     ticketType: slotTicketType(slot),
     addonIds: (Array.isArray(slot.addons) ? slot.addons : []).map((entry: SlotAddon) => entry.id),
+    minPeople: slot.minPeople ?? null,
+    minScope: slot.minScope === "day" ? "day" : "time",
   };
 }
 
 // ── Counting ────────────────────────────────────────────────────────────────
 
-/** People on confirmed bookings, per slot and per slotTimeKey, from `fromDay` on. */
+/**
+ * A row whose spot counts: a free booking that is confirmed, or a paid one
+ * whose event booking still holds a place (paid, or the card held for the
+ * minimum). Use with a left join of bookings on booking_id.
+ */
+export function heldSpot() {
+  return or(
+    and(isNull(venueSlotBookings.bookingId), eq(venueSlotBookings.status, "confirmed")),
+    and(
+      isNotNull(venueSlotBookings.bookingId),
+      isNull(bookings.cancelledAt),
+      inArray(bookings.status, [...GROUP_COUNTED_STATUSES] as any),
+    ),
+  );
+}
+
+/**
+ * People per slot and per slotTimeKey, from `fromDay` on: free bookings and
+ * paid ones, cards held for a minimum included (the `booked` map of
+ * GET /api/venue-open-slots).
+ */
 export async function bookedBySlot(slotIds: string[], fromDay: string, toDay?: string): Promise<Map<string, Record<string, number>>> {
   const out = new Map<string, Record<string, number>>();
   if (!slotIds.length) return out;
@@ -141,9 +176,10 @@ export async function bookedBySlot(slotIds: string[], fromDay: string, toDay?: s
       people: sql<number>`coalesce(sum(${venueSlotBookings.people}), 0)::int`,
     })
     .from(venueSlotBookings)
+    .leftJoin(bookings, eq(bookings.id, venueSlotBookings.bookingId))
     .where(and(
       inArray(venueSlotBookings.slotId, slotIds),
-      eq(venueSlotBookings.status, "confirmed"),
+      heldSpot(),
       gte(venueSlotBookings.day, fromDay),
       toDay ? lte(venueSlotBookings.day, toDay) : undefined,
     ))
@@ -179,7 +215,7 @@ async function blockedDays(venueId: string, from: string, to: string): Promise<S
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** A published slot of an approved venue that has not expired, with its venue. */
-async function liveSlot(slotId: string) {
+export async function liveSlot(slotId: string) {
   const [row] = await db
     .select({ slot: venueOpenSlots, venueName: venues.name, venueSlug: venues.slug, venueOwner: venues.createdBy, approved: venues.approved })
     .from(venueOpenSlots)
@@ -191,7 +227,7 @@ async function liveSlot(slotId: string) {
 }
 
 /** The bookable days and times of a slot from `from` for `days` days, with spots left. */
-export async function slotTimesFor(slot: any, from: string, days: number, now = cityNow()) {
+export async function slotTimesFor(slot: any, from: string, days: number, now: { day: string; clock: string; at?: Date } = cityNow()) {
   const start = from < now.day ? now.day : from;
   const span = Math.max(1, Math.min(120, Math.floor(days) || 60));
   const last = addDays(start, span - 1);
@@ -200,14 +236,37 @@ export async function slotTimesFor(slot: any, from: string, days: number, now = 
     blockedDays(slot.venueId, start, last),
   ]);
   const counts = booked.get(slot.id) ?? {};
+  const moment = now.at ?? new Date();
   return slotOccurrences(slot, start, span)
     .filter((day) => !blocked.has(day))
     .map((day) => ({
       day,
       // A time that has started today can no longer be booked.
-      times: slotTimesWithSpots(slot, day, counts).filter((time) => !(day === now.day && time.start <= now.clock)),
+      times: slotTimesWithSpots(slot, day, counts)
+        .filter((time) => !(day === now.day && time.start <= now.clock))
+        .map((time) => ({ ...time, ...minimumState(slot, day, time.start, counts, moment) })),
     }))
     .filter((entry) => entry.times.length > 0);
+}
+
+/**
+ * The minimum of one time, as the sheet shows it: how many are in, the
+ * deadline, from when a paid time can be booked (its card is held until the
+ * deadline, SLOT_HOLD_DAYS), and whether it is closed: the deadline passed and
+ * the minimum was not reached.
+ */
+export function minimumState(slot: any, day: string, start: string, counts: Record<string, number>, now: Date = new Date()) {
+  const progress = slotMinimumProgress(slot, counts, day, start);
+  if (!progress) return { minimum: null, inSoFar: null, deadline: null, opensAt: null, closed: false };
+  const deadline = slotMinimumDeadline(slot, day, start);
+  const opensAt = slotBookingOpensAt(slot, day, start);
+  return {
+    minimum: progress.minimum,
+    inSoFar: progress.count,
+    deadline: deadline ? deadline.toISOString() : null,
+    opensAt: opensAt && opensAt.getTime() > now.getTime() ? opensAt.toISOString() : null,
+    closed: !progress.met && !!deadline && deadline.getTime() <= now.getTime(),
+  };
 }
 
 const bookInputSchema = z.object({
@@ -217,6 +276,40 @@ const bookInputSchema = z.object({
   note: z.string().trim().max(500).optional().nullable(),
   addonIds: z.array(z.string().min(1).max(100)).max(20).optional().default([]),
 });
+
+/**
+ * A free time with a minimum: the booking that reaches it tells everyone in
+ * the group (and the venue) that it goes ahead. Said once per group.
+ */
+async function tellGoingAhead(row: { slot: any; venueName: string | null; venueOwner: string }, day: string, start: string, added: number) {
+  const minimum = slotMinimum(row.slot);
+  if (!minimum) return;
+  const rows = await freeGroupRows(row.slot, day, start);
+  const count = rows.reduce((sum, entry) => sum + (Number(entry.people) || 0), 0);
+  // Only the booking that crossed the line sends it.
+  if (count < minimum || count - added >= minimum) return;
+  const perDay = slotMinScope(row.slot) === "day";
+  const when = perDay ? formatSlotDay(day) : `${formatSlotDay(day)}, ${start}`;
+  const groupKey = perDay ? `${day}|day` : slotTimeKey(day, start);
+  await Promise.all([
+    ...Array.from(new Set(rows.map((entry) => entry.userId))).map((userId) => storage.addUserNotice({
+      userId,
+      noticeKey: `slot-minimum-on:${row.slot.id}:${groupKey}:${userId}`,
+      kind: "slot_booking",
+      title: `It's on: ${row.slot.title}`,
+      body: `${when} at ${row.venueName}: ${minimum} people are in, so it goes ahead.`,
+      link: "/plan",
+    })),
+    storage.addUserNotice({
+      userId: row.venueOwner,
+      noticeKey: `slot-minimum-on:${row.slot.id}:${groupKey}:venue`,
+      kind: "slot_booking",
+      title: `Going ahead: ${row.slot.title}`,
+      body: `${when}: the minimum of ${minimum} people is reached.`,
+      link: "/venue-dashboard?tab=schedule",
+    }),
+  ]);
+}
 
 class BookingProblem extends Error {
   constructor(public status: number, message: string) {
@@ -252,12 +345,15 @@ export function registerSlotBookingRoutes(app: Express) {
       if (!row) return res.status(404).json({ message: "This slot is no longer open" });
       if (row.venueOwner === userId) return res.status(400).json({ message: "This is your own slot" });
       if (!slotIsFree(row.slot)) {
-        return res.status(409).json({ message: "This slot is paid. Send the venue a booking request instead." });
+        return res.status(409).json({ message: "This slot is paid. Book it with Pay to book." });
       }
       const now = cityNow();
       const available = await slotTimesFor(row.slot, input.day, 1, now);
       const time = available.find((entry) => entry.day === input.day)?.times.find((entry) => entry.start === input.startTime);
       if (!time) return res.status(409).json({ message: "That time can't be booked. Pick another one." });
+      if (time.closed) {
+        return res.status(409).json({ message: "Too few people booked this time by the deadline, so it is off. Pick another time." });
+      }
       const addons = slotAddonsFrom(input.addonIds, [], (row.slot.addons ?? []) as SlotAddon[]);
 
       const result = await db.transaction(async (tx) => {
@@ -278,11 +374,12 @@ export function registerSlotBookingRoutes(app: Express) {
         const [{ taken }] = await tx
           .select({ taken: sql<number>`coalesce(sum(${venueSlotBookings.people}), 0)::int` })
           .from(venueSlotBookings)
+          .leftJoin(bookings, eq(bookings.id, venueSlotBookings.bookingId))
           .where(and(
             eq(venueSlotBookings.slotId, row.slot.id),
             eq(venueSlotBookings.day, input.day),
             eq(venueSlotBookings.startTime, input.startTime),
-            eq(venueSlotBookings.status, "confirmed"),
+            heldSpot(),
           ));
         const left = Math.max(0, (Number(row.slot.spots) || 0) - (Number(taken) || 0));
         if (left <= 0) throw new BookingProblem(409, "This time is full. Pick another one.");
@@ -326,6 +423,8 @@ export function registerSlotBookingRoutes(app: Express) {
             link: "/plan",
           }),
         ]).catch((error) => console.error("Slot booking notice failed:", error));
+        await tellGoingAhead(row, input.day, time.start, result.booking.people)
+          .catch((error) => console.error("Slot going-ahead notice failed:", error));
       }
       res.status(result.already ? 200 : 201).json({
         ...result.booking,
@@ -359,6 +458,8 @@ export function registerSlotBookingRoutes(app: Express) {
         .where(and(
           eq(venueSlotBookings.userId, userId),
           eq(venueSlotBookings.status, "confirmed"),
+          // A paid time is an event booking: it shows with the other bookings in Plan.
+          isNull(venueSlotBookings.bookingId),
           gte(venueSlotBookings.day, addDays(cityNow().day, -1)),
         ))
         .orderBy(asc(venueSlotBookings.day), asc(venueSlotBookings.startTime))
@@ -382,6 +483,8 @@ export function registerSlotBookingRoutes(app: Express) {
           eq(venueSlotBookings.id, req.params.id),
           eq(venueSlotBookings.userId, userId),
           eq(venueSlotBookings.status, "confirmed"),
+          // A paid time is cancelled as an event booking, with its refund rules.
+          isNull(venueSlotBookings.bookingId),
         ))
         .returning();
       if (!updated) return res.status(404).json({ message: "Booking not found" });

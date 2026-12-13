@@ -12,7 +12,8 @@ vi.mock('wouter', () => ({
 }));
 
 vi.mock('@/components/navigation', () => ({ default: () => <nav /> }));
-vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: null, isAuthenticated: false, isLoading: false }) }));
+const auth = vi.hoisted(() => ({ current: { user: null as any, isAuthenticated: false, isLoading: false } }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth.current }));
 vi.mock('@/components/ReviewSummary', () => ({ ReviewSummary: () => null }));
 
 // Mock fetch
@@ -289,9 +290,25 @@ describe('PublicVenuePage', () => {
     });
     expect(screen.getAllByText('€12 per person').length).toBeGreaterThan(0);
     expect(screen.getByTestId('week-strip')).toBeInTheDocument();
-    expect(screen.getAllByText('Open to collab').length).toBeGreaterThan(0);
-    expect(screen.getByText('A group that brings people')).toBeInTheDocument();
     expect(screen.getByTestId('button-book-venue')).toHaveTextContent('Book a spot');
+    // Tim, 11 Dec (point 2): someone who wants to train sees the slots and
+    // Book, not what the venue offers organisers.
+    expect(screen.queryByText('Open to collab')).toBeNull();
+    expect(screen.queryByText('A group that brings people')).toBeNull();
+    expect(screen.queryByTestId('button-collab-venue')).toBeNull();
+
+    // As organiser (the B2B mode) the collab side is there, with Collab.
+    window.localStorage.setItem('great.appMode', 'b2b');
+    auth.current = { user: { id: 'organiser', roles: ['participant', 'creator'] }, isAuthenticated: true, isLoading: false };
+    try {
+      renderComponent();
+      await waitFor(() => expect(screen.getAllByText('Open to collab').length).toBeGreaterThan(0));
+      expect(screen.getAllByText('A group that brings people').length).toBeGreaterThan(0);
+      expect(screen.getAllByTestId('button-collab-venue').length).toBeGreaterThan(0);
+    } finally {
+      window.localStorage.removeItem('great.appMode');
+      auth.current = { user: null, isAuthenticated: false, isLoading: false };
+    }
   });
   // Tim, 7 Dec: Book on an open slot card in Events lands on the venue page
   // with ?slot=&date=, and Book a spot opens on that slot and day, even one

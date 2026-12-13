@@ -13,6 +13,7 @@ import {
   pgEnum,
   date,
   unique,
+  uniqueIndex,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
@@ -2673,8 +2674,8 @@ export const venueFlashDeals = pgTable("venue_flash_deals", {
  * A venue's open slot (Tim, 2 Dec, board PF4): what it opens, on which
  * weekdays, the time, spots, price per person and who it is open to, repeated
  * every week for a number of weeks. Rules and wording: @shared/venueOpenSlots.
- * Booking a free time holds a spot (venue_slot_bookings); a paid one still
- * sends a request in a deal room, and nothing is charged.
+ * Booking a free time holds a spot (venue_slot_bookings); a paid one is paid
+ * online through a hidden event per time (venue_slot_events, Tim 11 Dec).
  */
 export const venueOpenSlots = pgTable(
   "venue_open_slots",
@@ -2721,6 +2722,10 @@ export const venueOpenSlots = pgTable(
     /** The slot's id in a connected booking system (Aimharder, Momence, Mindbody), and when it was last read. */
     externalId: varchar("external_id", { length: 255 }),
     lastSyncedAt: timestamp("last_synced_at"),
+    /** Minimum group (Tim, 11 Dec): the slot goes ahead once this many booked. Null: none. */
+    minPeople: integer("min_people"),
+    /** time | day: the minimum counts per time, or across all times of a day. */
+    minScope: varchar("min_scope", { length: 10 }).notNull().default("time"),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow(),
   },
@@ -2733,8 +2738,8 @@ export type VenueOpenSlot = typeof venueOpenSlots.$inferSelect;
  * A spot held on one time of an open slot (La Huella, 10 Dec): the slot, the
  * day, the start and end of the time, and how many people. Spots left on a
  * time are the slot's spots less the people of its confirmed bookings with
- * the same slot, day and start time. Free times only for now; paid times are
- * still a request in a chat.
+ * the same slot, day and start time. A paid time's row points at its event
+ * booking (booking_id), whose status decides whether the spot counts.
  */
 export const venueSlotBookings = pgTable(
   "venue_slot_bookings",
@@ -2757,6 +2762,13 @@ export const venueSlotBookings = pgTable(
     /** Add-ons the person asked for, from the slot's list: { id, name, price, currency }. Not charged online yet. */
     addons: jsonb("addons").$type<Array<{ id: string; name: string; price: number; currency?: string | null }>>().notNull().default(sql`'[]'::jsonb`),
     cancelledAt: timestamp("cancelled_at"),
+    /**
+     * A paid time (Tim, 11 Dec): the event booking behind this row. Its spots
+     * count while that booking holds a place (paid, or a card held for the
+     * minimum); the booking's own status is the truth.
+     */
+    bookingId: varchar("booking_id"),
+    experienceId: varchar("experience_id"),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow(),
   },
@@ -2767,6 +2779,50 @@ export const venueSlotBookings = pgTable(
 );
 
 export type VenueSlotBooking = typeof venueSlotBookings.$inferSelect;
+
+/**
+ * The hidden event behind one paid time of a slot (Tim, 11 Dec). Made when
+ * the first person books that time, so the normal checkout, refunds, Plan and
+ * payouts work for it. Never listed anywhere (hidden_from_public). One per
+ * slot, day and start time.
+ */
+export const venueSlotEvents = pgTable(
+  "venue_slot_events",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    slotId: varchar("slot_id")
+      .references(() => venueOpenSlots.id, { onDelete: "cascade" })
+      .notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    startTime: varchar("start_time", { length: 5 }).notNull(),
+    experienceId: varchar("experience_id").notNull(),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("venue_slot_events_time_uq").on(table.slotId, table.day, table.startTime),
+    index("venue_slot_events_experience_idx").on(table.experienceId),
+  ],
+);
+
+export type VenueSlotEvent = typeof venueSlotEvents.$inferSelect;
+
+/** A slot time someone saved for later (Swipe, Plan "Saved"). Start "" is the whole day. */
+export const savedSlots = pgTable(
+  "saved_slots",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+    slotId: varchar("slot_id")
+      .references(() => venueOpenSlots.id, { onDelete: "cascade" })
+      .notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    startTime: varchar("start_time", { length: 5 }).notNull().default(""),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+  (table) => [uniqueIndex("saved_slots_user_time_uq").on(table.userId, table.slotId, table.day, table.startTime)],
+);
+
+export type SavedSlot = typeof savedSlots.$inferSelect;
 
 // Amenities table - facilities and features (Wi-Fi, sauna, pool, etc.)
 export const amenities = pgTable("amenities", {

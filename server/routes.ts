@@ -37,6 +37,7 @@ import { registerActivityFeedRoutes } from "./activityFeed";
 import { registerProfileAndSlotRoutes } from "./profilesAndSlots";
 import { EVENT_DESCRIPTION_MIN, EVENT_TITLE_MIN, descriptionProblem, titleProblem } from "@shared/eventTextRules";
 import { followIdeaInviteOnEvent, ideaInvitesForPartnerHome, isIdeaInviteToken, registerIdeaPartnerRoutes } from "./ideaPartners";
+import { slotEvents } from "./slotCheckout";
 import { removeVenue, venueRemovalMessage } from "./venueRemoval";
 import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { registerPushRoutes } from "./pushRoutes";
@@ -6004,6 +6005,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return { status: 409, body: { message: bookingClosedMessage(experience) } };
       }
 
+      // A time of a venue's open slot (Tim, 11 Dec): its hidden event. With a
+      // minimum not reached yet the card is only held, not charged.
+      const slotEvent = await slotEvents.forExperience(experienceId);
+      const holdForGroup = slotEvents.holdsCard(slotEvent, experience);
+      let cardHeldForGroup = false;
+
       // PROMOTER ATTRIBUTION - Priority order:
       // 1. Provided values from session/local storage (client sends with booking)
       // 2. User's referred_by_promoter_id (persisted at signup)
@@ -6397,9 +6404,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // and the money was lost. If the group is not reached by the deadline,
           // everyone is refunded. A hold only reaches here from a checkout opened
           // before this change.
-          if (paymentIntent.status === 'requires_capture') {
+          if (paymentIntent.status === 'requires_capture' && !holdForGroup) {
             paymentIntent = await stripe.paymentIntents.capture(paymentIntent.id);
           }
+          cardHeldForGroup = holdForGroup && paymentIntent.status === 'requires_capture';
           paymentReadyForNotifications = ['requires_capture', 'succeeded'].includes(paymentIntent.status);
           paymentInFlight = true;
         }
@@ -6462,7 +6470,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           balanceAmount: balanceAmount.toString(),
           balanceDueDate,
           balancePaid: !isDepositOnly, // True if full payment, false if deposit only
-          status: !paymentReadyForNotifications
+          // A card held for a minimum stays pending until the group is reached.
+          status: !paymentReadyForNotifications || cardHeldForGroup
             ? "pending"
             : (isDepositOnly ? "deposit_paid" : "fully_paid"),
           stripePaymentIntentId: paymentIntentId,
@@ -6549,7 +6558,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ...experience,
         currentParticipants: activeBookingCount,
       };
-      if (paymentReadyForNotifications && experience.requireMinimumParticipants && experience.mvgStatus === "pending") {
+      // A slot time counts its own group (per time or per day) below.
+      if (paymentReadyForNotifications && experience.requireMinimumParticipants && experience.mvgStatus === "pending" && !slotEvent) {
         const currentBookings = sumBookingTicketQuantity(
           updatedBookings.filter(countsTowardsMinimum),
         );
@@ -6574,6 +6584,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
             mvg_met: true,
             lifecycle_status: 'confirmed',
           });
+        }
+      }
+
+      // A slot time: its spot is written to the slot, and the booking that
+      // reaches the minimum confirms the whole group (server/slotCheckout.ts).
+      let slotOutcome: any = null;
+      if (slotEvent && booking?.id) {
+        slotOutcome = await slotEvents.afterBooking(slotEvent, booking, experience).catch((error: any) => {
+          console.error("[Booking] Slot booking follow-up failed:", error?.message || error);
+          return null;
+        });
+        if (slotOutcome?.justMet) {
+          mvgCheckResult = { action: "mvg_confirmed", currentBookings: slotOutcome.count, mvgMin: slotOutcome.minimum };
         }
       }
 
@@ -6642,6 +6665,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         message = `Booked! We're at ${currentCount}/${mvgMin} participants. ${groupPaymentPromise(mvgMin, experience.mvgDeadline)}`;
       } else {
         message = "Booking confirmed successfully!";
+      }
+      if (slotEvent && paymentReadyForNotifications) {
+        message = slotEvents.bookingMessage(slotEvent, slotOutcome, cardHeldForGroup) ?? message;
       }
 
       return {
@@ -9460,9 +9486,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
+      // A paid open slot time whose minimum is not reached yet (Tim, 11 Dec):
+      // the card is only held. The minimum-group engine charges it once the
+      // minimum is reached, and releases it when it is not.
+      const cardHold = slotEvents.holdsCard(await slotEvents.forExperience(experienceId), experience);
+      if (cardHold) paymentIntentData.capture_method = "manual";
+
       const paymentIntent = await stripe.paymentIntents.create(paymentIntentData);
       res.json({
         clientSecret: paymentIntent.client_secret,
+        cardHold,
         isMVGExperience,
         isDepositPayment,
         depositAmount,
@@ -11450,7 +11483,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get experiences hosted at a specific venue (public endpoint)
   app.get("/api/venues/:venueId/experiences", async (req, res) => {
     try {
-      const experiences = await storage.getExperiencesByVenue(req.params.venueId);
+      // Hidden events (an admin's test, a paid open slot time) are never listed.
+      const experiences = (await storage.getExperiencesByVenue(req.params.venueId))
+        .filter((event: any) => event.hiddenFromPublic !== true);
       res.json(experiences);
     } catch (error) {
       console.error("Error fetching venue experiences:", error);
@@ -21298,6 +21333,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const confirmedEvents = userVenues.length
         ? (await storage.getExperiencesByVenueIds(userVenues.map((venue: any) => venue.id)))
           .filter((event: any) => event.status === 'approved' || event.status === 'published')
+          // A paid open slot time is a hidden event of the venue's own: not an event to collab on.
+          .filter((event: any) => event.hiddenFromPublic !== true)
           .filter((event: any) => !city || String(event.location || '').toLowerCase().includes(city.toLowerCase()))
         : [];
       const events = [

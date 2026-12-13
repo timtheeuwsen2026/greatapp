@@ -21,6 +21,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { apiRequest, queryClient, readableError } from "@/lib/queryClient";
 import { isBookingCancelled } from "@shared/bookingCancellation";
 import { groupPaidLine, needsPeopleLabel } from "@shared/groupCount";
+import { isSlotEventSlug, slotHoldLine } from "@shared/venueOpenSlots";
 import { getAttribution, clearAttribution } from "@/hooks/usePromoterAttribution";
 import ProfileCompletionPrompt from "@/components/ProfileCompletionPrompt";
 import { ensurePostCheckoutReferral } from "@/lib/postCheckoutReferral";
@@ -598,7 +599,10 @@ export default function BookingSuccess() {
               ? "Your booking is now fully paid. No remaining balance."
               : experience.requireMinimumParticipants && experience.lifecycleStatus !== "confirmed"
                 // Said once, here (Tim, 8 Dec), with the real number and deadline.
-                ? groupPaidLine(experience.minimumParticipants ?? experience.mvgMin, experience.mvgDeadline, isDeposit ? "Deposit paid" : "Paid")
+                // A paid open slot time only holds the card until the minimum (Tim, 11 Dec).
+                ? ["pending", "deposit_authorized"].includes(String((booking as any)?.status)) && isSlotEventSlug((experience as any).slug)
+                  ? slotHoldLine(experience.minimumParticipants ?? experience.mvgMin, experience.mvgDeadline)
+                  : groupPaidLine(experience.minimumParticipants ?? experience.mvgMin, experience.mvgDeadline, isDeposit ? "Deposit paid" : "Paid")
                 : isDeposit
                   ? "You have secured your spot by paying the deposit. The remaining balance is due before the deadline."
                   : "Your booking is fully paid. No remaining balance."

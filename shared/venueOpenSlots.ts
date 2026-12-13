@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_TIME_ZONE, formatInZone, zonedTime } from "./eventTime";
 
 /**
  * A venue's open slot (Tim, 2 Dec, boards PF1, PF4 and PF5).
@@ -18,8 +19,11 @@ import { z } from "zod";
  * spots. Without a length the whole block is one booking.
  *
  * Booking a free time holds a real spot (venue_slot_bookings). A paid or pay
- * what you want slot still sends a request to the venue in a deal room until
- * card payment for slots is built.
+ * what you want time is a real booking paid online (Tim, 11 Dec): the first
+ * booking of a time makes a hidden event for it, and the normal checkout runs
+ * (server/slotCheckout.ts). Only a price said in words ("different") or per
+ * slot is still agreed in a chat. A venue can set a minimum group: people
+ * reserve, and pay once the minimum is reached.
  */
 
 export const SLOT_WEEKDAYS = [
@@ -86,6 +90,9 @@ export const SLOT_TICKET_TYPES = [
   { id: "pwyw", label: "Pay what you want" },
 ] as const;
 export type SlotTicketType = (typeof SLOT_TICKET_TYPES)[number]["id"];
+
+/** The most people a minimum can ask for. */
+export const SLOT_MIN_PEOPLE_MAX = 1000;
 
 /** Bookable time lengths offered in the form, in minutes. */
 export const SLOT_LENGTH_PRESETS = [30, 60] as const;
@@ -209,6 +216,17 @@ export const openSlotInputSchema = z
     ticketType: z.enum(["paid", "free", "pwyw"]).optional(),
     /** Ids from the venue's add-on catalog. The server takes name and price from the catalog. */
     addonIds: z.array(z.string().min(1).max(100)).max(20).optional().default([]),
+    /** Minimum group (Tim, 11 Dec). Empty, 0 or 1 is no minimum. */
+    minPeople: z.preprocess(
+      (value) => (value === "" || value == null || Number(value) < 2 ? null : value),
+      // Null first: a coerced number would read null as 0.
+      z.union([
+        z.null(),
+        z.coerce.number().int("The minimum is a whole number").max(SLOT_MIN_PEOPLE_MAX, `At most ${SLOT_MIN_PEOPLE_MAX} people`),
+      ]),
+    ).optional().transform((value) => value ?? null),
+    /** Whether the minimum counts per time or across all times of a day. */
+    minScope: z.enum(["time", "day"]).optional().nullable().transform((value) => value ?? "time"),
   })
   .refine((input) => input.ticketType !== "paid" || input.priceUnit === "different" || (input.pricePerPerson ?? 0) > 0, {
     message: "Add a price, or pick Free",
@@ -217,6 +235,11 @@ export const openSlotInputSchema = z
   .refine((input) => input.ticketType === "free" || input.priceUnit !== "different" || !!input.priceNote, {
     message: "Say in words what you ask for this slot",
     path: ["priceNote"],
+  })
+  .refine((input) => input.minPeople == null || input.minPeople <= input.spots
+    * (input.minScope === "day" ? Math.max(1, slotTimes({ startTime: input.startTime, endTime: input.endTime, slotMinutes: input.slotMinutes }).length) : 1), {
+    message: "The minimum can't be more than the spots",
+    path: ["minPeople"],
   })
   .refine((input) => input.endTime > input.startTime, {
     message: "The end time has to be after the start time",
@@ -759,4 +782,182 @@ export function slotMinimumProgress(
       : Math.max(0, ...ofDay);
   const met = count >= minimum;
   return { count, minimum, met, label: met ? "Going ahead" : `${count} of ${minimum} needed` };
+}
+
+// ── Minimum group and paying online (Tim, 11 Dec; point 90) ─────────────────
+
+export const SLOT_MIN_SCOPES = [
+  { id: "time", label: "Per time" },
+  { id: "day", label: "Per day" },
+] as const;
+export type SlotMinScope = (typeof SLOT_MIN_SCOPES)[number]["id"];
+
+/**
+ * The minimum has to be reached this many hours before the time starts (for a
+ * minimum per day: before the day's first time). Until then nobody pays; at
+ * that moment the slot goes ahead or is called off, and people still have a
+ * few hours' notice.
+ */
+export const SLOT_MIN_DEADLINE_HOURS = 3;
+
+/**
+ * A hold on a card lasts about 7 days. A paid time with a minimum opens for
+ * booking this many days before its deadline, so a hold never runs out before
+ * the slot is decided. Times without a minimum, and free times, open as before.
+ */
+export const SLOT_HOLD_DAYS = 6;
+
+const MS_HOUR = 60 * 60 * 1000;
+
+/** The slot's minimum group, or null when it has none (under 2 is none). */
+export function slotMinimum(slot: { minPeople?: number | null }): number | null {
+  const minimum = Math.floor(Number(slot?.minPeople) || 0);
+  return minimum >= 2 ? minimum : null;
+}
+
+export function slotMinScope(slot: { minScope?: string | null }): SlotMinScope {
+  return slot?.minScope === "day" ? "day" : "time";
+}
+
+/**
+ * The start of the group a time belongs to: the time itself, or the slot's
+ * first time of the day when the minimum counts per day.
+ */
+export function slotGroupStart(slot: Pick<OpenSlot, "startTime"> & { minScope?: string | null }, start: string): string {
+  return slotMinScope(slot) === "day" ? slot.startTime : start;
+}
+
+/** The key one group is counted under: "YYYY-MM-DD|HH:MM", or "YYYY-MM-DD|day" per day. */
+export function slotGroupKey(slot: { minScope?: string | null }, day: string, start: string): string {
+  return slotMinScope(slot) === "day" ? `${day}|day` : slotTimeKey(day, start);
+}
+
+/** When a time starts, as a moment, in the venue's city (Barcelona unless said). */
+export function slotStartsAt(day: string, start: string, timeZone: string = DEFAULT_TIME_ZONE): Date {
+  const [year, month, date] = day.split("-").map(Number);
+  const [hours, minutes] = start.split(":").map(Number);
+  return zonedTime({ year, month, day: date }, hours || 0, minutes || 0, timeZone);
+}
+
+/**
+ * The moment the minimum must be reached for this time: SLOT_MIN_DEADLINE_HOURS
+ * before the group starts. Null when the slot has no minimum.
+ */
+export function slotMinimumDeadline(
+  slot: Pick<OpenSlot, "startTime"> & { minPeople?: number | null; minScope?: string | null },
+  day: string,
+  start: string,
+  timeZone: string = DEFAULT_TIME_ZONE,
+): Date | null {
+  if (!slotMinimum(slot)) return null;
+  return new Date(slotStartsAt(day, slotGroupStart(slot, start), timeZone).getTime() - SLOT_MIN_DEADLINE_HOURS * MS_HOUR);
+}
+
+/**
+ * From when a time can be booked. Only a paid time with a minimum waits: it
+ * opens SLOT_HOLD_DAYS before its deadline, because the card is held until
+ * then. Null: it can be booked now.
+ */
+export function slotBookingOpensAt(
+  slot: Pick<OpenSlot, "startTime" | "pricePerPerson"> & { minPeople?: number | null; minScope?: string | null; ticketType?: string | null; priceUnit?: string | null },
+  day: string,
+  start: string,
+  timeZone: string = DEFAULT_TIME_ZONE,
+): Date | null {
+  if (slotIsFree(slot)) return null;
+  const deadline = slotMinimumDeadline(slot, day, start, timeZone);
+  return deadline ? new Date(deadline.getTime() - SLOT_HOLD_DAYS * 24 * MS_HOUR) : null;
+}
+
+/**
+ * A paid or pay what you want time is booked and paid online. A price said in
+ * words ("different") or per slot (one price for the whole time, whoever
+ * comes) is still agreed with the venue in a chat.
+ */
+export function slotPaysOnline(slot: Pick<OpenSlot, "pricePerPerson"> & { ticketType?: string | null; priceUnit?: string | null }): boolean {
+  const type = slotTicketType(slot);
+  if (type === "free") return false;
+  if (type === "pwyw") return true;
+  if (slot.priceUnit === "different" || slot.priceUnit === "slot") return false;
+  return Number(slot.pricePerPerson ?? 0) > 0;
+}
+
+/**
+ * What one person pays for one time, before add-ons: the price per person, or
+ * per hour times the length of the time. For pay what you want it is the
+ * suggested amount (0 when the venue suggested none).
+ */
+export function slotUnitPrice(
+  slot: Pick<OpenSlot, "pricePerPerson" | "startTime" | "endTime"> & { priceUnit?: string | null; slotMinutes?: number | null },
+): number {
+  const price = Number(slot.pricePerPerson ?? 0);
+  if (!Number.isFinite(price) || price <= 0) return 0;
+  if (slot.priceUnit === "hour") {
+    const length = Number(slot.slotMinutes) > 0 ? Number(slot.slotMinutes) : clockMinutes(slot.endTime) - clockMinutes(slot.startTime);
+    return length > 0 ? Math.round(price * (length / 60) * 100) / 100 : 0;
+  }
+  return Math.round(price * 100) / 100;
+}
+
+/**
+ * What a person is told when they reserve a paid time that needs a minimum:
+ * "Your card is held, not charged. You pay once 4 people are in, by Mon 14
+ * Dec, 07:00. If not, the hold is released and you pay nothing."
+ */
+export function slotHoldLine(minimum: number | null | undefined, deadline: Date | string | null | undefined): string {
+  const people = Math.max(2, Math.floor(Number(minimum) || 2));
+  const parsed = deadline ? new Date(deadline) : null;
+  const by = parsed && !Number.isNaN(parsed.getTime()) ? `, by ${formatInZone(parsed, DEFAULT_TIME_ZONE, { year: false })}` : "";
+  return `Your card is held, not charged. You pay once ${people} people are in${by}. If not, the hold is released and you pay nothing.`;
+}
+
+/** "Opens for booking Tue 8 Dec, 07:00". */
+export function slotOpensLine(opensAt: Date | string): string {
+  return `Opens for booking ${formatInZone(opensAt, DEFAULT_TIME_ZONE, { year: false })}`;
+}
+
+/**
+ * What Book does, in a line, for a slot card (SW1b): free holds a spot, paid
+ * with a minimum pays later, paid pays now, a price in words is a request.
+ */
+export function slotBookingLine(
+  slot: Pick<OpenSlot, "pricePerPerson"> & { ticketType?: string | null; priceUnit?: string | null; minPeople?: number | null },
+  venueName?: string | null,
+): string {
+  if (slotIsFree(slot)) return slotMinimum(slot) ? "Reserve a time. It goes ahead once enough people are in." : "Pick a time and your spot is held.";
+  if (!slotPaysOnline(slot)) return `Send a request and ${venueName || "the venue"} confirms it in a chat. Nothing is charged now.`;
+  return slotMinimum(slot) ? "Pick your hour. Nothing is charged until the minimum is reached." : "Pick your hour and pay to book.";
+}
+
+/**
+ * What a slot row says about one day (venue page, Saved in Plan): the spots
+ * left and, with a minimum, how many are in. "3 left · 2 of 4 needed",
+ * "4 times · 31 spots left", "Full".
+ */
+export function slotDaySummary(slot: OpenSlot & { booked?: Record<string, number> | null }, day: string, start?: string | null): string {
+  const booked = slot.booked || {};
+  const all = slotTimesWithSpots(slot, day, booked);
+  const times = start ? all.filter((time) => time.start === start) : all;
+  const left = times.reduce((sum, time) => sum + time.left, 0);
+  const spots = !times.length
+    ? ""
+    : left <= 0
+      ? "Full"
+      : times.length > 1
+        ? `${times.length} times · ${left} spots left`
+        : formatSpotsLeft(left);
+  const minimum = slotMinimumProgress(slot, booked, day, start ?? null);
+  return [spots, minimum?.label ?? null].filter(Boolean).join(" · ");
+}
+
+/**
+ * The page name of a slot time's hidden event: "slot-2026-12-14-1700-ab12cd34".
+ * The venue's Schedule shows those as the slot itself, not as organisers' events.
+ */
+export function slotEventSlug(day: string, start: string, suffix: string): string {
+  return `slot-${day}-${start.replace(":", "")}-${suffix}`;
+}
+
+export function isSlotEventSlug(slug: string | null | undefined): boolean {
+  return /^slot-\d{4}-\d{2}-\d{2}-\d{4}-/.test(String(slug || ""));
 }

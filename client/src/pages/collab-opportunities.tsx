@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Navigation from "@/components/navigation";
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,31 @@ type Opportunity = CollabListing & { posterId?: string; status?: string; canMana
  * those — only a conversation to start — and dressing the two the same would
  * promise more than the second one can deliver.
  */
+/** My open postings, Open events and Flash deals, for the roles that have them (point 91). */
+export function collabBoardLinks(roles: readonly string[]): Array<{ label: string; href: string }> {
+  if (roles.includes("venue_provider") && !roles.includes("creator")) {
+    return [
+      { label: "My open postings", href: "/venue-dashboard?tab=my-postings" },
+      { label: "Open events", href: "/venue-dashboard?tab=open-events" },
+      { label: "Flash deals", href: "/venue-dashboard?tab=flash-deals" },
+    ];
+  }
+  const links: Array<{ label: string; href: string }> = [];
+  if (roles.includes("creator")) {
+    links.push(
+      { label: "My open postings", href: "/creator-dashboard?tab=my-postings" },
+      { label: "Flash deals", href: "/creator-dashboard?tab=flash-deals" },
+    );
+  }
+  if (roles.includes("venue_provider")) {
+    links.push(
+      { label: "Open events for your venue", href: "/venue-dashboard?tab=open-events" },
+      { label: "Your venue's flash deals", href: "/venue-dashboard?tab=flash-deals" },
+    );
+  }
+  return links;
+}
+
 export default function CollabOpportunities() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -56,6 +81,9 @@ export default function CollabOpportunities() {
   // The Collab board is for organisers, venues, brands and communities (Tim,
   // 2 Dec). A participant posts ideas and joins them from Events instead.
   const isParticipant = !authLoading && !!user && !canHostEvents({ role: user.role, isAdmin: isAdminUser(user) });
+  // Your own postings, open events and flash deals moved here from Deals
+  // (Tim, point 91): one row of links to where they are kept.
+  const ownLinks = collabBoardLinks((user as any)?.roles ?? []);
 
   useEffect(() => {
     if (!isParticipant) return;
@@ -96,7 +124,7 @@ export default function CollabOpportunities() {
         action: result?.dealRoomId ? (
           <ToastAction
             altText="Open the deal room"
-            onClick={() => navigate(`/deal-rooms/${result.dealRoomId}`)}
+            onClick={() => navigate(`/deals/${result.dealRoomId}`)}
           >
             Open deal room
           </ToastAction>
@@ -207,6 +235,20 @@ export default function CollabOpportunities() {
             Post an idea
           </Button>
         </div>
+
+        {ownLinks.length > 0 && (
+          <nav className="mb-6 flex flex-wrap gap-2" aria-label="Yours on the Collab board" data-testid="collab-own-links">
+            {ownLinks.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                className="rounded-full border bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:border-indigo-300 hover:text-indigo-700"
+              >
+                {link.label}
+              </Link>
+            ))}
+          </nav>
+        )}
 
         {/* The whole feed is deal machinery, so it waits on an approved partner
             account the same way the Partners tab does. */}

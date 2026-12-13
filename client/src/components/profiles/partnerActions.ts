@@ -54,7 +54,7 @@ export function useOpenDealRoom() {
         await apiRequest("POST", `/api/deal-rooms/${room.id}/messages`, { body: request.message });
       }
       queryClient.invalidateQueries({ queryKey: ["/api/deal-rooms"] });
-      navigate(`/deal-rooms/${room.id}`);
+      navigate(`/deals/${room.id}`);
       return true;
     } catch (error) {
       toast({ title: "Could not send that", description: readableError(error, "Please try again."), variant: "destructive" });

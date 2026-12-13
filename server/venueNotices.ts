@@ -23,11 +23,31 @@ import {
 } from "@shared/venueDealCard";
 import { createHash } from "node:crypto";
 import { loadOrganiserProfile, organiserDisplayName } from "./organiserName";
+import { ensureVenueDealRoom, postDealRoomLine, roomForVenueOffer, tellAboutDeal } from "./dealThreads";
+import { DEALS_PATH, dealRoomHref } from "@shared/dealThreads";
 
-const VENUE_OFFERS_PATH = "/venue-dashboard?tab=offers";
-const VENUE_DEALS_PATH = "/venue-dashboard?tab=active-deals";
-const ORGANISER_DEALS_PATH = "/creator-dashboard?tab=active-deals";
-const ORGANISER_OFFERS_PATH = "/creator-dashboard?tab=venue-offers";
+/**
+ * Every notice and mail opens the deal room of the offer (Tim, point 91):
+ * the offer with Accept and Counter offer sits at its top, and each step of
+ * the offer is a line in the room. Without a room (a removed venue, an old
+ * event) it opens the Deals page.
+ */
+async function roomLink(experienceId: string): Promise<{ roomId: string | null; path: string }> {
+  try {
+    const result = await ensureVenueDealRoom(experienceId);
+    if (result) return { roomId: result.room.id, path: dealRoomHref(result.room.id) };
+  } catch (error: any) {
+    console.error("[venue notices] deal room failed:", error?.message || error);
+  }
+  return { roomId: null, path: DEALS_PATH };
+}
+
+/** A line in the room; a failure never stops the mail. */
+async function roomLine(roomId: string | null, line: Parameters<typeof postDealRoomLine>[1]) {
+  if (!roomId || !line.senderId) return;
+  await postDealRoomLine(roomId, line).catch((error: any) =>
+    console.error("[venue notices] deal room line failed:", error?.message || error));
+}
 
 function shortHash(value: unknown): string {
   return createHash("sha1").update(JSON.stringify(value ?? null)).digest("hex").slice(0, 12);
@@ -113,7 +133,7 @@ async function deliver(opts: {
   if (!opts.user?.id) return;
   // The notice first: it cannot fail on a mail provider, and it is what the
   // person sees the next time they open the app.
-  await storage.addUserNotice({
+  await tellAboutDeal({
     userId: opts.user.id,
     noticeKey: opts.key,
     kind: opts.kind,
@@ -121,7 +141,7 @@ async function deliver(opts: {
     body: `${opts.intro}\n\n${rowsAsText(opts.rows)}`,
     link: opts.cta.path,
     experienceId: opts.experienceId,
-  }).catch((error: any) => console.error(`[venue notices] notice ${opts.kind} failed:`, error?.message || error));
+  });
 
   if (!opts.user.email) return;
   await notificationService.sendVenueDealUpdateEmail({
@@ -146,6 +166,10 @@ export async function notifyVenueOfNewOffer(experienceId: string): Promise<void>
   const { event, contract, venue, owner, organiser } = deal;
   if (contract.status !== "pending") return;
   const key = `venue-offer:${contract.id}:${shortHash([contract.model, contract.terms, event.venueBarterTerms])}`;
+  const link = await roomLink(experienceId);
+  const terms = describeVenueDealTerms(contract.model, contract.terms || {});
+  // The room opens with this line; a second offer in the same room adds it.
+  await roomLine(link.roomId, { senderId: event.creatorId, body: `sent an offer${terms ? `: ${terms}` : ""}.`, status: "open", unlessSameAsLast: true });
   await deliver({
     user: owner,
     key,
@@ -155,7 +179,7 @@ export async function notifyVenueOfNewOffer(experienceId: string): Promise<void>
     title: `New offer: ${event.title}`,
     intro: `${organiser?.displayName || personName(organiser)} wants to hold "${event.title}" at ${venue.name} and proposes the deal below. You can accept it, send a counter offer or decline it.`,
     rows: [...eventRows(event, venue, organiser), ...dealRowsFor(event, contract.model, contract.terms || {}, contract.terms, event)],
-    cta: { label: "View and respond to the offer", path: VENUE_OFFERS_PATH },
+    cta: { label: "View and respond to the offer", path: link.path },
   });
 }
 
@@ -185,6 +209,9 @@ export async function notifyVenueOfChangedOffer(experienceId: string): Promise<v
   const { event, contract, venue, owner, organiser } = deal;
   if (contract.status !== "pending") return;
   const key = `venue-offer-update:${contract.id}:${shortHash(offerTermsSnapshot(event, contract))}`;
+  const link = await roomLink(experienceId);
+  const terms = describeVenueDealTerms(contract.model, contract.terms || {});
+  await roomLine(link.roomId, { senderId: event.creatorId, body: `changed the offer${terms ? `: ${terms}` : ""}.`, unlessSameAsLast: true });
   await deliver({
     user: owner,
     key,
@@ -194,7 +221,7 @@ export async function notifyVenueOfChangedOffer(experienceId: string): Promise<v
     title: `Updated offer: ${event.title}`,
     intro: `${organiser?.displayName || personName(organiser)} changed "${event.title}" after sending you the offer. These are the terms now; they replace the ones in the earlier mail. Your answer is still open: you can accept, send a counter offer or decline.`,
     rows: [...eventRows(event, venue, organiser), ...dealRowsFor(event, contract.model, contract.terms || {}, contract.terms, event)],
-    cta: { label: "View and respond to the offer", path: VENUE_OFFERS_PATH },
+    cta: { label: "View and respond to the offer", path: link.path },
   });
 }
 
@@ -209,6 +236,12 @@ export async function notifyOrganiserOfVenueCounter(experienceId: string, counte
     ...dealRowsFor(event, counter.model, counter.terms || {}, counter.terms),
   ];
   if (message) rows.splice(4, 0, { label: `Message from ${venue.name}`, value: message });
+  // In the room: the counter offer as a line and the venue's words as a
+  // message. The organiser gets a blue dot; Accept is on the offer at the top.
+  const link = await roomLink(experienceId);
+  const terms = describeVenueDealTerms(counter.model, counter.terms || {});
+  await roomLine(link.roomId, { senderId: venue.createdBy, body: `sent a counter offer${terms ? `: ${terms}` : ""}.`, status: "open" });
+  if (message) await roomLine(link.roomId, { senderId: venue.createdBy, body: message, kind: "message" });
   await deliver({
     user: organiser,
     key: `venue-counter:${counter.id || shortHash(counter)}`,
@@ -216,9 +249,9 @@ export async function notifyOrganiserOfVenueCounter(experienceId: string, counte
     experienceId,
     subject: `${venue.name} sent a counter offer for ${event.title}`,
     title: `Counter offer from ${venue.name}`,
-    intro: `${venue.name} answered your offer for "${event.title}" with other terms. Accept them or decline them in your dashboard.`,
+    intro: `${venue.name} answered your offer for "${event.title}" with other terms. Accept them or decline them in the deal room.`,
     rows,
-    cta: { label: "View the counter offer", path: ORGANISER_OFFERS_PATH },
+    cta: { label: "View the counter offer", path: link.path },
   });
 }
 
@@ -247,6 +280,16 @@ export async function notifyOrganiserOfVenueAnswer(
       : "Your event went back to draft: pick another venue or enter an address yourself, then publish again."}`;
   const rows = [...eventRows(event, venue, organiser), ...dealRowsFor(event, contract?.model, contract?.terms || {}, contract?.terms, event)];
   if (!accepted && opts.reason) rows.splice(4, 0, { label: `Reason from ${venue.name}`, value: String(opts.reason) });
+  // The room moves to Agreed on accept. A decline leaves it open, so the two
+  // can keep talking and a new offer reopens the same room.
+  const link = await roomLink(experienceId);
+  await roomLine(link.roomId, {
+    senderId: venue.createdBy,
+    body: accepted
+      ? "accepted the offer. The deal is agreed."
+      : `declined the offer.${opts.reason ? ` Reason: ${String(opts.reason)}` : ""}`,
+    status: accepted ? "agreed" : "open",
+  });
   await deliver({
     user: organiser,
     key: `venue-answer:${contract?.id || experienceId}:${action}:${shortHash(contract?.updatedAt)}`,
@@ -256,7 +299,7 @@ export async function notifyOrganiserOfVenueAnswer(
     title: accepted ? `Deal agreed with ${venue.name}` : `${venue.name} declined your offer`,
     intro,
     rows,
-    cta: { label: accepted ? "View the agreed deal" : "View your event", path: ORGANISER_DEALS_PATH },
+    cta: { label: accepted ? "View the agreed deal" : "View the deal room", path: link.path },
   });
 }
 
@@ -274,7 +317,13 @@ export async function noticeVenueOfOrganiserAnswer(offer: { id: string; experien
   const organiserProfile: any = await loadOrganiserProfile(storage, event.creatorId);
   const organiserName = organiserDisplayName(organiserUser, organiserProfile);
   const accepted = action === "accepted";
-  await storage.addUserNotice({
+  const room = await roomForVenueOffer(offer).catch(() => null);
+  await roomLine(room?.id ?? null, {
+    senderId: event.creatorId,
+    body: accepted ? "accepted the venue's terms. The deal is agreed." : "declined the venue's terms.",
+    status: accepted ? "agreed" : "open",
+  });
+  await tellAboutDeal({
     userId: ownerId,
     noticeKey: `organiser-answer:${offer.id}:${action}`,
     kind: accepted ? "organiser_accepted" : "organiser_declined",
@@ -282,9 +331,9 @@ export async function noticeVenueOfOrganiserAnswer(offer: { id: string; experien
     body: `${accepted
       ? `${organiserName} accepted your terms for "${event.title}". The deal is agreed and locked.`
       : `${organiserName} declined your terms for "${event.title}".`}\n\n${rowsAsText(dealRowsFor(event, offer.model, offer.terms || {}, offer.terms))}`,
-    link: accepted ? VENUE_DEALS_PATH : VENUE_OFFERS_PATH,
+    link: room ? dealRoomHref(room.id) : DEALS_PATH,
     experienceId: offer.experienceId,
-  }).catch((error: any) => console.error("[venue notices] organiser answer notice failed:", error?.message || error));
+  });
 }
 
 /** A venue offered to host an event ("Offer to Host"): the organiser gets the notice. */
@@ -293,15 +342,17 @@ export async function noticeOrganiserOfVenueBid(offer: { id: string; experienceI
   const venue: any = await storage.getVenue(offer.venueId);
   if (!event?.creatorId || !venue) return;
   const message = String(offer.message || "").trim();
-  await storage.addUserNotice({
+  // The bid opened its own room: the notice opens it, with Accept on top.
+  const room = await roomForVenueOffer(offer).catch(() => null);
+  await tellAboutDeal({
     userId: event.creatorId,
     noticeKey: `venue-bid:${offer.id}`,
     kind: "venue_bid",
     title: `${venue.name} offers to host ${event.title}`,
     body: `${describeVenueDealTerms(offer.model, offer.terms)}${message ? `\n\nMessage from ${venue.name}: ${message}` : ""}`,
-    link: ORGANISER_OFFERS_PATH,
+    link: room ? dealRoomHref(room.id) : DEALS_PATH,
     experienceId: offer.experienceId,
-  }).catch((error: any) => console.error("[venue notices] venue bid notice failed:", error?.message || error));
+  });
 }
 
 /**

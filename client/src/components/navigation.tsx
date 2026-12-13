@@ -17,7 +17,7 @@ import { CityMenu } from "@/components/CityMenu";
 import { NoticesBell } from "@/components/NoticesBell";
 import { buildProfileMenu, type ProfileMenuItem } from "@/lib/profileMenu";
 import { isNativeApp, openInBrowser, useHostToolsInApp } from "@/lib/nativeApp";
-import { APP_MODE_HOME, B2B_TABS, b2bSwitchLabel, useAppMode, type AppMode } from "@/lib/appMode";
+import { isBusinessMode, modeHome, tabsForMode, useAppMode, type AppMode } from "@/lib/appMode";
 import { AppModeSwitch } from "@/components/AppModeSwitch";
 
 export { tutorialsHrefForRole } from "@/lib/profileMenu";
@@ -27,19 +27,21 @@ export default function Navigation() {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const { user, isAuthenticated, isLoading } = useAuth();
   const [pathname, navigate] = useLocation();
-  // Participant or B2B tab bar (point 79, board U2b). Signed out counts as a
-  // participant, so the app's tab bar goes back to the participant tabs.
+  // The role the app is used as (points 79 and 91, board U2b): participant,
+  // or one of the account's business roles. Signed out counts as a
+  // participant. App.tsx tells the app's tab bar on every load.
   const roles: string[] | null = isLoading ? null : isAuthenticated ? ((user as any)?.roles ?? []) : [];
-  const { mode, setMode, canSwitch } = useAppMode(roles);
-  const b2bLabel = b2bSwitchLabel(roles);
+  const { mode, setMode, canSwitch, options: modeOptions } = useAppMode(roles, user as any);
+  const businessMode = isBusinessMode(mode);
   const switchMode = (next: AppMode) => {
     setMode(next);
     setProfileMenuOpen(false);
     setMobileMenuOpen(false);
-    navigate(APP_MODE_HOME[next]);
+    navigate(modeHome(next));
   };
-  // In B2B mode the bar carries the B2B tabs (Home is the logo).
-  const b2bLinks = B2B_TABS.filter((tab) => tab.id !== "home");
+  // In a business mode the bar carries that mode's tabs (Home is the logo).
+  const modeTabs = tabsForMode(mode);
+  const b2bLinks = modeTabs.filter((tab) => tab.id !== "home");
   // In the app the hosting tools are either inside the app or on the website
   // ("hostTools" in client/public/app-config.json). Only in the second case
   // does the menu offer "Host an experience" in the phone's browser.
@@ -65,8 +67,9 @@ export default function Navigation() {
 
   // One menu for everyone (board U2b): the avatar dropdown and the phone menu
   // render the same list, so they never drift apart again.
+  // The menu follows the mode: in "As venue" the dashboard is the venue's.
   const profileMenu = buildProfileMenu({
-    role: user?.role,
+    role: businessMode && mode !== "admin" ? mode : user?.role,
     isAdmin: isAdminUser(user),
     hasPartnerHome: !!partnerAccess?.hasAccess,
     partnerPending: partnerAccess?.pendingCount,
@@ -90,7 +93,7 @@ export default function Navigation() {
 
           {/* Logo */}
           <div className="flex items-center gap-3">
-            <Link href={APP_MODE_HOME[mode]} className="flex items-center space-x-2">
+            <Link href={modeHome(mode)} className="flex items-center space-x-2">
               <BrandLogo className="h-12 w-auto rounded-md" />
               <span className="hidden sm:inline text-xl font-bold text-primary">experiences</span>
             </Link>
@@ -100,12 +103,12 @@ export default function Navigation() {
 
           {/* Desktop nav */}
           <div className="hidden lg:flex items-center space-x-6">
-            {mode === "b2b" ? (
+            {businessMode ? (
               b2bLinks.map((tab) => (
                 <Link
                   key={tab.id}
                   href={tab.href}
-                  className={`transition-colors font-medium ${pathname === tab.href ? "text-primary" : "text-gray-700 hover:text-primary"}`}
+                  className={`transition-colors font-medium ${pathname === tab.href || pathname.startsWith(`${tab.href}/`) ? "text-primary" : "text-gray-700 hover:text-primary"}`}
                   data-testid={`nav-b2b-${tab.id}`}
                 >
                   {tab.label}
@@ -196,7 +199,7 @@ export default function Navigation() {
                   </DropdownMenuLabel>
                   {canSwitch && (
                     <div className="px-2 pb-2 pt-1">
-                      <AppModeSwitch mode={mode} b2bLabel={b2bLabel} onChange={switchMode} />
+                      <AppModeSwitch mode={mode} options={modeOptions} onChange={switchMode} />
                     </div>
                   )}
 
@@ -288,11 +291,11 @@ export default function Navigation() {
           <div className="px-2 pt-2 pb-6 space-y-1 sm:px-3">
             {isAuthenticated && canSwitch && (
               <div className="px-3 pb-2 pt-1">
-                <AppModeSwitch mode={mode} b2bLabel={b2bLabel} onChange={switchMode} />
+                <AppModeSwitch mode={mode} options={modeOptions} onChange={switchMode} />
               </div>
             )}
-            {mode === "b2b" ? (
-              B2B_TABS.map((tab) => (
+            {businessMode ? (
+              modeTabs.map((tab) => (
                 <Link
                   key={tab.id}
                   href={tab.href}

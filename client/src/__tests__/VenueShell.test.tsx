@@ -3,11 +3,14 @@ import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // Tim, 29 Nov: the venue dashboard gets the organiser's left menu, with the
-// design's eight items, and every old ?tab= link still opens the right section.
+// design's items, and every old ?tab= link still opens the right section.
+// Point 91 (board D3): Deals is the one Deals page, next to Collab board, and
+// the old Offers and Active Deals links open it.
 
 let currentSearch = '';
+let currentPath = '/venue-dashboard';
 vi.mock('wouter', () => ({
-  useLocation: () => ['/venue-dashboard', vi.fn()],
+  useLocation: () => [currentPath, vi.fn()],
   useSearch: () => currentSearch,
   Link: ({ children, href, ...rest }: any) => <a href={href} {...rest}>{children}</a>,
 }));
@@ -18,21 +21,21 @@ vi.mock('@/hooks/useAuth', () => ({
 
 import { VenueShell, VENUE_MENU, resolveVenueTab, countVenueOffersWaiting } from '@/components/dashboard/VenueShell';
 
-function renderShell(pendingOffers: any[]) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async () => pendingOffers } } });
+function renderShell(deals: any, phoneMenu = true) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async () => deals } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <VenueShell><p>content</p></VenueShell>
+      <VenueShell phoneMenu={phoneMenu}><p>content</p></VenueShell>
     </QueryClientProvider>,
   );
 }
 
 describe('venue menu', () => {
-  it('has the eight items of the design, in order', () => {
-    // Schedule (board D7) replaced Availability and sits after My venues.
+  it('has the items of board D3, in order, with Deals next to Collab board', () => {
     expect(VENUE_MENU.map((item) => item.label)).toEqual([
-      'Overview', 'My venues', 'Schedule', 'Sales', 'Money', 'Deals', 'Promote', 'Analytics',
+      'Overview', 'My venues', 'Schedule', 'Sales', 'Money', 'Deals', 'Collab board', 'Promote', 'Analytics',
     ]);
+    expect(VENUE_MENU.find((item) => item.label === 'Deals')!.href).toBe('/deals');
   });
 
   it('opens the right section for old and new ?tab= links', () => {
@@ -41,12 +44,15 @@ describe('venue menu', () => {
     expect(resolveVenueTab('tab=payouts&stripe_success=true')).toBe('money');
     expect(resolveVenueTab('tab=bookings')).toBe('sales');
     expect(resolveVenueTab('tab=sales')).toBe('sales');
-    expect(resolveVenueTab('tab=partners')).toBe('offers');
-    expect(resolveVenueTab('tab=deals')).toBe('offers');
+    // Offers and Active Deals are phases on the Deals page now.
+    expect(resolveVenueTab('tab=partners')).toBe('deals');
+    expect(resolveVenueTab('tab=deals')).toBe('deals');
+    expect(resolveVenueTab('tab=offers')).toBe('deals');
+    expect(resolveVenueTab('tab=active-deals')).toBe('deals');
+    // Postings, open events and flash deals stay, under Collab board.
     expect(resolveVenueTab('tab=deals&sub=flash-deals')).toBe('flash-deals');
-    expect(resolveVenueTab('tab=offers')).toBe('offers');
-    expect(resolveVenueTab('tab=active-deals')).toBe('active-deals');
     expect(resolveVenueTab('tab=open-events')).toBe('open-events');
+    expect(resolveVenueTab('tab=my-postings')).toBe('my-postings');
     expect(resolveVenueTab('tab=promote')).toBe('promote');
     expect(resolveVenueTab('tab=schedule')).toBe('schedule');
     expect(resolveVenueTab('tab=availability')).toBe('schedule');
@@ -62,13 +68,31 @@ describe('venue menu', () => {
     expect(countVenueOffersWaiting(undefined)).toBe(0);
   });
 
-  it('marks the open section and shows the offers waiting next to Deals', async () => {
-    currentSearch = 'tab=active-deals';
-    renderShell([{ contract: { status: 'pending' } }]);
+  it('marks Deals on the Deals page and shows the deals that need you', async () => {
+    currentPath = '/deals';
+    currentSearch = '';
+    renderShell({ threads: [], needsYou: 2 });
     const menu = screen.getByTestId('venue-menu');
-    expect(within(menu).getByTestId('venue-menu-deals')).toHaveAttribute('aria-current', 'page');
-    expect(within(menu).getByTestId('venue-menu-overview')).not.toHaveAttribute('aria-current');
-    expect(await within(menu).findByTestId('venue-menu-deals-count')).toHaveTextContent('1');
-    expect(screen.getByText('content')).toBeInTheDocument();
+    expect(within(menu).getByTestId('venue-menu-deals').getAttribute('aria-current')).toBe('page');
+    expect(within(menu).getByTestId('venue-menu-overview').getAttribute('aria-current')).toBeNull();
+    expect((await within(menu).findByTestId('venue-menu-deals-count')).textContent).toBe('2');
+    expect(screen.getByText('content')).toBeTruthy();
+  });
+
+  it('shows the Collab board row on open events, and keeps the menu off the phone on Deals', () => {
+    currentPath = '/venue-dashboard';
+    currentSearch = 'tab=open-events';
+    renderShell({ threads: [], needsYou: 0 });
+    expect(screen.getByTestId('venue-menu-collab-board').getAttribute('aria-current')).toBe('page');
+    expect(screen.getByTestId('venue-menu-sub-open-events').getAttribute('aria-current')).toBe('page');
+    expect(screen.getByTestId('venue-menu-sub-flash-deals').getAttribute('aria-current')).toBeNull();
+  });
+
+  it('hides the menu on a phone when the page asks (the app tab bar leads there)', () => {
+    currentPath = '/deals';
+    currentSearch = '';
+    renderShell({ threads: [], needsYou: 0 }, false);
+    expect(screen.getByTestId('venue-menu').className).toContain('hidden');
+    expect(screen.getByTestId('venue-menu').className).toContain('lg:block');
   });
 });

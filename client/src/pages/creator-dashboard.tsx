@@ -43,7 +43,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useState, useEffect } from "react";
 import { useLocation, useSearch } from "wouter";
-import { OrganiserShell } from "@/components/dashboard/OrganiserShell";
+import { OrganiserShell, ORGANISER_COLLAB_TABS, ORGANISER_PROMOTE_TABS } from "@/components/dashboard/OrganiserShell";
+
+/** Offers and Active Deals: the dashboard sends these to /deals (point 91). */
+const DEALS_PAGE_TAB = "deals-page";
 import { EventCardAddons, OrganiserMoneyBreakdown, OrganiserOverviewNumbers, useOrganiserMoney } from "@/components/dashboard/OrganiserNumbers";
 import { eventCategoryLabel } from "@shared/eventCategories";
 import { isUnauthorizedError } from "@/lib/authUtils";
@@ -682,31 +685,8 @@ function CreatorDashboardContent() {
     retry: false,
   });
 
-  // Incoming venue bids for open events (Reverse Handshake)
-  // Invitations this creator has emailed out and is still waiting on. They
-  // are not offers — nobody has replied yet — so they are listed apart from
-  // the bids, without accept buttons that would do nothing.
-  const { data: sentVenueInvites = [] } = useQuery<any[]>({
-    queryKey: ["/api/creator/venue-invites"],
-  });
-  // Offers to a venue that is already on Great (a barter offer, for example):
-  // listed next to the email invites, so every offer you sent shows (27 Nov, point 5).
-  const { data: sentVenueOffers = [] } = useQuery<any[]>({
-    queryKey: ["/api/creator/venue-offers/sent"],
-  });
-
-  const { data: venueOffers = [], isLoading: venueOffersLoading } = useQuery({
-    queryKey: ["/api/creator/venue-offers"],
-    enabled: isAuthenticated && !!creatorProfile,
-    retry: false,
-  }) as { data: any[], isLoading: boolean };
-
-  // Accepted/confirmed venue deals
-  const { data: acceptedVenueDeals = [] } = useQuery({
-    queryKey: ["/api/creator/venue-offers/accepted"],
-    enabled: isAuthenticated && !!creatorProfile,
-    retry: false,
-  }) as { data: any[] };
+  // Venue offers (sent, incoming, accepted) are threads on the one Deals page
+  // now, with Accept and Decline inside their deal room (Tim, point 91).
 
   const { data: roleApplications = [], isLoading: roleApplicationsLoading } = useQuery({
     queryKey: ["/api/creator/role-applications"],
@@ -743,63 +723,6 @@ function CreatorDashboardContent() {
       description: error?.message || "Please try again.",
       variant: "destructive",
     }),
-  });
-
-  const acceptVenueOffer = useMutation({
-    mutationFn: async (offerId: string) => {
-      const res = await apiRequest("POST", `/api/creator/venue-offers/${offerId}/accept`, {});
-      return res.json();
-    },
-    onSuccess: (data: any) => {
-      if (data.requiresPayment && data.checkoutUrl) {
-        // Upfront Rental: redirect creator to Stripe to pay the venue rental fee
-        toast({ title: "Rental Payment Required", description: data.message || "Complete payment to activate the event." });
-        window.location.href = data.checkoutUrl;
-        return;
-      }
-      queryClient.invalidateQueries({ queryKey: ["/api/creator/venue-offers"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/creator/venue-offers/accepted"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/creator/experiences"] });
-      toast({
-        title: data.awaitingVenuePayment ? "Counter Accepted" : "Venue Linked!",
-        description: data.message || (data.awaitingVenuePayment
-          ? "The venue can now complete its sponsorship payment."
-          : "The venue has been confirmed for your event."),
-      });
-    },
-    onError: (error: any) => toast({ title: "Error", description: readableError(error, "Failed to accept offer"), variant: "destructive" }),
-  });
-
-  // Invitations get lost in spam folders. Before this the only way to reach the
-  // venue again was to rebuild and republish the whole event.
-  const resendVenueInvite = useMutation({
-    mutationFn: async (inviteId: string) => {
-      const res = await apiRequest("POST", `/api/creator/venue-invites/${inviteId}/resend`, {});
-      return res.json();
-    },
-    onSuccess: (data: any) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/creator/venue-invites"] });
-      toast({
-        title: "Invitation resent",
-        description: data?.email
-          ? `A fresh copy is on its way to ${data.email}.`
-          : "A fresh copy is on its way to the venue.",
-      });
-    },
-    onError: (error: any) => toast({
-      title: "Could not resend",
-      description: readableError(error, "Please try again in a moment."),
-      variant: "destructive",
-    }),
-  });
-
-  const declineVenueOffer = useMutation({
-    mutationFn: (offerId: string) => apiRequest("POST", `/api/creator/venue-offers/${offerId}/decline`, {}),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/creator/venue-offers"] });
-      toast({ title: "Offer Declined", description: "The venue owner has been notified." });
-    },
-    onError: (error: any) => toast({ title: "Error", description: readableError(error, "Failed to decline offer"), variant: "destructive" }),
   });
 
   // Promotion Deals — Digital Handshake for promoters/brands (Part 3)
@@ -965,28 +888,10 @@ function CreatorDashboardContent() {
     return formatCurrency(experience.price, experience.currency);
   };
 
-  const PARTNER_TABS = [
-    "my-postings", "venue-offers", "active-deals", "promotion-deals", "role-applications", "fulfillment", "flash-deals",
-  ];
-  // Filters inside one Deals page (point 60): the old Partners tab group and
-  // Role Applications, which had a tab of its own.
-  const PARTNER_SUBTABS = [
-    { value: "my-postings", label: "My Open Postings" },
-    { value: "venue-offers", label: "Offers" },
-    { value: "active-deals", label: "Active Deals" },
-    { value: "promotion-deals", label: "Promotion Deals" },
-    { value: "role-applications", label: "Role Applications" },
-    { value: "fulfillment", label: "Rewards to hand out" },
-    { value: "flash-deals", label: "Flash Deals" },
-  ];
-
-  // Summed so the top-level tab still shows anything waiting, now that the
-  // individual counts sit one level down.
-  const partnerAttentionCount =
-    venueOffers.length
-    + acceptedVenueDeals.length
-    + promotionDeals.filter((d: any) => d.status === 'countered' && d.pendingActionBy === 'creator').length
-    + perkFulfillments.filter((item: any) => item.status === "unlocked").length;
+  // The old Deals tabs moved (Tim, point 91): Offers and Active Deals are
+  // phases on the one Deals page; My open postings and Flash deals are under
+  // Collab board; Promotion deals, Role applications and Rewards to hand out
+  // under Promote. The second row of links is drawn by OrganiserShell.
 
   const typedExperiences = (experiences as any[]).filter((exp: any) =>
     exp.status !== 'pending_approval' && exp.status !== 'pending' && !exp.archivedAt
@@ -1009,14 +914,22 @@ function CreatorDashboardContent() {
   const activeTab = (() => {
     const params = new URLSearchParams(search);
     const requested = params.get("tab");
-    // Deals (and the old ?tab=partners) open on their first filter.
-    if (requested === "deals" || requested === "partners") return params.get("sub") || "venue-offers";
+    // Deals (and the old ?tab=partners): a filter that still lives in this
+    // dashboard opens here, Offers and Active Deals open the Deals page.
+    if (requested === "deals" || requested === "partners") {
+      const sub = params.get("sub") || "";
+      return [...ORGANISER_COLLAB_TABS, ...ORGANISER_PROMOTE_TABS].includes(sub) ? sub : DEALS_PAGE_TAB;
+    }
+    if (requested === "venue-offers" || requested === "active-deals") return DEALS_PAGE_TAB;
     if (!requested || requested === "setup") return "overview";
     // Older links: events waiting for approval are in My events.
     if (requested === "pending") return "experiences";
     return requested;
   })();
   const setActiveTab = (tab: string) => setLocation(`/creator-dashboard?tab=${tab}`);
+  useEffect(() => {
+    if (activeTab === DEALS_PAGE_TAB) setLocation("/deals", { replace: true });
+  }, [activeTab, setLocation]);
 
   const isReturningCreator = onboardingData && (onboardingData as any)?.progress?.percentage === 100;
 
@@ -1090,7 +1003,8 @@ function CreatorDashboardContent() {
     community: "Community",
     analytics: "Analytics",
   };
-  const sectionTitle = SECTION_TITLE[activeTab] ?? (PARTNER_TABS.includes(activeTab) ? "Deals" : "Dashboard");
+  const sectionTitle = SECTION_TITLE[activeTab]
+    ?? (ORGANISER_COLLAB_TABS.includes(activeTab) ? "Collab board" : ORGANISER_PROMOTE_TABS.includes(activeTab) ? "Promote" : "Dashboard");
 
   return (
     <OrganiserShell>
@@ -1140,29 +1054,6 @@ function CreatorDashboardContent() {
         )}
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-
-          {/* Second row, shown only inside Partners. */}
-          {PARTNER_TABS.includes(activeTab) && (
-            <div className="mb-6 flex flex-wrap gap-2 rounded-lg bg-muted/60 p-1" data-testid="partners-subtabs">
-              {PARTNER_SUBTABS.map((sub) => (
-                <Button
-                  key={sub.value}
-                  type="button"
-                  variant={activeTab === sub.value ? "default" : "ghost"}
-                  size="sm"
-                  onClick={() => setActiveTab(sub.value)}
-                  data-testid={`partners-subtab-${sub.value}`}
-                >
-                  {sub.label}
-                  {sub.value === "my-postings" && (
-                    <span className="ml-1.5 rounded bg-blue-100 px-1 text-[10px] font-medium uppercase text-blue-700">
-                      new
-                    </span>
-                  )}
-                </Button>
-              ))}
-            </div>
-          )}
 
           {/* My Open Postings — the same record Collab Opportunities shows,
               filtered to what this creator posted and still has open. */}
@@ -1837,303 +1728,6 @@ function CreatorDashboardContent() {
                 })}
               </div>
             )}
-          </TabsContent>
-
-          <TabsContent value="venue-offers" className="space-y-4">
-            <PartnerToolingGate inline>
-            {(sentVenueInvites.length > 0 || sentVenueOffers.length > 0) && (
-              <div className="space-y-3" data-testid="sent-venue-invites">
-                <div>
-                  <h2 className="text-xl font-semibold">Invitations you've sent</h2>
-                  <p className="text-sm text-gray-500">
-                    Waiting on the venue. There is nothing to accept here — the venue replies first.
-                  </p>
-                </div>
-                {sentVenueOffers.map((offer: any) => (
-                  <Card key={offer.id} data-testid={`sent-venue-offer-${offer.id}`}>
-                    <CardHeader className="pb-3">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <CardTitle className="text-base">{offer.venueName}</CardTitle>
-                          <CardDescription className="mt-1">
-                            {offer.experienceTitle}{offer.venueEmail ? ` · ${offer.venueEmail}` : ""} · venue on Great
-                          </CardDescription>
-                        </div>
-                        <Badge variant="secondary">
-                          {offer.waitingOn === "you" ? "Counter offer: your answer" : "Awaiting venue"}
-                        </Badge>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="text-sm text-gray-600 dark:text-gray-400">
-                      {offer.deal && <p>Proposed: {offer.deal}</p>}
-                      {offer.terms?.barterTerms && (
-                        <p className="mt-1 italic text-gray-700 dark:text-gray-300">“{offer.terms.barterTerms}”</p>
-                      )}
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs">Sent {offer.sentAt ? new Date(offer.sentAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "recently"}</p>
-                        <Button size="sm" variant="outline" onClick={() => setLocation(`/deals/venue/${offer.experienceId}`)} data-testid={`button-open-sent-offer-${offer.id}`}>
-                          View the deal
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-                {sentVenueInvites.map((invite: any) => (
-                  <Card key={invite.id} data-testid={`sent-venue-invite-${invite.id}`}>
-                    <CardHeader className="pb-3">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <CardTitle className="text-base">{invite.venueName}</CardTitle>
-                          <CardDescription className="mt-1">
-                            {invite.experienceTitle}
-                            {invite.email ? ` · ${invite.email}` : ""}
-                          </CardDescription>
-                        </div>
-                        <Badge variant="secondary">Awaiting venue</Badge>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="text-sm text-gray-600 dark:text-gray-400">
-                      {invite.proposedModel && (
-                        <p>
-                          Proposed: {formatVenueDealSummary(invite.proposedModel, savedVenueInviteTerms(invite), invite.currency)}
-                        </p>
-                      )}
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs">
-                          Sent {invite.sentAt ? new Date(invite.sentAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "recently"}
-                          {invite.lastSentAt && invite.sentAt
-                            && new Date(invite.lastSentAt).getTime() - new Date(invite.sentAt).getTime() > 60000
-                            && ` · last sent ${new Date(invite.lastSentAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`}
-                        </p>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => resendVenueInvite.mutate(invite.id)}
-                          disabled={resendVenueInvite.isPending}
-                          data-testid={`button-resend-venue-invite-${invite.id}`}
-                        >
-                          <Send className="mr-1.5 h-3.5 w-3.5" />
-                          {resendVenueInvite.isPending && resendVenueInvite.variables === invite.id
-                            ? "Sending…"
-                            : "Resend invite"}
-                        </Button>
-                      </div>
-                      <p className="mt-1 text-xs text-gray-500">
-                        Didn't arrive? Resending emails the same link again — the venue's original link keeps working.
-                      </p>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            )}
-
-            <h2 className="text-xl font-semibold">Incoming Venue Offers</h2>
-            <p className="text-sm text-gray-500">
-              Venue owners have submitted proposals for your open events or countered a direct invitation. Review their Commercial Model and accept the one that works for you.
-              Accepting an offer links the venue to your event and activates the Stripe payment split.
-            </p>
-
-            {venueOffersLoading ? (
-              <div className="text-center py-8 text-gray-500">
-                <div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full mx-auto mb-3" />
-                Loading offers…
-              </div>
-            ) : venueOffers.length === 0 ? (
-              <div className="text-center py-12 text-gray-500">
-                <AlertCircle className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                <p className="font-medium">No venue offers yet</p>
-                <p className="text-sm mt-1">Venue owners who are interested in hosting your open events will appear here.</p>
-              </div>
-            ) : (
-              venueOffers.map((row: any) => {
-                const offer = row.offer ?? row;
-                const venue = row.venue ?? {};
-                const experience = row.experience ?? {};
-                const modelLabels: Record<string, string> = {
-                  access_only: "Access Only / Pay-at-Counter",
-                  fixed_fee: "Flat Fee",
-                  per_head: "Per Head",
-                  minimum_spend: "Minimum Spend",
-                  revenue_share: "Revenue Share (%)",
-                  venue_sponsored: "Venue-Sponsored (Venue pays You)",
-                  upfront_rental: "Upfront Rental (You pay Venue)",
-                };
-                const terms = offer.terms ?? {};
-                const currency = String(terms.currency || experience.currency || "EUR").toUpperCase();
-                // Always "€2.00" (Tim: everything in euro).
-                const formatMoney = (value: unknown) => `€${(Number(value) || 0).toFixed(2)}`;
-                return (
-                  <Card key={offer.id} className="border-blue-200 dark:border-blue-800">
-                    <CardContent className="p-5">
-                      <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
-                        <div className="flex-1 space-y-3">
-                          {/* Experience + venue headline */}
-                          <div>
-                            <p className="text-xs text-gray-500 mb-1">
-                              For event: <strong>{experience.title || offer.experienceId}</strong>
-                              {experience.slug || experience.id ? (
-                                <a
-                                  href={`/experience/${experience.slug || experience.id}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="ml-2 text-blue-600 hover:underline dark:text-blue-400"
-                                  data-testid="link-view-event-details"
-                                >
-                                  View Event Details →
-                                </a>
-                              ) : null}
-                            </p>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <h3 className="font-semibold text-lg">{venue.name || "Venue"}</h3>
-                              <Badge className="bg-blue-100 text-blue-800 border-blue-300">
-                                <AlertCircle className="w-3 h-3 mr-1" />Incoming Offer
-                              </Badge>
-                            </div>
-                            {venue.city && (
-                              <p className="text-sm text-gray-500 flex items-center gap-1 mt-1">
-                                <MapPin className="w-3 h-3" />{venue.city}
-                              </p>
-                            )}
-                          </div>
-
-                          {/* Commercial terms */}
-                          <div className="p-3 rounded-lg bg-gray-50 dark:bg-gray-900 border text-sm space-y-1">
-                            <p className="text-xs font-semibold text-gray-600 mb-1">Proposed Commercial Model</p>
-                            <p><span className="text-gray-500">Model:</span> <strong>{modelLabels[offer.model] ?? offer.model}</strong></p>
-                            {offer.model === "fixed_fee" && <p><span className="text-gray-500">Flat Fee:</span> <strong>{formatMoney(terms.fixedFee)}</strong></p>}
-                            {offer.model === "per_head" && <p><span className="text-gray-500">Per Head:</span> <strong>{formatMoney(terms.perHeadAmount)}</strong></p>}
-                            {offer.model === "minimum_spend" && <p><span className="text-gray-500">Min. Spend:</span> <strong>{formatMoney(terms.minimumSpend)}</strong></p>}
-                            {offer.model === "revenue_share" && <p><span className="text-gray-500">Revenue Share:</span> <strong>{terms.revenueSharePct ?? 0}%</strong></p>}
-                            {offer.model === "access_only" && <p><span className="text-gray-500">Access Fee:</span> <strong>{formatMoney(terms.accessFee)}</strong></p>}
-                            {offer.model === "venue_sponsored" && <p><span className="text-gray-500">Sponsorship (venue pays you):</span> <strong className="text-green-600">+{formatMoney(terms.fixedFee)}</strong></p>}
-                            {offer.model === "upfront_rental" && (
-                              <p><span className="text-gray-500">Rental fee (you pay upfront):</span> <strong className="text-orange-600">-{formatMoney(terms.fixedFee)}</strong>
-                                <span className="ml-2 text-xs bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded">Charged on Accept</span>
-                              </p>
-                            )}
-                          </div>
-
-                          {/* Optional message from venue owner */}
-                          {offer.message && (
-                            <p className="text-sm text-gray-600 italic border-l-2 border-blue-300 pl-3">"{offer.message}"</p>
-                          )}
-                        </div>
-
-                        {/* Accept / Decline */}
-                        <div className="flex md:flex-col gap-2 shrink-0">
-                          <Button
-                            className="bg-green-600 hover:bg-green-700 text-white flex-1 md:flex-none"
-                            onClick={() => acceptVenueOffer.mutate(offer.id)}
-                            disabled={acceptVenueOffer.isPending}
-                          >
-                            <CheckCircle className="w-4 h-4 mr-1" />Accept
-                          </Button>
-                          <Button
-                            variant="outline"
-                            className="border-red-300 text-red-600 hover:bg-red-50 flex-1 md:flex-none"
-                            onClick={() => declineVenueOffer.mutate(offer.id)}
-                            disabled={declineVenueOffer.isPending}
-                          >
-                            <XCircle className="w-4 h-4 mr-1" />Decline
-                          </Button>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })
-            )}
-
-            {/* Accepted deals live in their own tab so an agreed deal visibly leaves
-                the Offers queue instead of lingering underneath it. */}
-            {acceptedVenueDeals.length > 0 && (
-              <p className="mt-6 rounded-lg border border-green-200 bg-green-50/60 p-3 text-sm text-green-800 dark:border-green-800 dark:bg-green-900/10 dark:text-green-200">
-                <CheckCircle className="mr-1 inline h-4 w-4" />
-                {acceptedVenueDeals.length} accepted {acceptedVenueDeals.length === 1 ? "deal has" : "deals have"} moved to the <strong>Active Deals</strong> tab.
-              </p>
-            )}
-          </PartnerToolingGate>
-          </TabsContent>
-
-          {/* ── Active Deals Tab — venue agreements the creator has accepted ── */}
-          <TabsContent value="active-deals" className="space-y-4">
-            <PartnerToolingGate inline>
-            <div>
-              <h2 className="text-xl font-semibold">Active Deals</h2>
-              <p className="mt-1 text-sm text-gray-500">
-                Venue agreements you've accepted. These are locked in and linked to your event — including counter-offers you agreed to.
-              </p>
-            </div>
-
-            {acceptedVenueDeals.length === 0 ? (
-              <div className="text-center py-12 text-gray-500">
-                <CheckCircle className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                <p className="font-medium">No active deals yet</p>
-                <p className="text-sm mt-1">Accept a venue offer and it will move here automatically.</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {acceptedVenueDeals.map((row: any) => {
-                  const offer = row.offer ?? row;
-                  const venue = row.venue ?? {};
-                  const exp = row.experience ?? {};
-                  return (
-                    <Card key={offer.id} className="border-green-200 dark:border-green-800 bg-green-50/30 dark:bg-green-900/10">
-                      <CardContent className="p-4">
-                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                          <div>
-                            <p className="text-xs text-gray-500 mb-0.5">
-                              Event: <strong>{exp.title || offer.experienceId}</strong>
-                              {exp.slug || exp.id ? (
-                                <a
-                                  href={`/experience/${exp.slug || exp.id}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="ml-2 text-blue-600 hover:underline dark:text-blue-400"
-                                  data-testid="link-view-event-details"
-                                >
-                                  View Event Details →
-                                </a>
-                              ) : null}
-                            </p>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-semibold">{venue.name || "Venue"}</span>
-                              {venue.city && <span className="text-sm text-gray-500">· {venue.city}</span>}
-                              <Badge className="bg-green-100 text-green-800 border-green-300 text-xs">
-                                <CheckCircle className="w-3 h-3 mr-1" />Confirmed
-                              </Badge>
-                            </div>
-                          </div>
-                          {offer.acceptedAt || offer.updatedAt ? (
-                            <p className="text-xs text-gray-500 sm:text-right shrink-0">
-                              Agreed {new Date(offer.acceptedAt || offer.updatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
-                            </p>
-                          ) : null}
-                        </div>
-                        {/* The whole deal, not one cut-off line (57): the barter
-                            text, the add-ons and who is paid what, and the
-                            counter offers that led here. */}
-                        <DigitalHandshakeContract
-                          title="Agreed terms"
-                          viewer="organiser"
-                          contract={{ ...offer, status: "accepted" }}
-                          price={exp.price}
-                          maxParticipants={exp.maxParticipants}
-                          currency={exp.currency}
-                          platformPct={exp.platformPct || exp.platformRevenuePercentage}
-                          addons={row.dealAddons}
-                          barterTerms={row.barterTerms}
-                          minimumGroup={row.minimumGroup ?? null}
-                          history={row.history}
-                          agreementUrl={"risk" in offer && (exp.id || offer.experienceId) ? `/deals/venue/${exp.id || offer.experienceId}` : null}
-                        />
-                      </CardContent>
-                    </Card>
-                  );
-                })}
-              </div>
-            )}
-          </PartnerToolingGate>
           </TabsContent>
 
           {/* ── Promotion Deals Tab — Digital Handshake for promoters/brands (Part 3) ── */}

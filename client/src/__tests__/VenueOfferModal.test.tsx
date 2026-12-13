@@ -13,7 +13,7 @@ import VenueDashboard from '../pages/venue-dashboard';
 //     including sponsorship while excluding the disabled Pay-at-Counter deal.
 
 // The section comes from ?tab= (the venue menu, VenueShell): this file is about
-// Open Events, a filter under Deals.
+// Open Events, under Collab board (point 91).
 vi.mock('wouter', () => ({
   useLocation: () => ['/venue-dashboard', vi.fn()],
   useSearch: () => 'tab=open-events',
@@ -120,9 +120,9 @@ async function openOfferModal(openEvents: any[]) {
   const user = userEvent.setup();
   renderDashboard(openEvents);
 
-  // Open Events is a filter under Deals in the venue menu; the page opens on it.
-  expect(await screen.findByTestId('venue-section-title')).toHaveTextContent('Deals');
-  expect(await screen.findByTestId('partners-subtab-open-events')).toBeInTheDocument();
+  // Open Events sits under Collab board in the venue menu (point 91); the page opens on it.
+  expect(await screen.findByTestId('venue-section-title')).toHaveTextContent('Collab board');
+  expect(within(await screen.findByTestId('venue-menu-subs')).getByText('Open events')).toBeInTheDocument();
   await user.click(await screen.findByRole('button', { name: /offer to host/i }));
 
   return { user, dialog: await screen.findByRole('dialog') };

@@ -38,10 +38,16 @@ interface NativeShellApi {
   /** App builds from 1.0.0 (4): true when /app-config.json says "hostTools": "app". */
   hostToolsInApp?(): boolean;
   /**
-   * Builds that know the B2B tab bar (point 79): show "tabBar" (participant)
-   * or "b2bTabBar" (b2b) from /app-config.json. See @/lib/appMode.
+   * Builds that know the B2B tab bar (point 79): show "tabBar" (participant),
+   * "b2bTabBar" (b2b) or "promoterTabBar" (promoter, point 91) from
+   * /app-config.json. See @/lib/appMode.
    */
-  setTabBar?(mode: "participant" | "b2b"): void;
+  setTabBar?(mode: "participant" | "b2b" | "promoter"): void;
+  /**
+   * The tab bars this build can show, e.g. ["participant", "b2b", "promoter"]
+   * (point 91). Without it the site never asks for "promoter".
+   */
+  tabBarModes?(): string[];
 }
 
 declare global {

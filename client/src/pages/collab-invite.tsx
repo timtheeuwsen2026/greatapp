@@ -67,7 +67,7 @@ export default function CollabInvitePage() {
           ? "Your deal room is open — work out the details there."
           : "The poster has been told.",
       });
-      navigate(result?.dealRoomId ? `/deal-rooms/${result.dealRoomId}` : "/partner");
+      navigate(result?.dealRoomId ? `/deals/${result.dealRoomId}` : "/partner");
     },
     onError: (error: any) => {
       toast({

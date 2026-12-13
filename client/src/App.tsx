@@ -69,7 +69,8 @@ function PartnerOnly({ children }: { children: React.ReactNode }) {
     </div>
   );
 }
-import DealRoomsPage from "@/pages/deal-rooms";
+import DealsPage from "@/pages/deals";
+import { useAppMode, useAppModeShellSync } from "@/lib/appMode";
 import Profile from "@/pages/profile";
 import Bookings from "@/pages/bookings";
 import TravelerBookings from "@/pages/TravelerBookings";
@@ -155,6 +156,8 @@ function RedirectToCreator() {
 function BusinessPlanRedirect() {
   const [, setLocation] = useLocation();
   const { user, isLoading } = useAuth();
+  // The Plan of the role in use: a venue's Schedule, an organiser's events.
+  const { mode } = useAppMode((user as any)?.roles ?? null, user as any);
 
   useEffect(() => {
     if (isLoading) return;
@@ -162,8 +165,8 @@ function BusinessPlanRedirect() {
       setLocation(`/login?returnTo=${encodeURIComponent('/business/plan')}`);
       return;
     }
-    setLocation(b2bPlanHref((user as any).roles), { replace: true });
-  }, [isLoading, user, setLocation]);
+    setLocation(b2bPlanHref((user as any).roles, mode), { replace: true });
+  }, [isLoading, user, mode, setLocation]);
   return <div className="flex items-center justify-center min-h-screen">Redirecting...</div>;
 }
 
@@ -240,6 +243,11 @@ function Router() {
       </Route>
       {/* The agreed venue deal as a contract (Tim 57, board D3), for both sides. */}
       <Route path="/deals/venue/:experienceId" component={VenueDealAgreement} />
+      {/* One Deals page for every role (Tim, point 91; boards B2B3 and D3):
+          the list, one deal room, or an email invite to a venue not on Great. */}
+      <Route path="/deals/invite/:inviteId" component={DealsPage} />
+      <Route path="/deals/:roomId" component={DealsPage} />
+      <Route path="/deals" component={DealsPage} />
       <Route path="/service-provider-dashboard" component={ServiceProviderDashboard} />
       <Route path="/promoter" component={PromoterDashboard} />
       <Route path="/promoter/profile-setup" component={PromoterProfileSetup} />
@@ -293,8 +301,8 @@ function Router() {
       <Route path="/places" component={PlacesNearYou} />
       {/* B2B negotiation, deliberately not under /messages: that inbox is
           the event's participant chat and this is two businesses agreeing money. */}
-      <Route path="/deal-rooms/:id" component={DealRoomsPage} />
-      <Route path="/deal-rooms" component={DealRoomsPage} />
+      <Route path="/deal-rooms/:id">{(params) => <Redirect to={`/deals/${params.id}`} replace />}</Route>
+      <Route path="/deal-rooms">{() => <Redirect to="/deals" replace />}</Route>
       {/* The Creator Earnings Model runs the live engine — every deal type, the
           configured fee, a full worked breakdown. Same reason as above. */}
       <Route path="/creator/earnings">
@@ -382,6 +390,13 @@ function Router() {
   );
 }
 
+// The app's tab bar follows the mode on every load (point 91).
+function AppModeSync() {
+  const { user, isLoading, isAuthenticated } = useAuth();
+  useAppModeShellSync(user as any, isLoading, isAuthenticated);
+  return null;
+}
+
 function App() {
   return (
     <ErrorBoundary onError={(error, errorInfo) => {
@@ -392,6 +407,7 @@ function App() {
           <TooltipProvider>
             <Toaster />
             <AppPushTokenSync />
+            <AppModeSync />
             <Router />
             <PersistentChatDrawer />
           </TooltipProvider>

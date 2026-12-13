@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useRoute } from "wouter";
+import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import Navigation from "@/components/navigation";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -18,13 +17,12 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import PartnerToolingGate from "@/components/PartnerToolingGate";
 import { ReportBlockMenu } from "@/components/ReportBlockMenu";
+import { VenueDealPanel, useRoomOffer } from "@/components/deals/VenueDealPanel";
+import { actionLineText, isActionLine } from "@shared/dealThreads";
 import {
   ArrowLeft,
-  Briefcase,
   Check,
-  Handshake,
   Send,
   X,
 } from "lucide-react";
@@ -82,7 +80,7 @@ type Message = {
 const SUBJECT_LABELS: Record<string, string> = {
   venue_offer: "Offer to host",
   collab_idea: "Collab idea",
-  open_event: "Open event",
+  open_event: "Offer",
   flash_deal: "Free date",
   promotion_deal: "Promotion deal",
 };
@@ -101,103 +99,12 @@ function describeTerms(terms: DealTerms | undefined | null): string | null {
   return parts.join(" — ");
 }
 
-export default function DealRoomsPage() {
-  const [, params] = useRoute("/deal-rooms/:id");
-  const roomId = params?.id;
-
-  return (
-    <div className="min-h-screen bg-slate-50">
-      <Navigation />
-      <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
-        <PartnerToolingGate>
-          {roomId ? <DealRoom roomId={roomId} /> : <DealRoomList />}
-        </PartnerToolingGate>
-      </div>
-    </div>
-  );
-}
-
-function DealRoomList() {
-  const { data: rooms = [], isLoading, isError } = useQuery<Room[]>({
-    queryKey: ["/api/deal-rooms"],
-  });
-
-  return (
-    <>
-      <div className="mb-8">
-        <h1 className="flex items-center gap-2 text-3xl font-bold text-slate-900">
-          <Briefcase className="h-7 w-7 text-slate-700" />
-          Deal Rooms
-        </h1>
-        <p className="mt-1 text-slate-600">
-          Your negotiations with venues, creators and promoters. Separate from the
-          event chat your participants are in.
-        </p>
-      </div>
-
-      {isLoading ? (
-        <p className="text-slate-500">Loading your deal rooms…</p>
-      ) : isError ? (
-        <Card className="border-red-200 bg-red-50">
-          <CardContent className="py-8 text-center text-sm text-red-900">
-            Couldn't load your deal rooms. Nothing is lost — reload and try again.
-          </CardContent>
-        </Card>
-      ) : rooms.length === 0 ? (
-        <Card className="border-dashed">
-          <CardContent className="py-10 text-center text-sm text-slate-600">
-            <Handshake className="mx-auto mb-3 h-8 w-8 text-slate-400" />
-            <p className="font-medium text-slate-900">No negotiations yet</p>
-            <p className="mt-1">
-              A deal room opens the moment you offer to host something, answer a
-              collab idea, or a partner approaches you.
-            </p>
-            <Link href="/collab-opportunities">
-              <Button variant="outline" className="mt-4">See Collab Opportunities</Button>
-            </Link>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {rooms.map((room) => (
-            <Link key={room.id} href={`/deal-rooms/${room.id}`}>
-              <Card className="cursor-pointer transition-shadow hover:shadow-md" data-testid={`deal-room-${room.id}`}>
-                <CardContent className="flex items-center gap-4 py-4">
-                  <Avatar className="h-10 w-10 shrink-0">
-                    <AvatarImage src={room.counterpart?.profileImageUrl || ""} />
-                    <AvatarFallback>{(room.counterpart?.name || "?").charAt(0).toUpperCase()}</AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate font-semibold text-slate-900">{room.title}</p>
-                      {room.hasUnread && (
-                        <span className="h-2 w-2 shrink-0 rounded-full bg-blue-600" aria-label="Unread" />
-                      )}
-                    </div>
-                    <p className="truncate text-sm text-slate-500">
-                      {room.counterpart?.name || "Partner"}
-                      {" · "}
-                      {SUBJECT_LABELS[room.subjectType] || room.subjectType}
-                      {describeTerms(room.currentTerms) ? ` · ${describeTerms(room.currentTerms)}` : ""}
-                    </p>
-                  </div>
-                  <Badge
-                    variant={room.status === "agreed" ? "default" : "outline"}
-                    className={room.status === "agreed" ? "bg-emerald-600" : ""}
-                  >
-                    {room.status === "agreed" ? "Agreed" : room.status === "closed" ? "Closed" : "Negotiating"}
-                  </Badge>
-                </CardContent>
-              </Card>
-            </Link>
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
-
-function DealRoom({ roomId }: { roomId: string }) {
+/**
+ * One deal room (Tim, point 91): shown by the Deals page at /deals/:id. A
+ * venue deal has its offer at the top, with Accept and Counter offer for the
+ * side that has to answer; any other room keeps its own terms panel.
+ */
+export function DealRoom({ roomId }: { roomId: string }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -223,9 +130,17 @@ function DealRoom({ roomId }: { roomId: string }) {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
+  // Opening the room marks it read: the blue dot in Deals goes.
+  useEffect(() => {
+    if (data) queryClient.invalidateQueries({ queryKey: ["/api/deals"] });
+  }, [data?.messages?.length, queryClient]);
+  const roomOffer = useRoomOffer(roomId);
+  const isVenueDeal = !!roomOffer.data?.offer;
+
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: [`/api/deal-rooms/${roomId}`] });
     queryClient.invalidateQueries({ queryKey: ["/api/deal-rooms"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/deals"] });
   };
 
   const send = useMutation({
@@ -303,10 +218,10 @@ function DealRoom({ roomId }: { roomId: string }) {
 
   return (
     <>
-      <Link href="/deal-rooms">
-        <Button variant="ghost" size="sm" className="mb-4 -ml-2">
+      <Link href="/deals">
+        <Button variant="ghost" size="sm" className="mb-4 -ml-2" data-testid="button-all-deals">
           <ArrowLeft className="mr-1 h-4 w-4" />
-          All deal rooms
+          All deals
         </Button>
       </Link>
 
@@ -333,8 +248,16 @@ function DealRoom({ roomId }: { roomId: string }) {
         </CardContent>
       </Card>
 
+      {/* A venue deal: the offer screen the dashboards had, with Accept and
+          Counter offer for the side that answers (point 91). */}
+      <div className="mb-4 empty:hidden">
+        <VenueDealPanel roomId={roomId} />
+      </div>
+
       {/* Terms on the table, pinned. Buried in the thread they have to be found
-          and interpreted; here they are one click from agreed. */}
+          and interpreted; here they are one click from agreed. Not for a venue
+          deal: its terms are the offer above. */}
+      {!isVenueDeal && !roomOffer.isLoading && (
       <Card className="mb-4 border-slate-300 bg-white">
         <CardContent className="py-4">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -457,6 +380,7 @@ function DealRoom({ roomId }: { roomId: string }) {
           )}
         </CardContent>
       </Card>
+      )}
 
       {/* The conversation. Cooler and narrower than participant chat on purpose:
           this is not the event's community, and it must never look like it. */}
@@ -469,13 +393,17 @@ function DealRoom({ roomId }: { roomId: string }) {
           ) : (
             messages.map((message) => {
               if (message.kind === "system") {
+                // An offer line ("sent a counter offer: …") names who did it.
+                const text = isActionLine(message.body) && message.senderId
+                  ? actionLineText(message.body!, message.senderId === viewerId ? "You" : counterpart?.name || "Your partner")
+                  : message.body;
                 return (
                   <p
                     key={message.id}
-                    className="text-center text-xs font-medium uppercase tracking-wide text-slate-500"
+                    className="rounded-md bg-slate-50 px-3 py-1.5 text-center text-xs font-medium text-slate-600"
                     data-testid={`deal-room-system-${message.id}`}
                   >
-                    {message.body}
+                    {text}
                   </p>
                 );
               }

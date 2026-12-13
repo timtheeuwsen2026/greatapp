@@ -70,7 +70,7 @@ export default function CollabIdeaDetailDialog({
       });
       queryClient.invalidateQueries({ queryKey: ["/api/collab/opportunities"] });
       queryClient.invalidateQueries({ queryKey: [`/api/collab/ideas/${ideaId}`] });
-      if (result?.dealRoomId) navigate(`/deal-rooms/${result.dealRoomId}`);
+      if (result?.dealRoomId) navigate(`/deals/${result.dealRoomId}`);
       onOpenChange(false);
     },
     onError: (error: any) => {

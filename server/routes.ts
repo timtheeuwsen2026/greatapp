@@ -42,6 +42,7 @@ import { BLOCKED_MESSAGE, blockedUserIds, isBlockedEitherWay, registerReportRout
 import { registerSuspensionRoutes } from "./userSuspension";
 import { registerAdminProfileRoutes } from "./adminProfiles";
 import { rolesForUser } from "./accountRoles";
+import { ensureDealRoomRow, noticeNewDealRoomMessage, registerDealThreadRoutes } from "./dealThreads";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
 import { dealRooms, dealRoomMessages, dealRoomReads } from "@shared/schema";
 import type { Booking, CreatorProfile, Experience } from "@shared/schema";
@@ -1974,6 +1975,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     next();
   });
 
+  // One Deals page for every role (Tim, point 91): the thread list and the
+  // offer shown inside a deal room.
+  registerDealThreadRoutes(app, { isAuthenticated, resolveCurrentUserId });
+
   /**
    * Approve a creator the moment their profile is first complete — but only
    * while creator approval is switched off.
@@ -2517,7 +2522,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const existingByEmail = normalizedEmail ? await storage.getUserByEmail(normalizedEmail) : undefined;
         if (existingByEmail) {
           // Every role the account holds, for the app's B2B mode (point 79).
-          return res.json({ ...existingByEmail, roles: await rolesForUser(existingByEmail, await checkIsAdmin(req)) });
+          return res.json({ ...existingByEmail, roles: await rolesForUser(existingByEmail, await checkIsAdmin(req)), signupRole: metadataRole ?? null });
         }
 
         // First Supabase login — auto-create DB row with defaults
@@ -2531,8 +2536,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      // Every role the account holds, for the app's B2B mode (point 79).
-      res.json({ ...user, roles: await rolesForUser(user, await checkIsAdmin(req)) });
+      // Every role the account holds, for the app's B2B mode (point 79), and
+      // the role chosen at sign-up: the app opens in it on the first login
+      // (point 91).
+      res.json({ ...user, roles: await rolesForUser(user, await checkIsAdmin(req)), signupRole: metadataRole ?? null });
     } catch (error) {
       console.error("Error fetching user:", error);
       res.status(500).json({ message: "Failed to fetch user" });
@@ -12472,48 +12479,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     currentTerms?: Record<string, any>;
     openingMessage?: string | null;
   }) {
-    if (input.initiatorId === input.counterpartId) {
-      throw new Error("A deal room needs two different parties");
-    }
-
-    const [existing] = await db
-      .select()
-      .from(dealRooms)
-      .where(and(
-        eq(dealRooms.subjectType, input.subjectType as any),
-        eq(dealRooms.subjectId, input.subjectId),
-        dealRoomPairFilter(input.initiatorId, input.counterpartId),
-      ))
-      .limit(1);
-
-    if (existing) return { room: existing, created: false };
-
-    const [room] = await db
-      .insert(dealRooms)
-      .values({
-        subjectType: input.subjectType as any,
-        subjectId: input.subjectId,
-        experienceId: input.experienceId ?? null,
-        venueId: input.venueId ?? null,
-        initiatorId: input.initiatorId,
-        counterpartId: input.counterpartId,
-        initiatorRole: input.initiatorRole ?? null,
-        counterpartRole: input.counterpartRole ?? null,
-        title: input.title,
-        currentTerms: (input.currentTerms ?? {}) as any,
-      })
-      .returning();
-
-    if (input.openingMessage) {
-      await db.insert(dealRoomMessages).values({
-        roomId: room.id,
-        senderId: input.initiatorId,
-        kind: "message",
-        body: input.openingMessage,
-      });
-    }
-
-    return { room, created: true };
+    // One implementation for every room: server/dealThreads.ts.
+    return ensureDealRoomRow({ ...input, subjectType: input.subjectType as any });
   }
 
   /** A room is only ever readable by its two sides. */
@@ -12746,6 +12713,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         })
         .where(eq(dealRooms.id, room.id));
 
+      // The bell (and a push in the app): one notice per room until the
+      // other side opens it again. The room gets a blue dot in Deals.
+      noticeNewDealRoomMessage(room, userId, proposal ? "proposal" : "message").catch((error) =>
+        console.error("Deal room message saved, but no notice was added:", error));
+
       // Emailed on a best-effort basis: a counter-proposal nobody sees is a
       // negotiation that quietly moves back to WhatsApp. It must never fail the
       // send, though — the message is already in the room either way.
@@ -12764,7 +12736,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               || sender?.email
               || "Your partner",
             roomTitle: room.title,
-            roomUrl: `${getPublicAppBaseUrl(req)}/deal-rooms/${room.id}`,
+            roomUrl: `${getPublicAppBaseUrl(req)}/deals/${room.id}`,
             kind: proposal ? "proposal" : "message",
           });
         } catch (notifyError) {
@@ -12857,7 +12829,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               || decider?.email
               || "Your partner",
             roomTitle: room.title,
-            roomUrl: `${getPublicAppBaseUrl(req)}/deal-rooms/${room.id}`,
+            roomUrl: `${getPublicAppBaseUrl(req)}/deals/${room.id}`,
             kind: decision === "accepted" ? "accepted" : "declined",
           });
         } catch (notifyError) {
@@ -21414,8 +21386,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
           message,
         });
       })().catch((err) => console.error('Venue bid email failed:', err?.message || err));
-      noticeOrganiserOfVenueBid(offer).catch((err) =>
-        console.error('Venue bid notice failed:', err?.message || err));
 
       // The bid and the room open together, with the venue's own terms already
       // on the table. A creator who wants 18% rather than 20% now has somewhere
@@ -21451,6 +21421,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } catch (roomError) {
         console.error('Offer submitted, but the deal room did not open:', roomError);
       }
+      // After the room, so the notice opens it (Tim, point 91).
+      noticeOrganiserOfVenueBid(offer).catch((err) =>
+        console.error('Venue bid notice failed:', err?.message || err));
 
       res.status(201).json({ ...offer, dealRoomId });
     } catch (err: any) {

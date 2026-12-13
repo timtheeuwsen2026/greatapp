@@ -10,9 +10,22 @@ import { Tabs, TabsContent } from "@/components/ui/tabs";
 import {
   VenueShell,
   VENUE_DASHBOARD_PATH,
-  VENUE_DEALS_FILTERS,
+  VENUE_COLLAB_TABS,
+  VENUE_DEALS_TAB,
   resolveVenueTab,
 } from "@/components/dashboard/VenueShell";
+import {
+  VenueDealFields,
+  describeEventDuration,
+  emptyVenueOfferForm,
+  formatEventDate,
+  formatVenueMoney,
+  isVenueOfferFormValid,
+  nightsBetween,
+  venueOfferFormFromContract,
+  venueOfferTerms,
+  type VenueOfferForm,
+} from "@/components/deals/venueOfferForm";
 import VenueSales from "@/components/VenueSales";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -66,225 +79,6 @@ import { isSingleDayExperience } from "@shared/depositRules";
 
 // Every amount in euro, sign in front (Tim, Nov 2026).
 const euro = (value: unknown) => `€${(Number(value) || 0).toFixed(2)}`;
-
-type VenueOfferForm = {
-  venueId: string;
-  model: string;
-  fixedFee: string;
-  perHeadAmount: string;
-  perRoomPerNight: string;
-  minimumSpend: string;
-  revenueSharePct: string;
-  accessFee: string;
-  /** Barter Deal: what each side supplies, in words (point 57). */
-  barterTerms: string;
-  message: string;
-};
-
-// The model is left blank on purpose. Defaulting it to access_only pinned a
-// deal that a multi-day event never offers, which pushed a fifth, invalid
-// option into the dropdown; VenueDealFields picks the first valid one instead.
-const emptyVenueOfferForm = (): VenueOfferForm => ({
-  venueId: "",
-  model: "",
-  fixedFee: "",
-  perHeadAmount: "",
-  perRoomPerNight: "",
-  minimumSpend: "",
-  revenueSharePct: "",
-  accessFee: "",
-  barterTerms: "",
-  message: "",
-});
-
-function venueOfferFormFromContract(contract: any, venueId: string): VenueOfferForm {
-  const terms = contract?.terms || {};
-  return {
-    ...emptyVenueOfferForm(),
-    venueId,
-    model: contract?.model || "",
-    fixedFee: terms.fixedFee != null ? String(terms.fixedFee) : "",
-    perHeadAmount: terms.perHeadAmount != null ? String(terms.perHeadAmount) : "",
-    perRoomPerNight: terms.perRoomPerNight != null ? String(terms.perRoomPerNight) : "",
-    minimumSpend: terms.minimumSpend != null ? String(terms.minimumSpend) : "",
-    revenueSharePct: terms.revenueSharePct != null ? String(terms.revenueSharePct) : "",
-    accessFee: terms.accessFee != null ? String(terms.accessFee) : "",
-    barterTerms: typeof terms.barterTerms === "string" && terms.barterTerms !== "0" ? terms.barterTerms : "",
-  };
-}
-
-function formatEventDate(value: string | Date | null | undefined): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? "—"
-    : date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
-}
-
-// Nights the space is held. Turns the creator's per-night rate into a real figure.
-function nightsBetween(start: string | Date | null | undefined, end: string | Date | null | undefined): number {
-  if (!start) return 0;
-  const startDate = new Date(start);
-  const endDate = end ? new Date(end) : startDate;
-  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return 0;
-  return Math.max(0, Math.round((endDate.getTime() - startDate.getTime()) / 86400000));
-}
-
-// How long the space is committed for — the thing a venue is really agreeing to.
-function describeEventDuration(start: string | Date | null | undefined, end: string | Date | null | undefined): string {
-  if (!start) return "—";
-  const startDate = new Date(start);
-  const endDate = end ? new Date(end) : startDate;
-  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return "—";
-
-  const days = Math.round((endDate.getTime() - startDate.getTime()) / 86400000);
-  if (days <= 0) return "Single day";
-  return `${days} night${days === 1 ? "" : "s"} (${days + 1} days)`;
-}
-
-// Each model keeps its number under its own terms key; the vocabulary owns
-// that mapping so the venue's counter-offer stores what the creator's builder
-// and the payout engine expect to read.
-const OFFER_FIELD_BY_TERMS_KEY: Record<string, keyof VenueOfferForm> = {
-  revenueSharePct: "revenueSharePct",
-  perHeadAmount: "perHeadAmount",
-  perRoomPerNight: "perRoomPerNight",
-  minimumSpend: "minimumSpend",
-  accessFee: "accessFee",
-  fixedFee: "fixedFee",
-};
-
-function venueOfferTerms(form: VenueOfferForm): Record<string, number | string> {
-  const termsKey = getVenueDealTermsKey(form.model);
-  if (!termsKey) return {};
-  // Barter has words, not an amount. This used to send the number 0, which
-  // the organiser then read as the venue's terms.
-  if (termsKey === "barterTerms") return { barterTerms: form.barterTerms.trim() };
-  const field = OFFER_FIELD_BY_TERMS_KEY[termsKey];
-  return { [termsKey]: Number(form[field] || 0) };
-}
-
-function isVenueOfferFormValid(form: VenueOfferForm, allowUntracked = false): boolean {
-  const termsKey = getVenueDealTermsKey(form.model);
-  if (!termsKey) return false;
-  if (termsKey === "barterTerms") return true;
-  const value = Number(form[OFFER_FIELD_BY_TERMS_KEY[termsKey]] || 0);
-  return getVenueDealSelectionError(form.model, value, allowUntracked) === null;
-}
-
-/**
- * Money in the currency it was actually taken in.
- *
- * The ledger cards printed a literal "$" in front of every figure, so a venue
- * on a EUR event read "8 dollars" for what was 8 euros.
- */
-function formatVenueMoney(amount: number | null | undefined, currency?: string | null): string {
-  const value = Number(amount);
-  const safe = Number.isFinite(value) ? value : 0;
-  const code = String(currency || "EUR").toUpperCase();
-  const symbol = ({ USD: "$", EUR: "€", GBP: "£" } as Record<string, string>)[code] || `${code} `;
-  return `${symbol}${safe.toFixed(2)}`;
-}
-
-function VenueDealFields({ form, setForm, currency, isDaytime, allowUntracked = false }: {
-  form: VenueOfferForm;
-  setForm: any;
-  currency?: string;
-  isDaytime: boolean;
-  /** The event's admin unlock for the untracked manual agreement. */
-  allowUntracked?: boolean;
-}) {
-  const currencyCode = String(currency || "EUR").toUpperCase();
-  const symbol = ({ USD: "$", EUR: "€", GBP: "£" } as Record<string, string>)[currencyCode] || currencyCode;
-  // The same list the creator saw for this event length — a counter-offer can
-  // only ever be made in the vocabulary the deal was proposed in.
-  const options = getVenueDealOptions({
-    isDaytime,
-    surface: "venue",
-    currencySymbol: symbol,
-    currentValue: form.model,
-    allowUntracked,
-  });
-  const selected = options.find((option) => option.value === form.model);
-  const field = selected?.termsKey ? OFFER_FIELD_BY_TERMS_KEY[selected.termsKey] : null;
-
-  // Opening the modal with nothing chosen — or with a deal that does not apply
-  // to this event's length — lands on the first deal the creator could have
-  // proposed, rather than showing an empty trigger.
-  const firstOption = options[0]?.value;
-  useEffect(() => {
-    if (!selected && firstOption) {
-      setForm((current: VenueOfferForm) => ({ ...current, model: firstOption }));
-    }
-  }, [selected, firstOption, setForm]);
-
-  return (
-    <>
-      <div>
-        <Label>Commercial Model</Label>
-        <Select value={form.model} onValueChange={(model) => setForm((current: VenueOfferForm) => ({ ...current, model }))}>
-          <SelectTrigger data-testid="select-venue-offer-model"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {options.filter((option) => !option.untracked).map((option) => (
-              <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-            ))}
-            {options.some((option) => option.untracked) && (
-              <SelectGroup>
-                <SelectSeparator />
-                <SelectLabel className="text-[11px] font-medium uppercase tracking-wide text-amber-700">
-                  Exception — the app cannot track this
-                </SelectLabel>
-                {options.filter((option) => option.untracked).map((option) => (
-                  <SelectItem key={option.value} value={option.value} className="text-amber-800">
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            )}
-          </SelectContent>
-        </Select>
-        {selected?.untracked ? (
-          <p className="mt-1 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
-            {selected.description} Use this only when there is no way to take the
-            money through the app.
-          </p>
-        ) : (
-          selected && <p className="mt-1 text-xs text-gray-500">{selected.description}</p>
-        )}
-      </div>
-
-      {selected?.termsKey === "barterTerms" && (
-        <div>
-          <Label>What each side supplies and gets</Label>
-          <Textarea
-            rows={4}
-            maxLength={2000}
-            placeholder="For example: we give 50 runners a free coffee after the run, you mention us in two stories."
-            value={form.barterTerms}
-            onChange={(event) => setForm((current: VenueOfferForm) => ({ ...current, barterTerms: event.target.value }))}
-            data-testid="input-venue-offer-barter"
-          />
-          <p className="mt-1 text-xs text-gray-500">Add-ons are always paid to you at your own price, also on a barter deal.</p>
-        </div>
-      )}
-
-      {selected && field && (
-        <div>
-          <Label>{selected.valueKind === "none" ? `${selected.valueLabel} (optional)` : selected.valueLabel}</Label>
-          <Input
-            type="number"
-            min={selected.valueKind === "none" ? "0" : "0.01"}
-            max={selected.valueKind === "percent" ? "100" : undefined}
-            step={selected.valueKind === "percent" ? "1" : "0.01"}
-            value={form[field] as string}
-            onChange={(event) => setForm((current: VenueOfferForm) => ({ ...current, [field]: event.target.value }))}
-            data-testid="input-venue-offer-value"
-          />
-        </div>
-      )}
-    </>
-  );
-}
 
 // ── Venue payouts: Stripe Connect ───────────────────────────────────────────
 // A venue is paid into its own connected account, so each space gets its own
@@ -492,16 +286,12 @@ function VenueDashboardContent() {
   const setActiveTab = (tab: string) =>
     setLocation(tab === "overview" ? VENUE_DASHBOARD_PATH : `${VENUE_DASHBOARD_PATH}?tab=${tab}`);
 
-  // Deals groups the counterparty lifecycle: offers, agreed deals, open
-  // events, flash deals and postings. The rest is the venue's own business.
-  const PARTNER_TABS = VENUE_DEALS_FILTERS;
-  const PARTNER_SUBTABS = [
-    { value: "my-postings", label: "My Open Postings" },
-    { value: "offers", label: "Offers" },
-    { value: "active-deals", label: "Active Deals" },
-    { value: "open-events", label: "Open Events" },
-    { value: "flash-deals", label: "Flash Deals" },
-  ];
+  // Offers and Active Deals are phases on the one Deals page (Tim, point 91):
+  // every old link to them opens /deals. Open postings, open events and
+  // flash deals are under Collab board, with their row in the menu's shell.
+  useEffect(() => {
+    if (activeTab === VENUE_DEALS_TAB) setLocation("/deals", { replace: true });
+  }, [activeTab, setLocation]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -536,8 +326,8 @@ function VenueDashboardContent() {
         queryClient.invalidateQueries({ queryKey: ['/api/venue/open-events'] });
         queryClient.invalidateQueries({ queryKey: ['/api/venue/analytics'] });
         toast({ title: 'Sponsorship Paid', description: 'The deal is confirmed and the event is now live.' });
-        // Straight to the agreed deal, under Deals.
-        setLocation(`${VENUE_DASHBOARD_PATH}?tab=active-deals`, { replace: true });
+        // Straight to the agreed deal, on the Deals page.
+        setLocation("/deals", { replace: true });
       })
       .catch((error: any) => {
         if (cancelled) return;
@@ -612,8 +402,6 @@ function VenueDashboardContent() {
   // "Offer to Host" modal state
   const [offerModal, setOfferModal] = useState<{ open: boolean; event: any | null }>({ open: false, event: null });
   const [offerForm, setOfferForm] = useState<VenueOfferForm>(emptyVenueOfferForm);
-  const [counterModal, setCounterModal] = useState<{ open: boolean; offer: any | null }>({ open: false, offer: null });
-  const [counterForm, setCounterForm] = useState<VenueOfferForm>(emptyVenueOfferForm);
 
   const submitOffer = useMutation({
     mutationFn: async ({ experienceId, venueId, model, terms, message }: any) =>
@@ -643,58 +431,8 @@ function VenueDashboardContent() {
     });
   };
 
-  const counterOffer = useMutation({
-    mutationFn: async ({ experienceId, model, terms, message }: any) => {
-      const response = await apiRequest("POST", `/api/venue/offers/${experienceId}/counter`, { model, terms, message });
-      return response.json();
-    },
-    onSuccess: () => {
-      setCounterModal({ open: false, offer: null });
-      setCounterForm(emptyVenueOfferForm());
-      queryClient.invalidateQueries({ queryKey: ["/api/venue/pending-offers"] });
-      toast({ title: "Counter Offer Sent", description: "The creator can now accept or decline your proposed terms." });
-    },
-    onError: (error: any) => toast({ title: "Counter Offer Failed", description: error?.message || "Failed to submit counter offer", variant: "destructive" }),
-  });
-
-  const handleSubmitCounter = () => {
-    if (!counterModal.offer) return;
-    counterOffer.mutate({
-      experienceId: counterModal.offer.id,
-      model: counterForm.model,
-      terms: venueOfferTerms(counterForm),
-      message: counterForm.message,
-    });
-  };
-
-  // Accept / Reject offer mutations
-  const acceptOffer = useMutation({
-    mutationFn: async (experienceId: string) => {
-      const res = await apiRequest("POST", `/api/venue/offers/${experienceId}/accept`, {});
-      return res.json();
-    },
-    onSuccess: (data: any) => {
-      if (data.requiresPayment && data.checkoutUrl) {
-        // Venue-Sponsored deal: redirect to Stripe Checkout to pay the sponsorship fee
-        toast({ title: "Sponsorship Payment Required", description: data.message || "Complete payment to activate the event." });
-        window.location.href = data.checkoutUrl;
-        return;
-      }
-      queryClient.invalidateQueries({ queryKey: ["/api/venue/pending-offers"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/venue/active-deals"] });
-      toast({ title: "Offer Accepted", description: "The experience is now Live!" });
-    },
-    onError: (error: any) => toast({ title: "Error", description: readableError(error, "Failed to accept offer"), variant: "destructive" }),
-  });
-
-  const rejectOffer = useMutation({
-    mutationFn: (experienceId: string) => apiRequest("POST", `/api/venue/offers/${experienceId}/reject`, {}),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/venue/pending-offers"] });
-      toast({ title: "Offer Rejected", description: "The creator has been notified." });
-    },
-    onError: (error: any) => toast({ title: "Error", description: readableError(error, "Failed to reject offer"), variant: "destructive" }),
-  });
+  // Accept, Counter offer and Reject moved into the deal room with the offer
+  // card (Tim, point 91: components/deals/VenueDealPanel.tsx).
 
   const submitForReview = useMutation({
     mutationFn: async (venueId: string) => {
@@ -809,7 +547,7 @@ function VenueDashboardContent() {
     schedule: "Schedule",
     analytics: "Analytics",
   };
-  const sectionTitle = SECTION_TITLE[activeTab] ?? (PARTNER_TABS.includes(activeTab) ? "Deals" : "Overview");
+  const sectionTitle = SECTION_TITLE[activeTab] ?? (VENUE_COLLAB_TABS.includes(activeTab) ? "Collab board" : "Overview");
   const approvedVenueList = (venues as any[]).filter((venue) => venue.status === "approved");
 
   return (
@@ -998,29 +736,6 @@ function VenueDashboardContent() {
 
           <VenuePayoutsTab />
         </TabsContent>
-
-          {/* Deals: the filters, a second row shown only inside Deals. */}
-          {PARTNER_TABS.includes(activeTab) && (
-            <div className="mb-6 flex flex-wrap gap-2 rounded-lg bg-muted/60 p-1" data-testid="partners-subtabs">
-              {PARTNER_SUBTABS.map((sub) => (
-                <Button
-                  key={sub.value}
-                  type="button"
-                  variant={activeTab === sub.value ? "default" : "ghost"}
-                  size="sm"
-                  onClick={() => setActiveTab(sub.value)}
-                  data-testid={`partners-subtab-${sub.value}`}
-                >
-                  {sub.label}
-                  {sub.value === "my-postings" && (
-                    <span className="ml-1.5 rounded bg-blue-100 px-1 text-[10px] font-medium uppercase text-blue-700">
-                      new
-                    </span>
-                  )}
-                </Button>
-              ))}
-            </div>
-          )}
 
           {/* My Open Postings — the same record Collab Opportunities shows,
               filtered to what this venue posted and still has open. */}
@@ -1222,185 +937,6 @@ function VenueDashboardContent() {
                     </Card>
                   ));
                 })()}
-              </div>
-            )}
-          </PartnerToolingGate>
-          </TabsContent>
-
-          {/* ── Pending Offers Tab ── */}
-          <TabsContent value="offers" className="space-y-4">
-            <PartnerToolingGate inline>
-            <h2 className="text-xl font-semibold">Pending Offers</h2>
-            {offersLoading ? (
-              <div className="text-center py-8 text-gray-500">Loading offers…</div>
-            ) : pendingOffers.length === 0 ? (
-              <div className="text-center py-12 text-gray-500">
-                <DollarSign className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                <p className="font-medium">No pending offers</p>
-                <p className="text-sm mt-1">When a creator proposes an event at your venue, it will appear here.</p>
-              </div>
-            ) : (
-              pendingOffers.map((offer: any) => {
-                const contract = offer.contract || {};
-                const counterAwaitingCreator = isCounterAwaitingCreator(contract.status);
-                return (
-                  <Card
-                    key={offer.id}
-                    className={counterAwaitingCreator
-                      ? "border-blue-200 dark:border-blue-800"
-                      : "border-amber-200 dark:border-amber-800"}
-                  >
-                    <CardContent className="p-5">
-                      <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
-                        <div className="flex-1 space-y-2">
-                          <div className="flex items-center gap-2">
-                            <h3 className="font-semibold text-lg">{offer.title}</h3>
-                            <Badge
-                              className={counterAwaitingCreator
-                                ? "bg-blue-100 text-blue-800 border-blue-300"
-                                : "bg-amber-100 text-amber-800 border-amber-300"}
-                              data-testid={`venue-offer-status-${offer.id}`}
-                            >
-                              {counterAwaitingCreator ? (
-                                <><Send className="w-3 h-3 mr-1" />{COUNTER_SENT_STATUS_LABEL}</>
-                              ) : (
-                                <><Clock className="w-3 h-3 mr-1" />Incoming Offer</>
-                              )}
-                            </Badge>
-                          </div>
-                          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                            <div>
-                              <p className="text-xs text-gray-500">Start Date</p>
-                              <p className="font-medium">{offer.startDate ? new Date(offer.startDate).toLocaleDateString() : '—'}</p>
-                            </div>
-                            <div>
-                              <p className="text-xs text-gray-500">End Date</p>
-                              <p className="font-medium">{offer.endDate ? new Date(offer.endDate).toLocaleDateString() : '—'}</p>
-                            </div>
-                            <div>
-                              <p className="text-xs text-gray-500">Max Capacity</p>
-                              <p className="font-medium">{offer.maxParticipants ?? '—'} people</p>
-                            </div>
-                            <div>
-                              <p className="text-xs text-gray-500">Ticket Price</p>
-                              <p className="font-medium">{Number(offer.price) > 0 ? `${euro(offer.price)} per person` : 'Free'}</p>
-                            </div>
-                          </div>
-
-                          <DigitalHandshakeContract
-                            contract={contract}
-                            price={offer.price}
-                            maxParticipants={offer.maxParticipants}
-                            currency={offer.currency}
-                            nights={nightsBetween(offer.startDate, offer.endDate)}
-                            eventUrl={`/experience/${offer.slug || offer.id}`}
-                            addons={offer.dealAddons}
-                            barterTerms={offer.barterTerms}
-                            minimumGroup={offer.minimumGroup ?? null}
-                            history={offer.history}
-                            agreementUrl={contract?.id ? `/deals/venue/${offer.id}` : null}
-                          />
-                        </div>
-
-                        {counterAwaitingCreator ? (
-                          <div className="max-w-56 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-200">
-                            Your counter offer is visible to the creator. No further action is needed while they review it.
-                          </div>
-                        ) : (
-                          <div className="flex md:flex-col gap-2 shrink-0">
-                            <Button
-                              className="bg-green-600 hover:bg-green-700 text-white flex-1 md:flex-none"
-                              onClick={() => acceptOffer.mutate(offer.id)}
-                              disabled={acceptOffer.isPending}
-                            >
-                              <CheckCircle className="w-4 h-4 mr-1" />
-                              Accept
-                            </Button>
-                            <Button
-                              variant="outline"
-                              className="border-blue-300 text-blue-700 hover:bg-blue-50 flex-1 md:flex-none"
-                              onClick={() => {
-                                setCounterForm(venueOfferFormFromContract(contract, offer.linkedVenueId || offer.venue?.id || ""));
-                                setCounterModal({ open: true, offer });
-                              }}
-                              disabled={counterOffer.isPending}
-                            >
-                              <RefreshCw className="w-4 h-4 mr-1" />
-                              Counter Offer
-                            </Button>
-                            <Button
-                              variant="outline"
-                              className="border-red-300 text-red-600 hover:bg-red-50 flex-1 md:flex-none"
-                              onClick={() => rejectOffer.mutate(offer.id)}
-                              disabled={rejectOffer.isPending}
-                            >
-                              <XCircle className="w-4 h-4 mr-1" />
-                              Reject
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })
-            )}
-          </PartnerToolingGate>
-          </TabsContent>
-
-          <TabsContent value="active-deals" className="space-y-4">
-            <PartnerToolingGate inline>
-            <div>
-              <h2 className="text-xl font-semibold">Active Deals</h2>
-              <p className="mt-1 text-sm text-gray-500">Accepted venue agreements remain here for ongoing reference.</p>
-            </div>
-            {activeDealsLoading ? (
-              <div className="text-center py-8 text-gray-500">Loading active deals...</div>
-            ) : activeVenueDeals.length === 0 ? (
-              <Card>
-                <CardContent className="py-12 text-center text-gray-500">
-                  <Handshake className="mx-auto mb-3 h-12 w-12 opacity-30" />
-                  <p className="font-medium">No active deals yet</p>
-                  <p className="mt-1 text-sm">Accepted creator agreements will move here automatically.</p>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="grid gap-4 lg:grid-cols-2">
-                {activeVenueDeals.map((deal: any) => {
-                  const experience = deal.experience || {};
-                  const venue = deal.venue || {};
-                  return (
-                    <Card key={`${deal.source}-${deal.id}`} className="border-green-200 bg-green-50/30 dark:border-green-800 dark:bg-green-950/20">
-                      <CardContent className="p-5">
-                        <div className="mb-4 flex items-start justify-between gap-3">
-                          <div>
-                            <h3 className="font-semibold text-lg">{experience.title || "Experience"}</h3>
-                            <p className="mt-1 text-sm text-gray-500">{venue.name || "Venue"}</p>
-                          </div>
-                          <Badge className="bg-green-100 text-green-800 border-green-300">
-                            <CheckCircle className="w-3 h-3 mr-1" />Active Deal
-                          </Badge>
-                        </div>
-                        <DigitalHandshakeContract
-                          contract={deal}
-                          price={experience.price}
-                          maxParticipants={experience.maxParticipants}
-                          currency={experience.currency}
-                          nights={nightsBetween(experience.startDate, experience.endDate)}
-                          eventUrl={`/experience/${experience.slug || experience.id}`}
-                          addons={deal.dealAddons}
-                          barterTerms={deal.barterTerms}
-                          minimumGroup={deal.minimumGroup ?? null}
-                          history={deal.history}
-                          agreementUrl={deal.source === "contract" && experience.id ? `/deals/venue/${experience.id}` : null}
-                        />
-                        {deal.acceptedAt && (
-                          <p className="mt-3 text-xs text-gray-500">Accepted {new Date(deal.acceptedAt).toLocaleDateString()}</p>
-                        )}
-                      </CardContent>
-                    </Card>
-                  );
-                })}
               </div>
             )}
           </PartnerToolingGate>
@@ -1837,65 +1373,6 @@ function VenueDashboardContent() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={counterModal.open} onOpenChange={(open) => setCounterModal((current) => ({ ...current, open }))}>
-        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Counter Offer: {counterModal.offer?.title}</DialogTitle>
-            <DialogDescription>
-              Adjust the creator's proposed commercial terms. The creator will review your counter before the venue is confirmed.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-2">
-            {counterModal.offer?.contract && (
-              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/30">
-                <p className="mb-2 text-xs font-semibold text-amber-800 dark:text-amber-200">Creator's original offer</p>
-                <DigitalHandshakeContract
-                  contract={counterModal.offer.contract}
-                  price={counterModal.offer.price}
-                  maxParticipants={counterModal.offer.maxParticipants}
-                  currency={counterModal.offer.currency}
-                  nights={nightsBetween(counterModal.offer.startDate, counterModal.offer.endDate)}
-                  addons={counterModal.offer.dealAddons}
-                  barterTerms={counterModal.offer.barterTerms}
-                  minimumGroup={counterModal.offer.minimumGroup ?? null}
-                />
-              </div>
-            )}
-
-            <VenueDealFields
-              form={counterForm}
-              setForm={setCounterForm}
-              currency={counterModal.offer?.currency}
-              allowUntracked={counterModal.offer?.manualDealUnlocked === true}
-              isDaytime={isSingleDayExperience({
-                experienceType: counterModal.offer?.experienceType,
-                startDate: counterModal.offer?.startDate,
-                endDate: counterModal.offer?.endDate,
-              })}
-            />
-
-            <div>
-              <Label>Message to Creator (optional)</Label>
-              <Textarea
-                placeholder="Explain the terms you are proposing..."
-                rows={3}
-                value={counterForm.message}
-                onChange={(event) => setCounterForm((current) => ({ ...current, message: event.target.value }))}
-              />
-            </div>
-
-            <Button
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white"
-              onClick={handleSubmitCounter}
-              disabled={counterOffer.isPending || !isVenueOfferFormValid(counterForm, counterModal.offer?.manualDealUnlocked === true)}
-            >
-              <Send className="w-4 h-4 mr-2" />
-              {counterOffer.isPending ? "Sending..." : "Send Counter Offer"}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </VenueShell>
   );
 }

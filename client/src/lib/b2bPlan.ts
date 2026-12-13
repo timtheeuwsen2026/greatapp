@@ -8,8 +8,13 @@ export function venueScheduleHref(): string {
   return "/venue-dashboard?tab=schedule";
 }
 
-export function b2bPlanHref(roles: readonly string[] | null | undefined): string {
+export function b2bPlanHref(roles: readonly string[] | null | undefined, mode?: string | null): string {
   const list = roles ?? [];
+  // The role in use first (point 91): a venue that is also an organiser
+  // sees its Schedule when it uses the app "As venue".
+  if (mode === "venue_provider" && list.includes("venue_provider")) return venueScheduleHref();
+  if (mode === "promoter" && list.includes("promoter")) return "/promoter";
+  if (mode === "creator" && list.includes("creator")) return "/creator-dashboard?tab=experiences";
   if (list.includes("creator") || list.includes("admin")) return "/creator-dashboard?tab=experiences";
   if (list.includes("venue_provider")) return venueScheduleHref();
   if (list.includes("promoter")) return "/promoter";

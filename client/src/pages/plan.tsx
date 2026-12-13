@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { Bookmark, ChevronRight, Lightbulb, PencilLine, Plus, Ticket } from "lucide-react";
+import { BellRing, Bookmark, ChevronRight, Lightbulb, PencilLine, Plus, Ticket } from "lucide-react";
 import Navigation from "@/components/navigation";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
@@ -9,6 +9,9 @@ import { eventCategoryLabel } from "@shared/eventCategories";
 import { isConceptDraft } from "@shared/conceptIdea";
 import { isBookingStanding, participantStatus } from "@shared/participantStatus";
 import { MySlotBookings } from "@/components/events/MySlotBookings";
+import { slotHref } from "@/components/events/eventBits";
+import { attentionItems, type AttentionItem } from "@/lib/planAttention";
+import { formatSlotDay, localToday, type ListedOpenSlot } from "@shared/venueOpenSlots";
 
 /** The start flow that already works in the app (Create experience). */
 const START_HREF = "/create-experience";
@@ -45,6 +48,9 @@ type JoinedIdea = {
   joinCount: number;
   posterFirstName: string | null;
 };
+
+/** A slot saved with a swipe on Swipe (GET /api/saved-slots). */
+type SavedSlotRow = { id: string; slotId: string; day: string; start?: string | null; slot?: ListedOpenSlot | null };
 
 type DraftRow = {
   id: string;
@@ -93,6 +99,39 @@ function Row({ href, title, sub, tag, testId }: { href: string; title: string; s
   );
 }
 
+/**
+ * "Needs your attention" (Tim, 11 Dec; boards PL1 and T1: it lives on Plan,
+ * not on the first tab): what is waiting for you, each with its one action.
+ */
+function NeedsAttention({ items }: { items: AttentionItem[] }) {
+  if (!items.length) return null;
+  return (
+    <section className="mt-6" aria-labelledby="plan-attention-heading" data-testid="plan-attention">
+      <h2 id="plan-attention-heading" className="mb-2 flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+        <BellRing className="h-4 w-4" aria-hidden="true" /> Needs your attention
+      </h2>
+      <ul className="divide-y divide-amber-200/70 overflow-hidden rounded-2xl border border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30">
+        {items.map((item) => {
+          const actionClass = "shrink-0 rounded-full bg-gray-950 px-4 py-2 text-sm font-bold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-950";
+          return (
+            <li key={item.key} className="flex items-center justify-between gap-3 px-4 py-3" data-testid={`plan-attention-${item.key}`}>
+              <span className="min-w-0">
+                <span className="block truncate font-semibold text-gray-950 dark:text-white">{item.title}</span>
+                <span className="block truncate text-xs text-gray-600 dark:text-gray-400">{item.sub}</span>
+              </span>
+              {item.external ? (
+                <a href={item.href} className={actionClass} data-testid={`plan-attention-action-${item.key}`}>{item.action}</a>
+              ) : (
+                <Link href={item.href} className={actionClass} data-testid={`plan-attention-action-${item.key}`}>{item.action}</Link>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function Empty({ children }: { children: React.ReactNode }) {
   return <p className="rounded-2xl border border-dashed bg-white px-4 py-4 text-sm text-gray-500 dark:bg-gray-900">{children}</p>;
 }
@@ -100,7 +139,8 @@ function Empty({ children }: { children: React.ReactNode }) {
 /**
  * Plan (Tim, 29 Nov; board PL1): one page with what you are going to, the ideas
  * you said you're in on, and what you are still making. Start something is at
- * the top. Personal and group plans and goals come later.
+ * the top, under "Needs your attention". Personal and group plans and goals
+ * come later.
  */
 export default function PlanPage() {
   const [, navigate] = useLocation();
@@ -122,6 +162,27 @@ export default function PlanPage() {
     queryKey: ["/api/experience-drafts"],
     enabled: isAuthenticated,
   });
+  // Open slots saved with a swipe. The list may not exist yet: then none.
+  const { data: savedSlots = [] } = useQuery<SavedSlotRow[]>({
+    queryKey: ["/api/saved-slots"],
+    enabled: isAuthenticated,
+    retry: false,
+  });
+  // For "Needs your attention": the same reads as the top bar and Partner Home.
+  const { data: inbox } = useQuery<{ unreadCount: number }>({
+    queryKey: ["/api/messages/inbox"],
+    enabled: isAuthenticated,
+  });
+  const { data: partnerAccess } = useQuery<{ hasAccess: boolean; pendingCount: number }>({
+    queryKey: ["/api/partner-home/access"],
+    enabled: isAuthenticated,
+  });
+  // Every open idea, so your own show wherever their city is.
+  const { data: openIdeas = [] } = useQuery<any[]>({
+    queryKey: ["/api/ideas/open"],
+    enabled: isAuthenticated,
+    retry: false,
+  });
 
   const now = Date.now();
   const tickets = (Array.isArray(bookings) ? bookings : [])
@@ -130,6 +191,17 @@ export default function PlanPage() {
       && booking.experience?.status !== "cancelled" && booking.experience?.lifecycleStatus !== "cancelled"
       && isUpcoming(booking.experience, now))
     .sort((a, b) => new Date(a.experience?.startDate ?? 0).getTime() - new Date(b.experience?.startDate ?? 0).getTime());
+  const attention = attentionItems({
+    bookings: Array.isArray(bookings) ? (bookings as any[]) : [],
+    unreadMessages: inbox?.unreadCount,
+    invitesToAnswer: partnerAccess?.hasAccess ? partnerAccess.pendingCount : 0,
+    ideas: Array.isArray(openIdeas) ? openIdeas : [],
+    now,
+  });
+  const today = localToday();
+  const upcomingSavedSlots = (Array.isArray(savedSlots) ? savedSlots : [])
+    .filter((entry) => entry && entry.day >= today)
+    .sort((a, b) => a.day.localeCompare(b.day));
   const myDrafts = (Array.isArray(drafts) ? drafts : [])
     .slice()
     .sort((a, b) => new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime());
@@ -155,6 +227,7 @@ export default function PlanPage() {
       <Navigation />
       <main className="mx-auto w-full max-w-2xl px-4 pb-16 pt-6" data-testid="plan-page">
         {header}
+        {isAuthenticated && <NeedsAttention items={attention} />}
         <button
           type="button"
           onClick={() => navigate(START_HREF)}
@@ -203,12 +276,12 @@ export default function PlanPage() {
             {/* Times booked on venues' open slots (La Huella, 10 Dec). */}
             <MySlotBookings enabled={isAuthenticated} />
 
-            {/* Swiped right on Events, Cards view. Only events still to come, not already booked. */}
+            {/* Swiped right on Swipe. Only what is still to come, not already booked. */}
             {(() => {
               const booked = new Set(tickets.map((booking) => booking.experience?.id));
               const upcomingSaved = (Array.isArray(saved) ? saved : [])
                 .filter((event) => event.status !== "cancelled" && !booked.has(event.id) && isUpcoming(event, now));
-              return upcomingSaved.length > 0 && (
+              return (upcomingSaved.length > 0 || upcomingSavedSlots.length > 0) && (
                 <Section title="Saved" icon={Bookmark} testId="plan-saved">
                   {upcomingSaved.map((event) => (
                     <Row
@@ -218,6 +291,16 @@ export default function PlanPage() {
                       sub={[formatEventWhen(event, { weekday: true }), event.location].filter(Boolean).join(" · ")}
                       tag="Saved"
                       testId={`plan-saved-${event.id}`}
+                    />
+                  ))}
+                  {upcomingSavedSlots.map((entry) => (
+                    <Row
+                      key={entry.id}
+                      href={entry.slot ? slotHref(entry.slot, entry.day) : "/venues"}
+                      title={entry.slot?.title || "Open slot"}
+                      sub={[`${formatSlotDay(entry.day)}${entry.start ? `, ${entry.start}` : ""}`, entry.slot?.venueName].filter(Boolean).join(" · ")}
+                      tag="Saved open slot"
+                      testId={`plan-saved-slot-${entry.id}`}
                     />
                   ))}
                 </Section>

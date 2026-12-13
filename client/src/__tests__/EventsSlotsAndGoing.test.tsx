@@ -121,21 +121,10 @@ describe('Events: open slots and Going', () => {
     expect(screen.getByTestId('event-row-e1')).toBeTruthy();
   });
 
-  it('puts a slot in the Cards deck with Book, and says Going on a booked event card', async () => {
+  it('is a list only: the cards are on Swipe now (Tim, 11 Dec)', async () => {
     renderEvents();
     await screen.findByTestId(`slot-row-casa-${tomorrow}`);
-    await screen.findByTestId('event-going-e1');
-
-    fireEvent.click(screen.getByTestId('events-view-cards'));
-    // Soonest first: the slot tomorrow, then the event in three days.
-    const slotCard = await screen.findByTestId('slot-card');
-    expect(slotCard.textContent).toContain('La Casa Coffee');
-    expect(within(slotCard).getByTestId(`deck-book-slot-casa-${tomorrow}`).getAttribute('href'))
-      .toBe(`/v/la-casa-coffee?slot=casa&date=${tomorrow}`);
-    expect(screen.getByTestId('deck-save').textContent).toContain('Book');
-
-    fireEvent.click(screen.getByTestId('deck-skip'));
-    await waitFor(() => expect(screen.getByTestId('deck-going-e1').textContent).toBe('Going ✓'));
-    expect(screen.queryByTestId('deck-book-e1')).toBeNull();
+    expect(screen.queryByTestId('events-view-cards')).toBeNull();
+    expect(screen.queryByTestId('event-deck')).toBeNull();
   });
 });

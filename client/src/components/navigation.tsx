@@ -19,6 +19,7 @@ import { buildProfileMenu, type ProfileMenuItem } from "@/lib/profileMenu";
 import { isNativeApp, openInBrowser, useHostToolsInApp } from "@/lib/nativeApp";
 import { APP_MODE_HOME, B2B_TABS, b2bSwitchLabel, useAppMode, type AppMode } from "@/lib/appMode";
 import { AppModeSwitch } from "@/components/AppModeSwitch";
+import { PARTICIPANT_TABS } from "@/lib/participantTabs";
 
 export { tutorialsHrefForRole } from "@/lib/profileMenu";
 
@@ -54,14 +55,6 @@ export default function Navigation() {
   const { data: partnerAccess } = useQuery<{ hasAccess: boolean; pendingCount: number }>({
     queryKey: ["/api/partner-home/access"], enabled: isAuthenticated,
   });
-
-  // "Explore experiences" - scroll on homepage, navigate + scroll flag on other pages
-  // The Experiences tab opens the Events page (Tim, 29 Nov), no longer the
-  // Events section of the homepage.
-  const handleExploreTrips = () => {
-    setMobileMenuOpen(false);
-    navigate("/experiences");
-  };
 
   // One menu for everyone (board U2b): the avatar dropdown and the phone menu
   // render the same list, so they never drift apart again.
@@ -112,21 +105,16 @@ export default function Navigation() {
                 </Link>
               ))
             ) : (
-              <>
-                <button
-                  onClick={handleExploreTrips}
-                  className="text-gray-700 hover:text-primary transition-colors font-medium"
-                  data-testid="nav-explore-trips"
+              PARTICIPANT_TABS.map((tab) => (
+                <Link
+                  key={tab.id}
+                  href={tab.href}
+                  className={`transition-colors font-medium ${pathname === tab.href ? "text-primary" : "text-gray-700 hover:text-primary"}`}
+                  data-testid={`nav-tab-${tab.id}`}
                 >
-                  Explore experiences
-                </button>
-                <Link href="/community" className="text-gray-700 hover:text-primary transition-colors font-medium">
-                  Community
+                  {tab.label}
                 </Link>
-                <Link href="/how-it-works" className="text-gray-700 hover:text-primary transition-colors font-medium">
-                  How It Works
-                </Link>
-              </>
+              ))
             )}
             {/* In the bar, not only in the profile menu: communities could not
                 find where their partner link lives. */}
@@ -304,29 +292,17 @@ export default function Navigation() {
                 </Link>
               ))
             ) : (
-              <>
-                <button
-                  onClick={handleExploreTrips}
-                  className="block w-full text-left px-3 py-2 text-gray-700 hover:text-primary transition-colors font-medium"
-                  data-testid="mobile-nav-explore-trips"
-                >
-                  Explore experiences
-                </button>
+              PARTICIPANT_TABS.map((tab) => (
                 <Link
-                  href="/community"
-                  className="block px-3 py-2 text-gray-700 hover:text-primary transition-colors font-medium"
+                  key={tab.id}
+                  href={tab.href}
+                  className={`block px-3 py-2 transition-colors font-medium ${pathname === tab.href ? "text-primary" : "text-gray-700 hover:text-primary"}`}
                   onClick={() => setMobileMenuOpen(false)}
+                  data-testid={`mobile-nav-tab-${tab.id}`}
                 >
-                  Community
+                  {tab.label}
                 </Link>
-                <Link
-                  href="/how-it-works"
-                  className="block px-3 py-2 text-gray-700 hover:text-primary transition-colors font-medium"
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  How It Works
-                </Link>
-              </>
+              ))
             )}
 
             <div className="px-3 py-2">

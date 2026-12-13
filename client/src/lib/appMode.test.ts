@@ -32,7 +32,7 @@ describe("the participant / B2B switch (point 79)", () => {
     expect(items.length).toBeGreaterThanOrEqual(2);
     expect(items.length).toBeLessThanOrEqual(5);
     // Older app builds read only tabBar: it stays the participant tabs.
-    expect(config.tabBar.items.map((item: any) => item.label)).toEqual(["Home", "Events", "Plan", "Groups", "Rewards"]);
+    expect(config.tabBar.items.map((item: any) => item.label)).toEqual(["Swipe", "Events", "Plan", "Groups", "Rewards"]);
   });
 
   it("sends the Plan tab to the role's own place until B2B2 is built", () => {

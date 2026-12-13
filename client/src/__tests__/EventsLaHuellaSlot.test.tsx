@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // Tim, 10 Dec 15:20: La Huella's open slot showed in its Schedule but not in
@@ -79,7 +79,7 @@ describe("Events: La Huella's slot (10 Dec)", () => {
     window.history.replaceState(null, '', '/experiences');
   });
 
-  it('lists the slot on its Mondays and puts it second in the cards, after the Sunday event', async () => {
+  it('lists the slot on its Mondays', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 11, 10, 15, 20));
     renderEvents([laHuella]);
@@ -88,10 +88,6 @@ describe("Events: La Huella's slot (10 Dec)", () => {
     expect(row.textContent).toContain('La Huella Workout Club Gran Via');
     expect(row.textContent).toContain('€10 per hour · Book');
     expect(screen.getAllByTestId(new RegExp(`^slot-row-${laHuella.id}-`))).toHaveLength(4);
-
-    fireEvent.click(screen.getByTestId('events-view-cards'));
-    fireEvent.click(await screen.findByTestId('deck-skip'));
-    expect((await screen.findByTestId('slot-card')).textContent).toContain('Meet & Open Gym Session');
   });
 
   it('has nothing to show while the venue is not approved: the public list leaves the slot out', async () => {

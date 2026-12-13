@@ -56,12 +56,12 @@ describe("app-config.json", () => {
     expect(config.tabBar.items.length).toBeLessThanOrEqual(5);
   });
 
-  it("has Tim's five tabs: Home, Events, Plan, Groups, Rewards", () => {
+  it("has Tim's five tabs: Swipe, Events, Plan, Groups, Rewards", () => {
     const file = path.resolve(__dirname, "../../public/app-config.json");
     const config = JSON.parse(fs.readFileSync(file, "utf8"));
     const icons = ["house", "calendar-days", "ticket", "gift", "trophy", "star", "heart", "search", "compass", "map-pin", "users", "circle-user", "user", "message-circle", "bell", "bookmark", "sparkles", "calendar-plus", "circle-plus", "lightbulb"];
     expect(config.tabBar.items.map((t: any) => [t.label, t.url])).toEqual([
-      ["Home", "/"],
+      ["Swipe", "/"],
       ["Events", "/experiences"],
       ["Plan", "/plan"],
       ["Groups", "/community"],

@@ -17,12 +17,15 @@ import {
   MVG_DEADLINE_FAILURE_REASON,
   MVG_PREPUBLICATION_FAILURE_REASON,
 } from './mvgDeadlineRules';
+import { processFreeSlotMinimums, slotGroupProgress } from './slotGroups';
 
 export function startMVGDeadlineScheduler() {
   cron.schedule('*/15 * * * *', async () => {
     console.log('[MVG Scheduler] Checking for expired MVG deadlines...');
     await processMVGDeadlines();
     await cleanupOrphanedPendingBookings();
+    // Free open slot times with a minimum (Tim, 11 Dec): not events, so checked apart.
+    await processFreeSlotMinimums().catch((error) => console.error('[Slot minimum] Check failed:', error));
   });
 
   // Run immediately on startup so no deadline is missed after a server restart
@@ -153,9 +156,13 @@ export async function processMVGExperienceDeadline(
     .where(eq(experiences.id, experience.id));
 
   const mvgProgress = await storage.getMVGProgress(experience.id);
-  console.log(`[MVG Scheduler] Experience ${experience.id}: ${mvgProgress.current_participants}/${mvgProgress.minimum_participants} (MVG ${mvgProgress.mvg_met ? 'MET' : 'NOT MET'})`);
+  // An open slot whose minimum counts per day: all of that day's times are one
+  // group, so the day total decides for each of their events (Tim, 11 Dec).
+  const slotDay = await slotGroupProgress(experience.id, { perDayOnly: true });
+  const met = slotDay ? slotDay.met : mvgProgress.mvg_met;
+  console.log(`[MVG Scheduler] Experience ${experience.id}: ${slotDay ? `${slotDay.count}/${slotDay.minimum} for the day` : `${mvgProgress.current_participants}/${mvgProgress.minimum_participants}`} (MVG ${met ? 'MET' : 'NOT MET'})`);
 
-  if (mvgProgress.mvg_met) {
+  if (met) {
     await processMVGSuccess(experience.id);
     return 'met';
   }
@@ -167,7 +174,7 @@ export async function processMVGExperienceDeadline(
   return 'failed';
 }
 
-async function processMVGSuccess(experienceId: string) {
+export async function processMVGSuccess(experienceId: string) {
   console.log(`[MVG Scheduler] Processing MVG SUCCESS for experience ${experienceId}`);
   
   const eligibleBookings = await storage.getEligibleDepositsForCapture(experienceId);

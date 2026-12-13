@@ -16,6 +16,9 @@ import { slotPayout } from "@shared/slotPayout";
 import {
   SLOT_DESCRIPTION_MAX,
   SLOT_LENGTH_PRESETS,
+  SLOT_MIN_DEADLINE_HOURS,
+  SLOT_MIN_SCOPES,
+  SLOT_HOLD_DAYS,
   SLOT_PRICE_UNITS,
   SLOT_REPEAT_OPTIONS,
   SLOT_TICKET_TYPES,
@@ -30,6 +33,7 @@ import {
   formatSlotPrice,
   formatSlotPriceWithUnit,
   formatWeekRange,
+  isSlotEventSlug,
   localToday,
   minutesClock,
   nextOccurrences,
@@ -40,6 +44,7 @@ import {
   slotIsSingleDate,
   slotLastUpdated,
   slotOccurrences,
+  slotPaysOnline,
   slotTicketType,
   slotTimes,
   slotsInWeek,
@@ -120,7 +125,13 @@ type SlotForm = {
   length: "whole" | "30" | "60" | "custom";
   customMinutes: string;
   addonIds: string[];
+  /** Minimum group (Tim, 11 Dec): "" is none. */
+  minPeople: string;
+  minScope: "time" | "day";
 };
+
+/** GET /api/venue/stripe/connect-status, one row per venue. */
+type ConnectStatus = { venueId: string; connected: boolean; status: string };
 
 const START_HOUR = 7;
 const END_HOUR = 23;
@@ -162,6 +173,8 @@ function emptyForm(date: string): SlotForm {
     length: "whole",
     customMinutes: "45",
     addonIds: [],
+    minPeople: "",
+    minScope: "time",
   };
 }
 
@@ -270,7 +283,14 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   const catalog = (Array.isArray(catalogData) ? catalogData : []).filter((item) => item && item.active !== false && Number(item.venuePrice) > 0);
   const { data: salesData } = useQuery<VenueEventSales[]>({ queryKey: ["/api/venue/sales"], retry: false });
   const sales = Array.isArray(salesData) ? salesData : [];
-  const venueEvents = sales.filter((event) => event.timing !== "cancelled" && (venues.length === 1 || event.venueName === venue?.name));
+  // A paid time of a slot is a hidden event of the venue's own: it shows as the slot, not as an organiser's event.
+  const venueEvents = sales.filter((event) => event.timing !== "cancelled" && !isSlotEventSlug(event.slugOrId)
+    && (venues.length === 1 || event.venueName === venue?.name));
+  // Paid slots are paid online and paid out to the venue's Stripe account (Tim, 11 Dec).
+  const { data: connectData } = useQuery<ConnectStatus[]>({ queryKey: ["/api/venue/stripe/connect-status"], retry: false });
+  const connect = (Array.isArray(connectData) ? connectData : []).find((entry) => entry.venueId === venueId);
+  const needsPayouts = !!connectData && connect?.status !== "verified"
+    && slots.some((slot) => slot.status !== "withdrawn" && slotPaysOnline(slot));
 
   const blocks = slotsInWeek(slots, monday);
   const eventBlocks = venueEvents
@@ -327,6 +347,8 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
       ticketType: slotTicketType(slot),
       ...lengthOf(slot.slotMinutes),
       addonIds: (slot.addons || []).map((addon) => addon.id),
+      minPeople: Number(slot.minPeople) >= 2 ? String(slot.minPeople) : "",
+      minScope: slot.minScope === "day" ? "day" : "time",
     });
     setSelection(null);
     setProblem(null);
@@ -357,6 +379,8 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
       description: slot.description.trim() || null,
       photoUrl: slot.photoUrl || null,
       addonIds: slot.addonIds,
+      minPeople: slot.minPeople.trim() === "" ? null : slot.minPeople,
+      minScope: slot.minScope,
     };
   };
 
@@ -617,6 +641,13 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
             coworking slot, day pass or ticket is the same thing here: a time, spots and a price. You choose the title.
             Fill in the planner, see the card on the right, and open it.
           </p>
+          {needsPayouts && (
+            <p className="mt-2 rounded-xl bg-[#FFF1D6] px-3 py-2 text-sm text-[#8A5A00]" data-testid="schedule-payouts-note">
+              People pay online for your paid slots. To get the money,{" "}
+              <a href="/venue-dashboard?tab=payouts" className="font-bold underline">connect payouts</a>.
+              {" "}Until then we keep it for you and send it once you have.
+            </p>
+          )}
           {venueStatusNote(venue) && (
             <p className="mt-2 rounded-xl bg-[#FFF1D6] px-3 py-2 text-sm font-semibold text-[#8A5A00]" data-testid="schedule-venue-status">
               {venue?.name} is {venueStatusNote(venue)}. Its slots don't show in Events until it is approved.
@@ -1073,6 +1104,49 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                     ))}
                   </select>
                 </div>
+              </div>
+
+              {/* Minimum group (Tim, 11 Dec; board SW3b): goes ahead once enough people booked. */}
+              <div className="space-y-1">
+                <Label htmlFor="slot-min-people">Minimum people (optional)</Label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="slot-min-people"
+                    type="number"
+                    min={2}
+                    placeholder="No minimum"
+                    value={form.minPeople}
+                    onChange={(event) => setForm((current) => ({ ...current, minPeople: event.target.value }))}
+                    className="w-32"
+                    data-testid="slot-min-people"
+                  />
+                  {form.minPeople.trim() !== "" && form.length !== "whole" && (
+                    <div className="flex flex-1 gap-1 rounded-xl bg-[#EEEBFF] p-1" role="radiogroup" aria-label="The minimum counts">
+                      {SLOT_MIN_SCOPES.map((scope) => (
+                        <button
+                          key={scope.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={form.minScope === scope.id}
+                          onClick={() => setForm((current) => ({ ...current, minScope: scope.id }))}
+                          className={`flex-1 rounded-[9px] px-1 py-1.5 text-center text-xs ${form.minScope === scope.id ? "bg-white font-extrabold text-[#4326E6] shadow-sm" : "font-semibold text-gray-800"}`}
+                          data-testid={`slot-min-scope-${scope.id}`}
+                        >
+                          Counts {scope.label.toLowerCase()}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {form.minPeople.trim() !== "" && (
+                  <p className="text-xs leading-relaxed text-gray-500" data-testid="slot-min-help">
+                    {form.length !== "whole" && form.minScope === "day"
+                      ? "All times of the day go ahead together once this many people booked across the day."
+                      : "Each time goes ahead once this many people booked it."}
+                    {" "}Nobody pays before that. If it isn't reached {SLOT_MIN_DEADLINE_HOURS} hours before, the bookings are cancelled and people are told.
+                    {form.ticketType !== "free" && ` Paid times open for booking ${SLOT_HOLD_DAYS} days before, because a card can only be held for about a week.`}
+                  </p>
+                )}
               </div>
 
               {/* Ticket type, as in the event builder: Paid, Free or Pay what you want. */}

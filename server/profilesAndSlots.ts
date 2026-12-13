@@ -17,6 +17,8 @@ import { isBrandPromoter } from "@shared/partnerProfiles";
 import { isAuthenticated } from "./supabaseAuth";
 import { refuseSlotOnUnapprovedVenue } from "./venueSlotGate";
 import { bookedBySlot, cityNow, registerSlotBookingRoutes, slotAsInput, slotColumns } from "./slotBookings";
+import { registerSlotCheckoutRoutes } from "./slotCheckout";
+import { registerSavedSlotRoutes } from "./savedSlots";
 
 /**
  * Venue open slots (board PF4) and the public community and brand profiles
@@ -380,8 +382,11 @@ export function registerProfileAndSlotRoutes(app: Express) {
     }
   });
 
-  // Bookable times and the spots held on them (La Huella, 10 Dec).
+  // Bookable times and the spots held on them (La Huella, 10 Dec), paid
+  // times through the event checkout and saved slots (Tim, 11 Dec).
   registerSlotBookingRoutes(app);
+  registerSlotCheckoutRoutes(app);
+  registerSavedSlotRoutes(app);
 
   // ── Communities ───────────────────────────────────────────────────────────
 

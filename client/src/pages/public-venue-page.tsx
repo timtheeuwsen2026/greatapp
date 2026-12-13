@@ -5,6 +5,7 @@ import { Globe, Instagram, Mail, Phone, Plus } from "lucide-react";
 import type { Experience, Venue } from "@shared/schema";
 import { normalizeImageUrl } from "@/lib/utils";
 import { useAuth } from "@/hooks/useAuth";
+import { useAppMode } from "@/lib/appMode";
 import { ReviewSummary } from "@/components/ReviewSummary";
 import { EventRow } from "@/components/events/eventBits";
 import {
@@ -21,7 +22,6 @@ import {
   smallButton,
 } from "@/components/profiles/ProfileBits";
 import { SlotBookSheet } from "@/components/profiles/SlotBookSheet";
-import { slotSpotsText } from "@/components/events/eventBits";
 import { useOpenDealRoom } from "@/components/profiles/partnerActions";
 import {
   collabLabels,
@@ -29,6 +29,7 @@ import {
   formatSlotPriceWithUnit,
   formatSlotTime,
   localToday,
+  slotDaySummary,
   slotOccurrences,
   upcomingSlotDates,
   weekStrip,
@@ -46,6 +47,11 @@ import { TRIP_LENGTH_PREFERENCES, VIBE_PREFERENCES, formatQuietSlots } from "@sh
  * the venue is open to, what it is good for, and Book a spot / Collab at the
  * bottom. Every section comes from a field the venue filled in; an empty one
  * is left out.
+ *
+ * Participant mode (Tim, 11 Dec, point 2): someone who wants to train sees
+ * the slots (time, price, spots, the minimum) and Book. "Open to collab", the
+ * group details and Collab are for organisers: they show only "As organiser"
+ * (the B2B mode). Signed out counts as a participant.
  */
 
 function coverOf(venue: any): string | null {
@@ -61,7 +67,10 @@ function shortDate(value: string): string {
 export default function PublicVenuePage() {
   const { slug } = useParams();
   const [, setLocation] = useLocation();
-  const { user } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
+  const roles: string[] | null = authLoading ? null : isAuthenticated ? ((user as any)?.roles ?? []) : [];
+  const { mode } = useAppMode(roles);
+  const asOrganiser = mode === "b2b";
   const { open: openRoom, pending: collabPending } = useOpenDealRoom();
   const [bookKey, setBookKey] = useState<string | null>(null);
   const [bookOpen, setBookOpen] = useState(false);
@@ -165,7 +174,7 @@ export default function PublicVenuePage() {
     .filter((period: any) => period?.endDate && period.endDate >= today)
     .slice(0, 3)
     .map((period: any) => `${shortDate(period.startDate)} to ${shortDate(period.endDate)}`);
-  const openToCollab = collab.length > 0 || !!quietTimes || openPeriods.length > 0;
+  const openToCollab = asOrganiser && (collab.length > 0 || !!quietTimes || openPeriods.length > 0);
 
   const openTo = [
     ...collab,
@@ -177,7 +186,7 @@ export default function PublicVenuePage() {
     .map((id: string) => TRIP_LENGTH_PREFERENCES.find((entry) => entry.id === id)?.label)
     .filter(Boolean)
     .join(", ");
-  const showCollabCard = openTo.length > 0 || !!bestFor || !!quietTimes || openPeriods.length > 0 || !!tripLengths;
+  const showCollabCard = asOrganiser && (openTo.length > 0 || !!bestFor || !!quietTimes || openPeriods.length > 0 || !!tripLengths);
 
   const goodFor = Array.from(new Set([
     ...categoryLabels(v.preferredCreatorCategories),
@@ -217,7 +226,7 @@ export default function PublicVenuePage() {
           Book a spot
         </button>
       )}
-      {!isOwner && (
+      {!isOwner && asOrganiser && (
         <button
           type="button"
           className={bookDates.length > 0 ? secondaryButton : primaryButton}
@@ -265,7 +274,7 @@ export default function PublicVenuePage() {
                   key={key}
                   testId={`book-row-${key}`}
                   title={`${formatSlotDay(entry.day)} · ${formatSlotTime(entry.slot)}`}
-                  sub={`${entry.slot.title} · ${slotSpotsText(entry.slot as ListedOpenSlot, entry.day)}`}
+                  sub={[entry.slot.title, slotDaySummary(entry.slot as ListedOpenSlot, entry.day)].filter(Boolean).join(" · ")}
                   price={formatSlotPriceWithUnit(entry.slot)}
                   action={
                     <button type="button" className={smallButton} onClick={() => book(key)}>
@@ -408,6 +417,7 @@ export default function PublicVenuePage() {
           venue={{ id: v.id, name: v.name, createdBy: v.createdBy }}
           dates={sheetDates}
           initialKey={bookKey}
+          asOrganiser={asOrganiser}
         />
       )}
     </ProfileFrame>

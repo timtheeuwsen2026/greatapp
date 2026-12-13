@@ -1,5 +1,6 @@
 import AddonChoicePicker from "@/components/AddonChoicePicker";
 import { groupPaymentPromise } from "@shared/groupCount";
+import { slotHoldLine } from "@shared/venueOpenSlots";
 import { getTicketAddons, parseAddonSelections, type AddonSelection, type BookingAddonItem } from "@shared/addonChoices";
 import { useStripe, Elements, PaymentElement, useElements } from '@stripe/react-stripe-js';
 import { loadStripe } from '@stripe/stripe-js';
@@ -99,6 +100,8 @@ const CheckoutForm = ({ experience, paymentInfo, paymentMode }: {
     addonQuantity?: number;
     addonTotal?: number;
     addonItems?: BookingAddonItem[];
+    /** A paid open slot time with a minimum: the card is held, not charged (Tim, 11 Dec). */
+    cardHold?: boolean;
   } | null;
 }) => {
   const stripe = useStripe();
@@ -320,7 +323,9 @@ const CheckoutForm = ({ experience, paymentInfo, paymentMode }: {
           </span>
         ) : isDeposit
           ? `Deposit Due Today: ${formatCurrency(chargeAmount, experience.currency)}`
-          : `Complete Booking — ${formatCurrency(chargeAmount, experience.currency)}`
+          : paymentInfo?.cardHold
+            ? `Reserve — ${formatCurrency(chargeAmount, experience.currency)} held, not charged`
+            : `Complete Booking — ${formatCurrency(chargeAmount, experience.currency)}`
         }
       </Button>
       
@@ -339,7 +344,11 @@ const CheckoutForm = ({ experience, paymentInfo, paymentMode }: {
         <div className="text-xs text-center text-gray-600 dark:text-gray-400 space-y-1">
           <div className="flex items-center justify-center space-x-1" data-testid="text-group-payment-promise">
             <Shield className="h-3 w-3 text-green-600" />
-            <span>{groupPaymentPromise(paymentInfo?.mvgMin ?? experience.minimumParticipants, paymentInfo?.mvgDeadline ?? experience.mvgDeadline)}</span>
+            <span>
+              {paymentInfo?.cardHold
+                ? slotHoldLine(paymentInfo?.mvgMin ?? experience.minimumParticipants, paymentInfo?.mvgDeadline ?? experience.mvgDeadline)
+                : groupPaymentPromise(paymentInfo?.mvgMin ?? experience.minimumParticipants, paymentInfo?.mvgDeadline ?? experience.mvgDeadline)}
+            </span>
           </div>
         </div>
       )}
@@ -390,6 +399,7 @@ export default function Checkout() {
     addonQuantity?: number;
     addonTotal?: number;
     addonItems?: BookingAddonItem[];
+    cardHold?: boolean;
   } | null>(null);
 
   // ── PWYW state ─────────────────────────────────────────────────────────
@@ -545,6 +555,7 @@ export default function Checkout() {
         addonQuantity: data.addonQuantity ?? 0,
         addonTotal: data.addonTotal ?? 0,
         addonItems: data.addonItems,
+        cardHold: !!data.cardHold,
       });
 
       if (data.hasDeposit === false && mode === 'deposit') {

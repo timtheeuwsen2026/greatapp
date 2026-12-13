@@ -15,17 +15,47 @@ import {
   formatSlotPriceWithUnit,
   formatSlotTime,
   formatSpotsLeft,
+  slotHoldLine,
   slotIsFree,
+  slotMinimum,
+  slotMinScope,
+  slotOpensLine,
   slotOpenToCollab,
+  slotPaysOnline,
   slotRequestMessage,
+  slotTicketType,
+  slotUnitPrice,
   type OpenSlot,
   type SlotDate,
   type SlotTimeSpots,
 } from "@shared/venueOpenSlots";
+import { formatInZone } from "@shared/eventTime";
 import { primaryButton, secondaryButton } from "./ProfileBits";
 import { loginHref, useOpenDealRoom } from "./partnerActions";
 
-type TimesAnswer = { slotId: string; days: Array<{ day: string; times: SlotTimeSpots[] }> };
+/** A time as GET /api/venue-open-slots/:id/times sends it, with its minimum. */
+type SheetTime = SlotTimeSpots & {
+  minimum?: number | null;
+  inSoFar?: number | null;
+  deadline?: string | null;
+  /** A paid time with a minimum opens for booking later (its card is held until the deadline). */
+  opensAt?: string | null;
+  /** The deadline passed without the minimum: it does not go ahead. */
+  closed?: boolean;
+};
+type TimesAnswer = { slotId: string; days: Array<{ day: string; times: SheetTime[] }> };
+
+/** Can this time be picked now? */
+function pickable(time: SheetTime): boolean {
+  return !time.full && !time.opensAt && !time.closed;
+}
+
+/** What a time button says under its start. */
+function timeNote(time: SheetTime): string {
+  if (time.closed) return "Off";
+  if (time.opensAt) return `Opens ${formatInZone(time.opensAt, undefined, { year: false, weekday: false, time: false })}`;
+  return formatSpotsLeft(time.left);
+}
 type Booked = { id: string; day: string; startTime: string; endTime: string; people: number; already?: boolean };
 
 /**
@@ -34,9 +64,12 @@ type Booked = { id: string; day: string; startTime: string; endTime: string; peo
  * are left, and a full time can't be picked.
  *
  * A free slot holds the spot at once: a booking with a confirmation that
- * shows in Plan. A paid or pay what you want slot still sends the venue a
- * request in a chat with the day and time, until card payment for slots is
- * built. Someone who wants the space for their own event asks in a chat too.
+ * shows in Plan. A paid or pay what you want time is a real booking (Tim,
+ * 11 Dec): Pay to book opens the checkout of the time's event. With a minimum
+ * group the card is only held until enough people are in (board SW3b: "pay
+ * when the slot goes ahead"). Only a price in words or per slot still sends
+ * the venue a request in a chat. An organiser who wants the space for their
+ * own event asks in a chat too; that link shows only "As organiser".
  */
 export function SlotBookSheet({
   open,
@@ -44,12 +77,15 @@ export function SlotBookSheet({
   venue,
   dates,
   initialKey,
+  asOrganiser = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   venue: { id: string; name: string; createdBy: string };
   dates: SlotDate[];
   initialKey?: string | null;
+  /** B2B mode: offer "Want the space for your own event?". */
+  asOrganiser?: boolean;
 }) {
   const { user, isAuthenticated } = useAuth();
   const { open: openRoom, pending: roomPending } = useOpenDealRoom();
@@ -86,13 +122,16 @@ export function SlotBookSheet({
 
   const slot = slots.find((entry) => entry.id === slotId) ?? slots[0];
   const free = slot ? slotIsFree(slot) : false;
+  const paysOnline = slot ? slotPaysOnline(slot) : false;
+  const minimum = slot ? slotMinimum(slot) : null;
+  const perDay = slot ? slotMinScope(slot) === "day" : false;
 
   const { data: timesData, isLoading: timesLoading } = useQuery<TimesAnswer>({
     queryKey: ["/api/venue-open-slots", slot?.id, "times"],
     enabled: open && !!slot?.id,
   });
   const days = Array.isArray(timesData?.days) ? timesData!.days : [];
-  const openDays = days.filter((entry) => entry.times.some((time) => !time.full));
+  const openDays = days.filter((entry) => entry.times.some(pickable));
   const openDaySet = new Set(openDays.map((entry) => entry.day));
 
   // The asked-for day when it can be booked, else the first day that can.
@@ -103,17 +142,17 @@ export function SlotBookSheet({
   }, [timesData]);
 
   const dayTimes = days.find((entry) => entry.day === day)?.times ?? [];
-  const time = dayTimes.find((entry) => entry.start === start && !entry.full) ?? null;
+  const time = dayTimes.find((entry) => entry.start === start && pickable(entry)) ?? null;
 
   // One time on the day: picked for the person.
   useEffect(() => {
-    const openTimes = dayTimes.filter((entry) => !entry.full);
+    const openTimes = dayTimes.filter(pickable);
     if (openTimes.length === 1 && dayTimes.length === 1) setStart(openTimes[0].start);
     else if (!openTimes.some((entry) => entry.start === start)) setStart("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day, timesData]);
 
-  const max = Math.max(1, free && time ? time.left : Number(slot?.spots) || 1);
+  const max = Math.max(1, time ? time.left : Number(slot?.spots) || 1);
   const count = Math.min(max, Math.max(1, Math.floor(Number(people) || 1)));
   const addons = Array.isArray(slot?.addons) ? slot!.addons! : [];
 
@@ -154,6 +193,55 @@ export function SlotBookSheet({
     book.mutate();
   };
 
+  // A paid time: its event's checkout takes the payment, or holds the card.
+  const checkout = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/venue-open-slots/${slot!.id}/checkout`, {
+        day,
+        startTime: time!.start,
+        people: count,
+        addonIds,
+      });
+      return (await res.json()) as { checkoutUrl: string };
+    },
+    onSuccess: (result) => window.location.assign(result.checkoutUrl),
+    onError: (error) => {
+      setProblem(readableError(error, "Could not start the booking"));
+      queryClient.invalidateQueries({ queryKey: ["/api/venue-open-slots", slot?.id, "times"] });
+    },
+  });
+
+  const onPay = () => {
+    if (!slot || !day || !time) return;
+    if (!isAuthenticated) {
+      window.location.assign(loginHref());
+      return;
+    }
+    if (user?.id && user.id === venue.createdBy) {
+      setProblem("This is your own slot.");
+      return;
+    }
+    checkout.mutate();
+  };
+
+  // The minimum of the picked time (or of the day), in words.
+  const firstTime = dayTimes.find((entry) => entry.minimum) ?? null;
+  const shown = time ?? (perDay ? firstTime : null);
+  const minimumLine = minimum && shown && shown.minimum
+    ? shown.inSoFar != null && shown.inSoFar >= shown.minimum
+      ? `Going ahead: ${shown.inSoFar} people are in.`
+      : `Needs ${shown.minimum} people${perDay ? " across the day" : ""} to go ahead · ${shown.inSoFar ?? 0} in so far.`
+    : null;
+  const unitPrice = slot ? slotUnitPrice(slot) : 0;
+  const pwyw = slot ? slotTicketType(slot) === "pwyw" : false;
+  const payLabel = !time
+    ? "Pick a time"
+    : minimum && !(time.inSoFar != null && time.minimum != null && time.inSoFar >= time.minimum)
+      ? `Reserve ${time.start}`
+      : pwyw
+        ? `Book ${time.start}`
+        : `Pay ${formatSlotPrice(unitPrice * count, slot?.currency)} to book`;
+
   const sendRequest = async () => {
     if (!slot || !day) return;
     const chosen = addons.filter((entry) => addonIds.includes(entry.id));
@@ -193,7 +281,11 @@ export function SlotBookSheet({
               ? `${venue.name} has your spot.`
               : free
                 ? `${venue.name} · pick a day and a time. Your spot is held right away.`
-                : `${venue.name} gets your request and confirms it in a chat. Nothing is charged now.`}
+                : paysOnline
+                  ? minimum
+                    ? `${venue.name} · pick a day and a time. Nothing is charged until the minimum is reached.`
+                    : `${venue.name} · pick a day and a time, then pay to book.`
+                  : `${venue.name} gets your request and confirms it in a chat. Nothing is charged now.`}
           </SheetDescription>
         </SheetHeader>
 
@@ -279,14 +371,14 @@ export function SlotBookSheet({
                 <Label>Time on {formatSlotDay(day)}</Label>
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Time">
                   {dayTimes.map((entry) => {
-                    const active = entry.start === start && !entry.full;
+                    const active = entry.start === start && pickable(entry);
                     return (
                       <button
                         key={entry.start}
                         type="button"
                         role="radio"
                         aria-checked={active}
-                        disabled={entry.full}
+                        disabled={!pickable(entry)}
                         onClick={() => {
                           setStart(entry.start);
                           setProblem(null);
@@ -298,13 +390,18 @@ export function SlotBookSheet({
                       >
                         <b className="block">{entry.start}</b>
                         <span className="block text-xs text-gray-500">
-                          {free ? formatSpotsLeft(entry.left) : `to ${entry.end}`}
+                          {timeNote(entry)}
                         </span>
                       </button>
                     );
                   })}
                 </div>
               </div>
+            )}
+
+            {time?.opensAt && <p className="text-xs text-gray-500">{slotOpensLine(time.opensAt)}.</p>}
+            {minimumLine && (
+              <p className="rounded-xl bg-[#EEEBFF] px-3 py-2 text-sm text-[#4326E6]" data-testid="slot-minimum-line">{minimumLine}</p>
             )}
 
             <div className="space-y-2">
@@ -319,7 +416,7 @@ export function SlotBookSheet({
                 onChange={(event) => setPeople(event.target.value)}
                 data-testid="input-slot-people"
               />
-              <p className="text-xs text-gray-500">{free && time ? `Up to ${max} at this time.` : `Up to ${max} on this slot.`}</p>
+              <p className="text-xs text-gray-500">{time ? `Up to ${max} at this time.` : `Up to ${max} on this slot.`}</p>
             </div>
 
             {addons.length > 0 && (
@@ -341,14 +438,16 @@ export function SlotBookSheet({
                     </label>
                   );
                 })}
-                <p className="text-xs text-gray-500">You pay add-ons at {venue.name}.</p>
+                <p className="text-xs text-gray-500">{paysOnline ? "Added to your payment." : `You pay add-ons at ${venue.name}.`}</p>
               </div>
             )}
 
-            <div className="space-y-2">
-              <Label htmlFor="slot-note">Anything the venue should know (optional)</Label>
-              <Textarea id="slot-note" rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
-            </div>
+            {!paysOnline && (
+              <div className="space-y-2">
+                <Label htmlFor="slot-note">Anything the venue should know (optional)</Label>
+                <Textarea id="slot-note" rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
+              </div>
+            )}
 
             {problem && <p className="text-sm text-red-600" role="alert">{problem}</p>}
 
@@ -362,6 +461,25 @@ export function SlotBookSheet({
               >
                 {book.isPending ? "Booking…" : time ? `Book ${time.start}` : "Pick a time"}
               </button>
+            ) : paysOnline ? (
+              <>
+                <button
+                  type="button"
+                  className={`${primaryButton} w-full`}
+                  onClick={onPay}
+                  disabled={!time || checkout.isPending}
+                  data-testid="button-pay-slot-time"
+                >
+                  {checkout.isPending ? "Opening checkout…" : payLabel}
+                </button>
+                {minimum ? (
+                  <p className="text-xs text-gray-500" data-testid="slot-how-it-works">
+                    {slotHoldLine(minimum, (time ?? shown)?.deadline ?? null)} {venue.name} is responsible for the slot.
+                  </p>
+                ) : (
+                  <p className="text-xs text-gray-500">You pay at checkout. {venue.name} is responsible for the slot.</p>
+                )}
+              </>
             ) : (
               <button
                 type="button"
@@ -374,7 +492,7 @@ export function SlotBookSheet({
               </button>
             )}
 
-            {slot && slotOpenToCollab(slot) && (
+            {slot && asOrganiser && slotOpenToCollab(slot) && (
               <button
                 type="button"
                 onClick={askForOwnEvent}

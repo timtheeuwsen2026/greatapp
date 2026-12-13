@@ -135,6 +135,13 @@ export type OpenSlot = {
   /** For a future booking-system sync (Aimharder, Momence, Mindbody). */
   externalId?: string | null;
   lastSyncedAt?: string | Date | null;
+  /**
+   * Minimum group (Tim, 11 Dec): the slot goes ahead once this many people
+   * booked; nobody is charged before that. Null: no minimum.
+   */
+  minPeople?: number | null;
+  /** Whether the minimum counts per time or across all times of a day. */
+  minScope?: "time" | "day" | null;
 };
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -723,4 +730,33 @@ export function firstFreeStart(
     start = clockMinutes(hit.endTime);
   }
   return null;
+}
+
+export type SlotMinimumProgress = { count: number; minimum: number; met: boolean; label: string };
+
+/**
+ * "2 of 4 needed" (Tim, 11 Dec). Counts the people booked for one time, or for
+ * the whole day when the slot's minimum counts per day. Without a time, a
+ * per-time minimum shows the day's fullest time, the one closest to going
+ * ahead. Null when the slot has no minimum.
+ */
+export function slotMinimumProgress(
+  slot: { minPeople?: number | null; minScope?: string | null },
+  booked: Record<string, number> | null | undefined,
+  day: string,
+  start?: string | null,
+): SlotMinimumProgress | null {
+  const minimum = Math.floor(Number(slot.minPeople) || 0);
+  if (minimum < 2) return null;
+  const counts = booked ?? {};
+  const ofDay = Object.entries(counts)
+    .filter(([key]) => key.startsWith(`${day}|`))
+    .map(([, people]) => Math.max(0, Number(people) || 0));
+  const count = slot.minScope === "day"
+    ? ofDay.reduce((sum, people) => sum + people, 0)
+    : start
+      ? Math.max(0, Number(counts[slotTimeKey(day, start)]) || 0)
+      : Math.max(0, ...ofDay);
+  const met = count >= minimum;
+  return { count, minimum, met, label: met ? "Going ahead" : `${count} of ${minimum} needed` };
 }

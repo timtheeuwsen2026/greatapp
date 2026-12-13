@@ -77,3 +77,12 @@ export function readVenueClaim(search: string): { name: string; address: string;
     city: (params.get("claimCity") ?? "").trim().slice(0, 80),
   };
 }
+
+/**
+ * A title handed to the idea builder in the address (?title=), from the Swipe
+ * ask bar's "Start an idea with this" (Tim, 11 Dec). Empty when there is none.
+ */
+export function readIdeaTitleFromSearch(search: string, max = 120): string {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  return (params.get("title") ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+}

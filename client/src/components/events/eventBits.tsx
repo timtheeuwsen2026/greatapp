@@ -77,6 +77,40 @@ export function priceLabel(event: any): string {
   return `${symbol}${Number.isInteger(price) ? price : price.toFixed(2)}`;
 }
 
+/**
+ * What a card says about the price (Tim, 11 Dec; boards SW1 and SW1b): the
+ * ticket type only, never the amount. The amount is on the detail.
+ */
+export type TicketType = "free" | "paid" | "pwyw";
+
+export const TICKET_TYPE_LABEL: Record<TicketType, string> = {
+  free: "Free",
+  paid: "Paid",
+  pwyw: "Pay what you want",
+};
+
+/**
+ * An event's ticket type, from its tickets' pricing (fixed, free_rsvp, pwyw,
+ * combi). With more than one ticket the cheapest way in counts, as the list's
+ * price does: a free ticket makes it Free, else a pay-what-you-want one.
+ * Events from before ticket types read from their price.
+ */
+export function eventTicketType(event: any): TicketType {
+  const skus = (Array.isArray(event?.ticketSkus) ? event.ticketSkus : []).filter(Boolean);
+  if (skus.length) {
+    const kinds = skus.map((sku: any): TicketType => {
+      if (sku.pricingMode === "free_rsvp") return "free";
+      if (sku.pricingMode === "pwyw") return "pwyw";
+      const price = Number(sku.pricePerPerson);
+      return sku.pricingMode !== "combi" && Number.isFinite(price) && price <= 0 ? "free" : "paid";
+    });
+    if (kinds.includes("free")) return "free";
+    if (kinds.includes("pwyw")) return "pwyw";
+    return "paid";
+  }
+  return priceOf(event) > 0 ? "paid" : "free";
+}
+
 export function eventHref(event: any): string {
   return `/e/${event?.slug || event?.id}`;
 }

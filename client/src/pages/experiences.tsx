@@ -8,10 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useCity } from "@/hooks/useCity";
 import { useMyBookings } from "@/hooks/useMyBookings";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { EventDeck, deckItemHref, type DeckItem } from "@/components/events/EventDeck";
 import { ideaWhenText, useIdeaJoin, type IdeaForCard } from "@/components/events/IdeaCard";
-import { firstDateOf } from "@shared/ideaDates";
 import { EventRow, SlotRow, dayOf, eventHref, placeOf, priceLabel, priceOf, spotsLeft, toneOf } from "@/components/events/eventBits";
 import { liveSlotOccurrences, localClock, localToday, type ListedOpenSlot, type SlotOccurrence } from "@shared/venueOpenSlots";
 import { ALL_CITIES, LIVE_CITIES, cityOfEvent, inCity, liveCityByName } from "@shared/cities";
@@ -29,23 +26,20 @@ import {
 /**
  * Events (/experiences), board U2f (Tim, 29 Nov).
  *
- * - "Happening in <city>" with a Cards | List switch. List is the default.
+ * - "Happening in <city>", as a list (Tim, 11 Dec: the cards moved to their
+ *   own tab, Swipe, at "/"; board T2).
  * - The category groups as chips, then the events by day.
  * - Ideas looking for people, with "I'm in".
  * - Other cities, and Start your own.
  * - Typing a search turns the page into search results (board U2f, search):
  *   All | Events | Ideas | Communities, with the quick filters.
  *
- * Cards shows the same events, one at a time (swipe right saves to Plan). It
- * is built to take suggested activities later: see EventDeck.
- *
  * Venues' open slots that are Live show here too (Tim, 7 Dec), each coming day
- * among the events of that day and as a card with Book. A slot says what the
+ * among the events of that day, with Book. A slot says what the
  * venue opens ("Day pass"), not an activity, so it shows under All only.
  * Events you booked say Going.
  */
 
-type View = "list" | "cards";
 type ResultTab = "all" | "events" | "ideas" | "communities";
 type QuickFilter = "weekend" | "near" | "free" | "open";
 
@@ -128,12 +122,6 @@ function ideaWhen(idea: PublicIdea): string {
   return new Date(idea.estimatedStart).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 }
 
-/** When an idea sorts among events: its first date, else far away. */
-function ideaSortTime(idea: PublicIdea): number {
-  const first = firstDateOf(idea.dateOptions) ?? idea.estimatedStart?.slice(0, 10);
-  return first ? new Date(`${first}T12:00:00Z`).getTime() : Number.MAX_SAFE_INTEGER;
-}
-
 function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word.charAt(0).toUpperCase()).join("") || "?";
 }
@@ -145,7 +133,6 @@ export default function Experiences() {
   const { city: siteCity, setCity: setSiteCity } = useCity();
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
 
-  const [view, setView] = useState<View>(() => (params.get("view") === "cards" ? "cards" : "list"));
   const [searchQuery, setSearchQuery] = useState(() => params.get("search") || "");
   const [searchOpen, setSearchOpen] = useState(() => !!params.get("search"));
   const [group, setGroup] = useState<string>(() => currentCategory(params.get("category")) ?? "all");
@@ -168,7 +155,8 @@ export default function Experiences() {
   // The page's state stays in the address, so Back and shared links work.
   useEffect(() => {
     const next = new URLSearchParams(window.location.search);
-    view === "cards" ? next.set("view", "cards") : next.delete("view");
+    // Old links to the Cards view (?view=cards) land on the list.
+    next.delete("view");
     searchQuery ? next.set("search", searchQuery) : next.delete("search");
     group !== "all" ? next.set("category", group) : next.delete("category");
     activity ? next.set("activity", activity) : next.delete("activity");
@@ -176,7 +164,7 @@ export default function Experiences() {
     next.delete("page");
     const query = next.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
-  }, [view, searchQuery, group, activity]);
+  }, [searchQuery, group, activity]);
 
   const { data: experiences = [], isLoading, error, refetch } = useQuery<any[]>({
     queryKey: ["/api/experiences?includeParticipants=true"],
@@ -213,36 +201,6 @@ export default function Experiences() {
       return;
     }
     join.start(idea, isAuthenticated);
-  };
-
-  const saveEvent = async (item: DeckItem): Promise<boolean> => {
-    if (item.kind === "idea") {
-      // Already in, or your own: the idea page shows it (and your dates).
-      if (item.idea.mine || item.idea.joinedByMe) {
-        setLocation(`/ideas/${item.id}`);
-        return false;
-      }
-      sayImIn(item.idea as PublicIdea);
-      return true;
-    }
-    if (item.kind === "slot") {
-      // A slot is not saved to Plan: yes to it is Book, on the venue's page.
-      setLocation(deckItemHref(item));
-      return false;
-    }
-    if (!isAuthenticated) {
-      toast({ title: "Log in to save", description: "Saved events go to your Plan once you're logged in." });
-      return false;
-    }
-    try {
-      await apiRequest("POST", `/api/saved-events/${item.id}`);
-      queryClient.invalidateQueries({ queryKey: ["/api/saved-events"] });
-      toast({ title: "Saved to Plan" });
-      return true;
-    } catch {
-      toast({ title: "Not saved", description: "Try again.", variant: "destructive" });
-      return false;
-    }
   };
 
   const toggleFilter = (id: QuickFilter) => {
@@ -351,21 +309,6 @@ export default function Experiences() {
     return days;
   }, [shownEvents, shownSlots]);
 
-  // Events, ideas and open slots in one deck, by date (Tim, 30 Nov: ideas
-  // belong in the swipe cards; 7 Dec: so do Live slots).
-  const deck: DeckItem[] = [
-    ...shownEvents.map((event) => ({ kind: "event" as const, id: event.id, event, going: isGoing(event.id), at: eventStartsAt(event)?.getTime() ?? Number.MAX_SAFE_INTEGER })),
-    ...shownIdeas.map((idea) => ({ kind: "idea" as const, id: idea.id, idea, at: ideaSortTime(idea) })),
-    ...shownSlots.map((entry) => ({
-      kind: "slot" as const,
-      id: `slot:${entry.key}`,
-      slot: entry.slot,
-      day: entry.day,
-      at: eventStartsAt(slotWhen(entry))?.getTime() ?? Number.MAX_SAFE_INTEGER,
-    })),
-  ]
-    .sort((a, b) => a.at - b.at)
-    .map(({ at: _at, ...item }) => item as DeckItem);
   const cityTitle = siteCity === ALL_CITIES ? "everywhere" : `in ${siteCity}`;
   const otherCities = LIVE_CITIES.filter((city) => city.name !== siteCity);
 
@@ -665,34 +608,14 @@ export default function Experiences() {
             >
               <Search className="h-4 w-4" />
             </button>
-            <div className="flex rounded-full bg-gray-200/80 p-1 text-sm dark:bg-gray-800" role="group" aria-label="View">
-              {(["cards", "list"] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  onClick={() => setView(option)}
-                  aria-pressed={view === option}
-                  className={`rounded-full px-3 py-1 font-semibold ${view === option ? "bg-white text-primary shadow-sm dark:bg-gray-950" : "text-gray-600 dark:text-gray-400"}`}
-                  data-testid={`events-view-${option}`}
-                >
-                  {option === "cards" ? "Cards" : "List"}
-                </button>
-              ))}
-            </div>
           </div>
         </div>
 
         <div className="mt-4">{groupChips}</div>
 
-        <section className="mt-5" aria-label="Events" data-testid={view === "cards" ? "events-cards" : "events-list"}>
+        <section className="mt-5" aria-label="Events" data-testid="events-list">
           {isLoading ? (
             <p className="text-sm text-gray-500">Loading events…</p>
-          ) : view === "cards" ? (
-            <EventDeck
-              items={deck}
-              onSave={saveEvent}
-              emptyAction={<Button className="rounded-full" onClick={() => setView("list")}>Back to the list</Button>}
-            />
           ) : byDay.length === 0 ? (
             <div className="rounded-2xl border border-dashed bg-white p-6 text-center dark:bg-gray-900" data-testid="events-empty">
               <p className="font-semibold text-gray-900 dark:text-white">No events {group === "all" ? "" : "in this category "}{cityTitle} yet</p>

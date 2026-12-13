@@ -9,6 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import AuthPage from "@/pages/auth";
 import ResetPasswordPage from "@/pages/reset-password";
 import Home from "@/pages/home";
+import SwipePage from "@/pages/swipe";
 import { LIVE_CITIES } from "@shared/cities";
 import ExperienceDetails from "@/pages/experience-details";
 import AdminDashboard from "@/pages/admin-dashboard";
@@ -186,10 +187,13 @@ function Router() {
       <Route path="/reset-password" component={ResetPasswordPage} />
       <Route path="/email-preferences" component={EmailPreferencesPage} />
       <Route path="/unsubscribe" component={UnsubscribePage} />
-      <Route path="/" component={Home} />
+      {/* Swipe is the first tab and where the app opens (Tim, 11 Dec; boards
+          T1 and SW1). It replaces the homepage, which stays at /welcome. */}
+      <Route path="/" component={SwipePage} />
+      <Route path="/welcome" component={Home} />
       {/* Each city has its own address (66.24): /amsterdam, /barcelona. */}
       {LIVE_CITIES.map((city) => (
-        <Route key={city.slug} path={`/${city.slug}`} component={Home} />
+        <Route key={city.slug} path={`/${city.slug}`} component={SwipePage} />
       ))}
 
       {/* Homepage CTA Routes - Redirects */}

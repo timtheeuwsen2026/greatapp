@@ -14,7 +14,7 @@ import { categoryLabel, isActivity } from "@shared/eventCategories";
 import { DATE_OPTIONS_MAX } from "@shared/ideaDates";
 import { AddPhotoSlot, IdeaCardFace } from "@/components/events/IdeaCard";
 import { useAuth } from "@/hooks/useAuth";
-import { readPlaceFromSearch } from "@/lib/placeHandoff";
+import { readIdeaTitleFromSearch, readPlaceFromSearch } from "@/lib/placeHandoff";
 import { isAdminUser } from "@/lib/authUtils";
 import { canHostEvents } from "@shared/partnerAccess";
 import PlaceFinder from "@/components/PlaceFinder";
@@ -177,9 +177,12 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
   const [input, setInput] = useState<IdeaInput>(() => {
     if (initialDraftId || typeof window === "undefined") return EMPTY_IDEA;
     const handed = readPlaceFromSearch(window.location.search);
+    // "Start an idea with this" on Swipe hands over the words as the title.
+    const title = readIdeaTitleFromSearch(window.location.search, IDEA_TITLE_MAX);
+    const start = title ? { ...EMPTY_IDEA, title } : EMPTY_IDEA;
     return handed
-      ? { ...EMPTY_IDEA, place: handed.place, placeCity: handed.placeCity, placeLat: handed.placeLat, placeLng: handed.placeLng, linkedVenueId: handed.venueId ?? null }
-      : EMPTY_IDEA;
+      ? { ...start, place: handed.place, placeCity: handed.placeCity, placeLat: handed.placeLat, placeLng: handed.placeLng, linkedVenueId: handed.venueId ?? null }
+      : start;
   });
   const [errors, setErrors] = useState<IdeaErrors>({});
   const [slotErrors, setSlotErrors] = useState<SlotErrors>({});

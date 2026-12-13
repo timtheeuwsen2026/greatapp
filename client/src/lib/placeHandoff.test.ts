@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ideaFlowHrefWithPlace, readPlaceFromSearch, readVenueClaim, venueClaimHref } from "./placeHandoff";
+import { ideaFlowHrefWithPlace, readIdeaTitleFromSearch, readPlaceFromSearch, readVenueClaim, venueClaimHref } from "./placeHandoff";
 
 describe("handing a place to the idea flow and to venue onboarding (board ST4)", () => {
   it("round-trips a place through the idea flow address", () => {
@@ -20,5 +20,13 @@ describe("handing a place to the idea flow and to venue onboarding (board ST4)",
     expect(href.startsWith("/venues/new?venueType=daytime&")).toBe(true);
     expect(readVenueClaim(href.split("?")[1])).toEqual({ name: "Café La Plata", address: "Carrer de la Mercè 28", city: "Barcelona" });
     expect(readVenueClaim("")).toEqual({ name: "", address: "", city: "" });
+  });
+});
+
+describe("readIdeaTitleFromSearch (Swipe: Start an idea with this)", () => {
+  it("reads the title, tidied and cut to the limit", () => {
+    expect(readIdeaTitleFromSearch("?start=idea&title=Kayak%20at%20%20sunset%20")).toBe("Kayak at sunset");
+    expect(readIdeaTitleFromSearch("start=idea")).toBe("");
+    expect(readIdeaTitleFromSearch(`?title=${"a".repeat(200)}`, 120)).toHaveLength(120);
   });
 });

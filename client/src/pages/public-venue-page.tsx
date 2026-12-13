@@ -70,7 +70,8 @@ export default function PublicVenuePage() {
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const roles: string[] | null = authLoading ? null : isAuthenticated ? ((user as any)?.roles ?? []) : [];
   const { mode } = useAppMode(roles);
-  const asOrganiser = mode === "b2b";
+  // Any business role in use (point 91: the mode is the role, e.g. "creator").
+  const asOrganiser = mode !== "participant";
   const { open: openRoom, pending: collabPending } = useOpenDealRoom();
   const [bookKey, setBookKey] = useState<string | null>(null);
   const [bookOpen, setBookOpen] = useState(false);

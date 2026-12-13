@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import PublicVenuePage from '../pages/public-venue-page';
 import { formatSlotDay } from '@shared/venueOpenSlots';
+import { storeAppMode } from '@/lib/appMode';
 
 // Mock wouter
 vi.mock('wouter', () => ({
@@ -298,7 +299,8 @@ describe('PublicVenuePage', () => {
     expect(screen.queryByTestId('button-collab-venue')).toBeNull();
 
     // As organiser (the B2B mode) the collab side is there, with Collab.
-    window.localStorage.setItem('great.appMode', 'b2b');
+    // The switch stores the role in use (point 91): "As organiser".
+    storeAppMode('creator');
     auth.current = { user: { id: 'organiser', roles: ['participant', 'creator'] }, isAuthenticated: true, isLoading: false };
     try {
       renderComponent();
@@ -306,7 +308,7 @@ describe('PublicVenuePage', () => {
       expect(screen.getAllByText('A group that brings people').length).toBeGreaterThan(0);
       expect(screen.getAllByTestId('button-collab-venue').length).toBeGreaterThan(0);
     } finally {
-      window.localStorage.removeItem('great.appMode');
+      storeAppMode('participant');
       auth.current = { user: null, isAuthenticated: false, isLoading: false };
     }
   });

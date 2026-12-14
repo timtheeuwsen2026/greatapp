@@ -41,6 +41,13 @@ describe("buildProfileMenu", () => {
     expect(creatorAdmin.role.map((item) => item.href)).toContain("/admin");
   });
 
+  it("names the role in use with the switch's words", () => {
+    expect(buildProfileMenu({ role: "promoter" }).roleLabel).toBe("Promoter");
+    expect(buildProfileMenu({ role: "service_provider" }).roleLabel).toBe("Provider");
+    expect(buildProfileMenu({ role: "venue_provider" }).roleLabel).toBe("Venue");
+    expect(buildProfileMenu({ role: "participant", isAdmin: true }).roleLabel).toBe("Participant · Admin");
+  });
+
   it("shows Partner Home only to an account holding a partner deal", () => {
     expect(keys(buildProfileMenu({ role: "participant" }).everyone)).not.toContain("partner-home");
     const partner = buildProfileMenu({ role: "participant", hasPartnerHome: true, partnerPending: 2 });

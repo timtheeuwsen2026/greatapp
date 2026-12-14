@@ -2,7 +2,6 @@ import { type ReactNode, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import {
-  Briefcase,
   Building2,
   Calendar,
   ExternalLink,
@@ -10,19 +9,14 @@ import {
   EyeOff,
   Heart,
   Lock,
-  MapPin,
   Megaphone,
   Pencil,
-  Settings,
-  Sparkles,
-  Ticket,
   User,
   Users,
   Wrench,
 } from "lucide-react";
 import Navigation from "@/components/navigation";
 import { useToast } from "@/hooks/use-toast";
-import { isAdminUser } from "@/lib/authUtils";
 import { supabase } from "@/lib/supabase";
 import DeleteAccountCard from "@/components/DeleteAccountCard";
 import { ActivityVisibilityCard } from "@/components/ActivityVisibility";
@@ -34,8 +28,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useRoleSwitch } from "@/hooks/useRoleSwitch";
+import { roleName, roleNames, useAppMode } from "@/lib/appMode";
 import { useInOrganiserShell } from "@/components/dashboard/shellContext";
 
 type ParticipantProfileStatus = {
@@ -159,14 +152,6 @@ function EmptyRoleProfile({
   );
 }
 
-const ALL_ROLES = [
-  { value: "participant", label: "Participant", description: "Discover and join experiences", icon: Users },
-  { value: "creator", label: "Creator / Community", description: "Create and host experiences", icon: Sparkles },
-  { value: "venue_provider", label: "Venue Provider", description: "List your space for events", icon: MapPin },
-  { value: "service_provider", label: "Service Provider", description: "Offer photography, catering, or wellness", icon: Briefcase },
-  { value: "promoter", label: "Affiliate", description: "Drive ticket sales through your own reach, paid on commission", icon: Ticket },
-] as const;
-
 export default function Profile() {
   // Inside the organiser menu the shell shows the top bar (27 Nov, point 5).
   const inShell = useInOrganiserShell();
@@ -183,29 +168,20 @@ export default function Profile() {
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
-  const [roleDialogOpen, setRoleDialogOpen] = useState(false);
-  const { switchRole, isLoading: isSwitching } = useRoleSwitch();
+  // The role in use is the one chosen in the profile menu (Tim, 14 Dec: one
+  // place to switch, the same words everywhere). This page only shows it.
+  const { mode } = useAppMode(user ? (user.roles ?? []) : null, user);
 
   const role = user?.role as string | undefined;
-  const isAdmin = isAdminUser(user);
   const participantProfile = participantProfileStatus?.profile || null;
-  const allRoles = role ? [role] : [];
-  const hasRole = (value: string) => role === value;
+  const roles: string[] = Array.isArray(user?.roles) ? user.roles : role ? [role] : [];
+  const hasRole = (value: string) => role === value || roles.includes(value);
 
   const showParticipant = hasRole("participant") || !!participantProfile;
   const showCreator = hasRole("creator") || !!creatorProfile;
   const showVenueProvider = hasRole("venue_provider") || venues.length > 0;
   const showPromoter = hasRole("promoter") || !!promoterProfile;
   const showServiceProvider = hasRole("service_provider") || serviceProviders.length > 0;
-
-  const roleBadgeLabel: Record<string, string> = {
-    participant: "Participant",
-    creator: "Creator",
-    venue_provider: "Venue Provider",
-    service_provider: "Service Provider",
-    promoter: "Affiliate",
-    admin: "Admin",
-  };
 
   async function handlePasswordChange(event: React.FormEvent) {
     event.preventDefault();
@@ -267,21 +243,15 @@ export default function Profile() {
               <h1 className="text-3xl font-bold text-gray-900">My Account</h1>
               <p className="text-gray-600">Manage your account and role profile details</p>
             </div>
-            {!isAdmin && (
-              <Button variant="outline" onClick={() => setRoleDialogOpen(true)}>
-                <Settings className="mr-2 h-4 w-4" />
-                Switch Role
-              </Button>
-            )}
           </div>
 
           <Tabs defaultValue="overview" className="space-y-6">
             <TabsList className="flex h-auto flex-wrap justify-start">
               <TabsTrigger value="overview">Overview</TabsTrigger>
               {showParticipant && <TabsTrigger value="participant">Participant</TabsTrigger>}
-              {showCreator && <TabsTrigger value="creator">Creator</TabsTrigger>}
+              {showCreator && <TabsTrigger value="creator">{roleName("creator")}</TabsTrigger>}
               {showVenueProvider && <TabsTrigger value="venues">Venues</TabsTrigger>}
-              {showPromoter && <TabsTrigger value="promoter">Affiliate</TabsTrigger>}
+              {showPromoter && <TabsTrigger value="promoter">{roleName("promoter")}</TabsTrigger>}
               {showServiceProvider && <TabsTrigger value="services">Services</TabsTrigger>}
               <TabsTrigger value="settings">Settings</TabsTrigger>
             </TabsList>
@@ -301,9 +271,12 @@ export default function Profile() {
                     <div>
                       <span className="text-sm font-medium text-gray-500">Role</span>
                       <div className="mt-2 flex flex-wrap gap-2">
-                        <Badge>{roleBadgeLabel[role || "participant"] || role}</Badge>
+                        <Badge data-testid="account-role">{roleName(mode)}</Badge>
                       </div>
                     </div>
+                    {roleNames(roles).length > 1 && (
+                      <DetailItem label="Your roles" value={<span data-testid="account-roles">{roleNames(roles).join(", ")}</span>} />
+                    )}
                   </CardContent>
                 </Card>
 
@@ -329,26 +302,6 @@ export default function Profile() {
                         Browse Experiences
                       </Link>
                     </Button>
-                    {showCreator && (
-                      <Button asChild variant="outline" className="w-full">
-                        <Link href="/creator">Creator Dashboard</Link>
-                      </Button>
-                    )}
-                    {showVenueProvider && (
-                      <Button asChild variant="outline" className="w-full">
-                        <Link href="/venue-dashboard">Venue Dashboard</Link>
-                      </Button>
-                    )}
-                    {showPromoter && (
-                      <Button asChild variant="outline" className="w-full">
-                        <Link href="/promoter">Promoter Dashboard</Link>
-                      </Button>
-                    )}
-                    {showServiceProvider && (
-                      <Button asChild variant="outline" className="w-full">
-                        <Link href="/service-provider-dashboard">Service Provider Dashboard</Link>
-                      </Button>
-                    )}
                   </CardContent>
                 </Card>
               </div>
@@ -414,7 +367,7 @@ export default function Profile() {
                 {creatorProfile ? (
                   <Card>
                     <CardHeader className="flex flex-row items-center justify-between gap-4">
-                      <CardTitle>Creator Profile</CardTitle>
+                      <CardTitle>Organiser Profile</CardTitle>
                       <Button asChild variant="outline" size="sm">
                         <Link href="/creator/profile-setup">
                           <Pencil className="mr-2 h-4 w-4" />
@@ -445,7 +398,7 @@ export default function Profile() {
                 ) : (
                   <EmptyRoleProfile
                     icon={<User className="h-6 w-6" />}
-                    title="Set Up Your Creator Profile"
+                    title="Set Up Your Organiser Profile"
                     description="Add the host details buyers will see on your event landing pages."
                     href="/creator/profile-setup"
                     action="Set Up Profile"
@@ -574,7 +527,7 @@ export default function Profile() {
                   <CardHeader className="flex flex-row items-center justify-between gap-4">
                     <CardTitle className="flex items-center gap-2">
                       <Wrench className="h-5 w-5" />
-                      Service Provider Profiles
+                      Provider Profiles
                     </CardTitle>
                     <Button asChild variant="outline" size="sm">
                       <Link href="/service-provider-setup">Add Service</Link>
@@ -584,8 +537,8 @@ export default function Profile() {
                     {serviceProviders.length === 0 ? (
                       <EmptyRoleProfile
                         icon={<Wrench className="h-6 w-6" />}
-                        title="No Service Provider Profile Yet"
-                        description="Create a service profile so creators can find your support for experiences."
+                        title="No Provider Profile Yet"
+                        description="Create a service profile so organisers can find your support for experiences."
                         href="/service-provider-setup"
                         action="Create Profile"
                       />
@@ -714,83 +667,6 @@ export default function Profile() {
       </div>
     </div>
 
-    {!isAdmin && (
-      <Dialog open={roleDialogOpen} onOpenChange={setRoleDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Switch Role</DialogTitle>
-            <DialogDescription>
-              Choose the single role you want to use for this account.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 pt-2">
-            {/* Current role */}
-            {allRoles.length > 0 && (
-              <div className="space-y-2">
-                <p className="text-sm font-medium text-gray-700">Current Role</p>
-                {ALL_ROLES.filter(r => allRoles.includes(r.value)).map(({ value, label, description, icon: Icon }) => {
-                  const isActive = role === value;
-                  return (
-                    <div
-                      key={value}
-                      className={`flex items-center justify-between rounded-lg border p-3 ${isActive ? "bg-primary/5 border-primary/20" : ""}`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <Icon className="h-5 w-5 text-gray-500 shrink-0" />
-                        <div>
-                          <p className="text-sm font-medium">{label}</p>
-                          <p className="text-xs text-gray-500">{description}</p>
-                        </div>
-                      </div>
-                      {isActive ? (
-                        <Badge variant="secondary" className="text-xs shrink-0">Active</Badge>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="shrink-0"
-                          disabled={isSwitching}
-                          onClick={() => { setRoleDialogOpen(false); switchRole(value as any); }}
-                        >
-                          Switch
-                        </Button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-          {/* Alternative roles */}
-          {ALL_ROLES.filter(r => !allRoles.includes(r.value)).length > 0 && (
-            <div className="space-y-2">
-              <p className="text-sm font-medium text-gray-700">Switch to Another Role</p>
-              {ALL_ROLES.filter(r => !allRoles.includes(r.value)).map(({ value, label, description, icon: Icon }) => (
-                <div key={value} className="flex items-center justify-between rounded-lg border p-3">
-                  <div className="flex items-center gap-3">
-                    <Icon className="h-5 w-5 text-gray-500 shrink-0" />
-                    <div>
-                      <p className="text-sm font-medium">{label}</p>
-                      <p className="text-xs text-gray-500">{description}</p>
-                    </div>
-                  </div>
-                  <Button
-                    size="sm"
-                    className="shrink-0"
-                    disabled={isSwitching}
-                    onClick={() => { setRoleDialogOpen(false); switchRole(value as any); }}
-                  >
-                    Switch
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
-          </div>
-        </DialogContent>
-      </Dialog>
-    )}
     </>
   );
 }

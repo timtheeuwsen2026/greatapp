@@ -2,6 +2,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { ShieldX, ArrowLeft, LogIn } from "lucide-react";
 import { useLocation } from "wouter";
+import { roleName } from "@/lib/appMode";
 
 interface AccessDeniedProps {
   requiredRole?: string;
@@ -17,7 +18,7 @@ export default function AccessDenied({
   const [, setLocation] = useLocation();
 
   const defaultMessage = isAuthenticated 
-    ? `This page requires ${requiredRole.replace('_', ' ')} privileges.`
+    ? `This page is for the ${roleName(requiredRole)} role, which your account does not have.`
     : "You must be logged in to access this page.";
 
   return (

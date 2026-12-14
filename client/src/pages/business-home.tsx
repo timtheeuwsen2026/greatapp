@@ -25,9 +25,10 @@ const TAB_ICON: Record<string, typeof Heart> = {
  * B2B tab bar; the switch in the profile menu opens it.
  */
 export default function BusinessHome() {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, isLoading } = useAuth();
   const roles: string[] = (user as any)?.roles ?? [];
-  const { mode } = useAppMode(roles, user as any);
+  // null while the account loads: the stored choice, not "participant".
+  const { mode } = useAppMode(isLoading ? null : roles, user as any);
   // The venue's schedule shows when the app is used "As venue" (point 91).
   const isVenue = roles.includes("venue_provider") && (mode === "venue_provider" || !roles.includes("creator"));
 

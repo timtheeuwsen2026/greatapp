@@ -7,17 +7,22 @@ import {
   APP_ROLE_KEY,
   B2B_TABS,
   PROMOTER_TABS,
+  appStartRedirect,
   b2bSwitchLabel,
   effectiveAppMode,
   firstLoginMode,
   modeLabel,
   resetAppModeCache,
   resolveAppMode,
+  roleName,
+  roleNames,
   shellTabSet,
+  signInHome,
   storeAppMode,
   switchRoles,
   tabSetFor,
   tellShellAppMode,
+  userDashboardRedirect,
 } from "./appMode";
 import { b2bPlanHref } from "./b2bPlan";
 
@@ -71,8 +76,8 @@ describe("the role switch (points 79 and 91, board U2b)", () => {
     expect(resolveAppMode({}, bandidos, "venue_provider")).toBe("venue_provider");
     // A role that is gone: never a business tab bar for a participant.
     expect(resolveAppMode({ role: "venue_provider" }, ["participant"], "participant")).toBe("participant");
-    // "b2b" kept by a build before point 91: the first-login role, else the first business role.
-    expect(resolveAppMode({ tabSet: "b2b" }, bandidos, "venue_provider")).toBe("venue_provider");
+    // "b2b" kept by a build before point 91: the first business role, organiser first.
+    expect(resolveAppMode({ tabSet: "b2b" }, bandidos, "venue_provider")).toBe("creator");
     expect(resolveAppMode({ tabSet: "b2b" }, bandidos, "participant")).toBe("creator");
     expect(resolveAppMode({ tabSet: "b2b" }, ["participant"], "participant")).toBe("participant");
     // The old helper still answers the same for old callers.
@@ -105,6 +110,101 @@ describe("the role switch (points 79 and 91, board U2b)", () => {
   });
 });
 
+describe("the switch never changes by itself (Tim, 13 and 14 Dec)", () => {
+  const bandidos = ["participant", "creator", "venue_provider"];
+
+  it("never opens an organiser as a venue because of the role column", () => {
+    // The column says venue_provider (a claimed venue invite rewrites it).
+    expect(firstLoginMode(bandidos, null, "venue_provider")).toBe("creator");
+    expect(firstLoginMode(bandidos, undefined, "venue_provider")).toBe("creator");
+    expect(firstLoginMode(bandidos, "creator", "venue_provider")).toBe("creator");
+    expect(firstLoginMode(bandidos, "participant", "venue_provider")).toBe("participant");
+    expect(firstLoginMode(bandidos, null, "participant")).toBe("participant");
+    // A venue-only account still opens as a venue.
+    expect(firstLoginMode(["participant", "venue_provider"], null, "venue_provider")).toBe("venue_provider");
+  });
+
+  it("falls back to the first business role, never to the role column, when the stored role is gone", () => {
+    expect(resolveAppMode({ role: "promoter" }, bandidos, "venue_provider")).toBe("creator");
+    expect(resolveAppMode({ role: "sponsor" }, ["participant", "venue_provider"], "participant")).toBe("venue_provider");
+    expect(resolveAppMode({ role: "creator" }, ["participant"], "participant")).toBe("participant");
+    expect(resolveAppMode({ role: "nonsense" }, bandidos, "venue_provider")).toBe("creator");
+  });
+
+  it("keeps the stored choice while the account loads", () => {
+    expect(resolveAppMode({ role: "creator", tabSet: "b2b" }, null, "participant")).toBe("creator");
+    expect(resolveAppMode({ role: "venue_provider" }, undefined, "participant")).toBe("venue_provider");
+    expect(resolveAppMode({ role: "participant" }, null, "creator")).toBe("participant");
+    expect(resolveAppMode({ role: "nonsense" }, null, "participant")).toBe("participant");
+    expect(resolveAppMode({}, null, "participant")).toBe("participant");
+  });
+
+  it("keeps the choice across reloads whatever the account row says", () => {
+    window.localStorage.clear();
+    resetAppModeCache();
+    storeAppMode("creator");
+    for (let reload = 0; reload < 5; reload++) {
+      resetAppModeCache();
+      expect(signInHome({ roles: bandidos, role: "venue_provider", signupRole: "venue_provider" })).toBe("/business");
+      expect(resolveAppMode({ role: window.localStorage.getItem(APP_ROLE_KEY), tabSet: window.localStorage.getItem(APP_MODE_KEY) }, bandidos, "venue_provider")).toBe("creator");
+    }
+    storeAppMode("participant");
+    resetAppModeCache();
+    expect(signInHome({ roles: bandidos, role: "creator" })).toBe("/");
+    window.localStorage.clear();
+    resetAppModeCache();
+  });
+
+  it("signs in to the home of the mode in use, the first-login mode when nothing is stored", () => {
+    window.localStorage.clear();
+    resetAppModeCache();
+    expect(signInHome({ roles: bandidos, role: "venue_provider", signupRole: null })).toBe("/business");
+    expect(signInHome({ roles: ["participant", "promoter"], role: "promoter", signupRole: "promoter" })).toBe("/promoter");
+    expect(signInHome({ roles: ["participant"], role: "participant" })).toBe("/");
+    expect(signInHome(null)).toBe("/");
+  });
+
+  it("sends /user-dashboard to the home of the mode in use, Plan for a participant", () => {
+    expect(userDashboardRedirect("", "participant")).toBe("/plan");
+    expect(userDashboardRedirect("", "creator")).toBe("/business");
+    expect(userDashboardRedirect("?tab=overview", "venue_provider")).toBe("/business");
+    expect(userDashboardRedirect("", "promoter")).toBe("/promoter");
+    // The role-application emails link to My Gigs: it stays.
+    expect(userDashboardRedirect("?tab=my-gigs", "creator")).toBeNull();
+  });
+
+  it("opens the B2B Home, not the Swipe cards, under the app's B2B tab bar", () => {
+    expect(appStartRedirect("/", "creator", true)).toBe("/business");
+    expect(appStartRedirect("/", "venue_provider", true)).toBe("/business");
+    expect(appStartRedirect("/", "promoter", true)).toBe("/promoter");
+    expect(appStartRedirect("/", "participant", true)).toBeNull();
+    expect(appStartRedirect("/business", "creator", true)).toBeNull();
+    // In a browser "/" stays Swipe.
+    expect(appStartRedirect("/", "creator", false)).toBeNull();
+  });
+});
+
+describe("one name per role, everywhere (Tim, 14 Dec)", () => {
+  it("uses the switch's words without 'As'", () => {
+    expect(roleName("participant")).toBe("Participant");
+    expect(roleName("creator")).toBe("Organiser");
+    expect(roleName("venue_provider")).toBe("Venue");
+    expect(roleName("promoter")).toBe("Promoter");
+    expect(roleName("sponsor")).toBe("Brand");
+    expect(roleName("service_provider")).toBe("Provider");
+    expect(roleName("admin")).toBe("Admin");
+    expect(roleName(null)).toBe("Participant");
+    for (const role of ["participant", "creator", "venue_provider", "promoter", "sponsor", "service_provider"] as const) {
+      expect(modeLabel(role)).toBe(`As ${roleName(role).toLowerCase()}`);
+    }
+  });
+
+  it("lists the account's roles in the switch's order", () => {
+    expect(roleNames(["venue_provider", "participant", "creator"])).toEqual(["Participant", "Organiser", "Venue"]);
+    expect(roleNames(["participant"])).toEqual(["Participant"]);
+  });
+});
+
 describe("telling the native shell", () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -134,6 +234,18 @@ describe("telling the native shell", () => {
     window.removeEventListener(APP_MODE_EVENT, listener);
     expect(setTabBar.mock.calls.map((call) => call[0])).toEqual(["promoter", "b2b"]);
     expect(events).toEqual([{ mode: "promoter", role: "promoter" }, { mode: "b2b", role: "venue_provider" }]);
+  });
+
+  it("tells the shell once per page and mode, not again for the same answer", () => {
+    const setTabBar = vi.fn();
+    (window as any).AppForge = { native: true, setTabBar };
+    tellShellAppMode("creator");
+    tellShellAppMode("creator");
+    tellShellAppMode("venue_provider");
+    tellShellAppMode("venue_provider");
+    expect(setTabBar.mock.calls.map((call) => call[0])).toEqual(["b2b", "b2b"]);
+    tellShellAppMode("participant");
+    expect(setTabBar).toHaveBeenLastCalledWith("participant");
   });
 
   it("remembers the role and the tab set on this device", () => {

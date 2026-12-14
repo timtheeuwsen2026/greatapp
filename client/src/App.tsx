@@ -71,7 +71,8 @@ function PartnerOnly({ children }: { children: React.ReactNode }) {
   );
 }
 import DealsPage from "@/pages/deals";
-import { useAppMode, useAppModeShellSync } from "@/lib/appMode";
+import { appStartRedirect, useAppMode, useAppModeShellSync } from "@/lib/appMode";
+import { nativeApp } from "@/lib/nativeApp";
 import Profile from "@/pages/profile";
 import Bookings from "@/pages/bookings";
 import TravelerBookings from "@/pages/TravelerBookings";
@@ -92,7 +93,6 @@ import CreatorHome from "@/pages/creator-home";
 import CreatorEarnings from "@/pages/creator-earnings";
 import MyExperiences from "@/pages/my-experiences";
 import UserDashboard from "@/pages/user-dashboard";
-import RoleSwitchTest from "@/pages/role-switch-test";
 import EventBuilderPage from "@/pages/event-builder";
 import CreateExperiencePage from "@/pages/create-experience";
 import ReservationsDashboard from "@/pages/reservations";
@@ -344,7 +344,7 @@ function Router() {
       <Route path="/profile-setup" component={ProfileSetup} />
       <Route path="/creator-setup-demo" component={CreatorSetupDemo} />
       <Route path="/creator-demo">
-        <RouteErrorBoundary fallbackRoute="/creator-dashboard" fallbackText="Creator Dashboard">
+        <RouteErrorBoundary fallbackRoute="/creator-dashboard" fallbackText="Organiser Dashboard">
           <CreatorDemo />
         </RouteErrorBoundary>
       </Route>
@@ -377,7 +377,8 @@ function Router() {
       <Route path="/events/:id/check-in" component={EventCheckIn} />
       <Route path="/my-experiences" component={MyExperiences} />
       <Route path="/user-dashboard" component={UserDashboard} />
-      <Route path="/role-switch-test" component={RoleSwitchTest} />
+      {/* The old role-switch test page: roles change only in the profile menu now. */}
+      <Route path="/role-switch-test">{() => <Redirect to="/profile" replace />}</Route>
       <Route path="/event-builder" component={EventBuilderPage} />
       <Route path="/event-builder/:draftId" component={EventBuilderPage} />
       <Route path="/about" component={About} />
@@ -399,6 +400,17 @@ function Router() {
 function AppModeSync() {
   const { user, isLoading, isAuthenticated } = useAuth();
   useAppModeShellSync(user as any, isLoading, isAuthenticated);
+  // In an app build that draws the B2B tab bar, a business mode never shows
+  // the participant Swipe page at "/" under it: it opens the mode's home
+  // (/business). Builds without setTabBar keep the participant tabs, so "/"
+  // stays Swipe there.
+  const [location, setLocation] = useLocation();
+  const roles = isLoading ? null : isAuthenticated ? ((user as any)?.roles ?? []) : [];
+  const { mode } = useAppMode(roles, user as any);
+  const target = isAuthenticated && Array.isArray(roles) ? appStartRedirect(location, mode, typeof nativeApp()?.setTabBar === "function") : null;
+  useEffect(() => {
+    if (target) setLocation(target, { replace: true });
+  }, [target, setLocation]);
   return null;
 }
 

@@ -13,6 +13,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { canHostEvents, isPartnerRole } from "@shared/partnerAccess";
+import { roleName } from "@/lib/appMode";
 
 /**
  * The profile menu (board U2b, "Profile menu: one menu for everyone").
@@ -35,20 +36,11 @@ export type ProfileMenuItem = {
 };
 
 export type ProfileMenu = {
-  /** "Participant", "Organiser", "Venue", "Admin"… shown under the name. */
+  /** The role in use: "Participant", "Organiser", "Venue", "Promoter"… shown under the name. */
   roleLabel: string;
   everyone: ProfileMenuItem[];
   role: ProfileMenuItem[];
   account: ProfileMenuItem[];
-};
-
-const ROLE_LABEL: Record<string, string> = {
-  participant: "Participant",
-  creator: "Organiser",
-  venue_provider: "Venue",
-  promoter: "Affiliate",
-  service_provider: "Service provider",
-  admin: "Admin",
 };
 
 const ROLE_DASHBOARD: Record<string, string> = {
@@ -135,7 +127,8 @@ export function buildProfileMenu(input: {
   ];
 
   return {
-    roleLabel: isAdmin && role !== "admin" ? `${ROLE_LABEL[role] ?? role} · Admin` : (ROLE_LABEL[role] ?? role),
+    // The same words as the switch (Tim, 14 Dec): the role in use.
+    roleLabel: isAdmin && role !== "admin" ? `${roleName(role)} · Admin` : roleName(role),
     everyone,
     role: roleItems,
     account,

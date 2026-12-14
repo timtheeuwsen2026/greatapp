@@ -91,10 +91,10 @@ export default function CreatorHome() {
         {/* Header */}
         <div className="text-center mb-12">
           <h1 className="text-4xl font-bold text-gray-900 mb-4">
-            Creator Home
+            Organiser Home
           </h1>
           <p className="text-lg text-gray-600">
-            Welcome to your creator dashboard. Choose an action to get started.
+            Welcome to your organiser dashboard. Choose an action to get started.
           </p>
         </div>
 
@@ -107,7 +107,7 @@ export default function CreatorHome() {
                 <div className="mx-auto mb-4 p-3 bg-purple-100 rounded-full w-fit">
                   <BarChart3 className="h-8 w-8 text-purple-600" />
                 </div>
-                <CardTitle className="text-xl">Creator Dashboard</CardTitle>
+                <CardTitle className="text-xl">Organiser Dashboard</CardTitle>
               </CardHeader>
               <CardContent>
                 <Button 

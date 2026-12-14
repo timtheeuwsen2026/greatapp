@@ -8,33 +8,35 @@ import { supabase } from "@/lib/supabase";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { checkEmailForTypos } from "@shared/emailTypos";
+import { roleName, signInHome } from "@/lib/appMode";
 
 type Mode = "login" | "signup" | "reset";
 
 const ROLE_OPTIONS = [
   {
     value: "participant",
-    label: "Participant",
+    // The same role names as the switch in the profile menu (Tim, 14 Dec).
+    label: roleName("participant"),
     description: "I want to discover and join experiences",
   },
   {
     value: "creator",
-    label: "Creator / Community",
+    label: roleName("creator"),
     description: "I want to create and host experiences",
   },
   {
     value: "venue_provider",
-    label: "Space (Venue Partner)",
+    label: roleName("venue_provider"),
     description: "I want to list my space for retreats and events",
   },
   {
     value: "service_provider",
-    label: "Service Provider",
+    label: roleName("service_provider"),
     description: "I offer services like photography, catering, or wellness",
   },
   {
     value: "promoter",
-    label: "Affiliate",
+    label: roleName("promoter"),
     description: "I want to promote experiences and earn commission",
   },
 ] as const;
@@ -110,13 +112,13 @@ export default function AuthPage() {
       // carry them on from here.
       if (linkType === "recovery") {
         const dbUser = await refreshUser().catch(() => null);
-        redirectAfterAuth(dbUser?.role ?? "participant");
+        redirectAfterAuth(dbUser);
       }
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toast]);
 
-  function redirectAfterAuth(userRole: string) {
+  function redirectAfterAuth(account: any) {
     // If we were sent here from a specific place (e.g. a booking flow), go back there.
     // Only allow internal paths to avoid open-redirects (single leading "/").
     const returnTo = new URLSearchParams(window.location.search).get("returnTo");
@@ -125,18 +127,10 @@ export default function AuthPage() {
       return;
     }
 
-    // A venue goes to /venue, not straight to the nine-tab dashboard: the same
-    // short landing a creator gets, and the one place that knows to carry an
-    // account with no listing yet into "What kind of space are you listing?"
-    const destinations: Record<string, string> = {
-      creator: "/creator",
-      venue_provider: "/venue",
-      service_provider: "/service-provider-dashboard",
-      promoter: "/promoter",
-      participant: "/experiences",
-      admin: "/admin",
-    };
-    navigate(destinations[userRole] ?? "/");
+    // The home of the mode in use on this device, the same place the role
+    // switch in the profile menu opens (Tim, 14 Dec): never a dashboard
+    // picked from the account's role column.
+    navigate(signInHome(account));
   }
 
   function showEmailExistsError() {
@@ -191,7 +185,7 @@ export default function AuthPage() {
         });
         return res.ok ? await res.json() : null;
       });
-      redirectAfterAuth(dbUser?.role ?? "participant");
+      redirectAfterAuth(dbUser);
     } finally {
       setLoading(false);
     }

@@ -436,14 +436,15 @@ function VenueDashboardContent() {
 
   const submitForReview = useMutation({
     mutationFn: async (venueId: string) => {
-      return await apiRequest("PATCH", `/api/venues/${venueId}/submit`);
+      const response = await apiRequest("PATCH", `/api/venues/${venueId}/submit`);
+      return response.json().catch(() => ({})) as Promise<{ status?: string }>;
     },
-    onSuccess: () => {
+    onSuccess: (venue) => {
       queryClient.invalidateQueries({ queryKey: ["/api/user/venues"] });
-      toast({
-        title: "Submitted for Review",
-        description: "Your venue has been submitted and is now pending admin approval.",
-      });
+      // A finished draft is approved at once (Tim, 14 Dec).
+      toast(venue?.status === "approved"
+        ? { title: "Your venue is live", description: "You can open slots for events straight away." }
+        : { title: "Submitted for Review", description: "Your venue has been submitted and is now pending admin approval." });
     },
     onError: (error) => {
       if (isUnauthorizedError(error)) {
@@ -458,8 +459,8 @@ function VenueDashboardContent() {
         return;
       }
       toast({
-        title: "Submit Failed",
-        description: "Failed to submit venue for review. Please try again.",
+        title: "Not published yet",
+        description: readableError(error, "Your venue could not be published. Please try again."),
         variant: "destructive",
       });
     },
@@ -1014,7 +1015,7 @@ function VenueDashboardContent() {
                           data-testid="button-submit-review"
                         >
                           <CheckCircle className="w-3 h-3 mr-1" />
-                          Submit for Review
+                          Publish venue
                         </Button>
                       )}
 

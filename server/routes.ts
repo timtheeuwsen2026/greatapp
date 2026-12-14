@@ -207,6 +207,7 @@ import { currentCategory, isActivity } from "@shared/eventCategories";
 import { redactPartnerSecrets } from "@shared/partnerPrivacy";
 import { partnerRowForViewer, summarisePartnerPeople } from "@shared/partnerPeople";
 import { venueSubmitProblems } from "@shared/venueSubmitReadiness";
+import { autoApprovedVenueUpdate, venueSubmitOutcome } from "@shared/venueAutoApproval";
 import { venueDraftUpdate } from "./venueDraftSave";
 import { adminDraftItems } from "./adminDrafts";
 import { summariseVenueSales } from "@shared/venueSales";
@@ -11943,12 +11944,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      // Update status to pending and keep the venue unpublished until admin approval.
-      const updatedVenue = await storage.updateVenue(req.params.id, {
-        status: 'pending',
-        approved: false,
-        submittedAt: new Date(),
-      } as any);
+      // Finishing onboarding approves the venue (Tim, 14 Dec). One an admin
+      // rejected or revoked goes back to review instead: @shared/venueAutoApproval.
+      const outcome = venueSubmitOutcome(venue);
+      if (outcome === 'unchanged') return res.json(venue);
+      const updatedVenue = await storage.updateVenue(req.params.id, (outcome === 'approve'
+        ? autoApprovedVenueUpdate(new Date())
+        : { status: 'pending', approved: false, submittedAt: new Date() }) as any);
       res.json(updatedVenue);
     } catch (error) {
       console.error("Error submitting venue for review:", error);

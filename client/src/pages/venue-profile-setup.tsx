@@ -535,6 +535,8 @@ export default function VenueProfileSetup() {
 
   // Not listed yet: saves keep you in the wizard and Next saves as you go.
   const isUnlistedDraft = !existingVenue || existingVenue.status === 'draft' || existingVenue.status === 'rejected';
+  // A finished draft goes live at once; a rejected venue goes back to review.
+  const submitLabel = existingVenue?.status === 'rejected' ? 'Submit for Review' : 'Publish venue';
 
   // Populate form when editing
   useEffect(() => {
@@ -684,13 +686,15 @@ export default function VenueProfileSetup() {
   // Mutation for submitting venue for review
   const submitForReviewMutation = useMutation({
     mutationFn: async (venueId: string) => {
-      return apiRequest('PATCH', `/api/venues/${venueId}/submit`, {});
+      const response = await apiRequest('PATCH', `/api/venues/${venueId}/submit`, {});
+      return response.json().catch(() => ({})) as Promise<{ status?: string }>;
     },
-    onSuccess: () => {
-      toast({
-        title: 'Venue submitted for review!',
-        description: 'Your venue will be reviewed by our team. You\'ll be notified once it\'s approved.',
-      });
+    onSuccess: (venue) => {
+      // A finished draft is approved at once (Tim, 14 Dec); one an admin
+      // rejected goes back to review.
+      toast(venue?.status === 'approved'
+        ? { title: 'Your venue is live!', description: 'You can open slots for events straight away.' }
+        : { title: 'Venue sent for review', description: 'Our team will look at it again. You\'ll be notified once it\'s approved.' });
 
       setLocation('/venue-dashboard');
       refreshVenueCaches({
@@ -2468,7 +2472,9 @@ export default function VenueProfileSetup() {
                     <Alert className="bg-blue-50 dark:bg-blue-900/20 border-blue-200">
                       <AlertCircle className="h-4 w-4 text-blue-600" />
                       <AlertDescription className="text-blue-800 dark:text-blue-200">
-                        Once you submit your venue for review, our team will review your listing and get back to you within 2-3 business days.
+                        {existingVenue?.status === 'rejected'
+                          ? 'Once you send your venue again, our team will review your listing and get back to you within 2-3 business days.'
+                          : 'Once you publish, your venue is live straight away and you can open slots for events. Our team can still edit it or take it down if something is wrong.'}
                       </AlertDescription>
                     </Alert>
 
@@ -2487,7 +2493,7 @@ export default function VenueProfileSetup() {
                       ) : (
                         <>
                           <CheckCircle className="h-5 w-5 mr-2" />
-                          Submit for Review
+                          {submitLabel}
                         </>
                       )}
                     </Button>
@@ -2722,7 +2728,7 @@ export default function VenueProfileSetup() {
                                 data-testid="button-submit-for-review"
                                 aria-label="Submit venue for admin review"
                               >
-                                {savingForReview ? 'Saving...' : submitForReviewMutation.isPending ? 'Submitting...' : 'Submit for Review'}
+                                {savingForReview ? 'Saving...' : submitForReviewMutation.isPending ? 'Submitting...' : submitLabel}
                                 <CheckCircle className="w-4 h-4 ml-2" />
                               </Button>
                             )

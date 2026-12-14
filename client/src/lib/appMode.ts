@@ -330,14 +330,17 @@ export function accountAppMode(account: AccountForMode): AppMode {
  * dashboard (Tim, 13 Dec).
  */
 export function signInHome(account: AccountForMode): string {
-  return modeHome(accountAppMode(account));
+  // A participant lands on the homepage, the same page as before signing in
+  // (Tim, 14 Dec); a business mode on its own home.
+  const mode = accountAppMode(account);
+  return isBusinessMode(mode) ? modeHome(mode) : "/";
 }
 
 /**
- * In the app, "/" is the participant Swipe tab. The shell can open there in
- * a business mode (its start page, or a Home tab it still keys to the old
- * participant "home" tab at "/"), so the B2B tab bar showed over the Swipe
- * cards. Returns the mode's home to go to instead, or null to stay.
+ * The shell can open on "/" in a business mode (its start page, or a Home tab
+ * it still keys to the old participant "home" tab at "/"), so the B2B tab bar
+ * showed over participant content. Returns the mode's home to go to instead,
+ * or null to stay. App.tsx only applies it to the first page of a visit.
  */
 export function appStartRedirect(path: string, mode: AppMode, inApp: boolean): string | null {
   if (!inApp || path !== "/" || !isBusinessMode(mode)) return null;

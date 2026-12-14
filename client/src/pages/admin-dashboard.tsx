@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
+import { isAutoApprovedVenue } from "@shared/venueAutoApproval";
 import { 
   Shield, 
   Users, 
@@ -1912,6 +1913,11 @@ export default function AdminDashboard() {
                           </TableCell>
                           <TableCell>
                             {getStatusBadge(venue.status || 'draft')}
+                            {isAutoApprovedVenue(venue as any) && (
+                              <p className="mt-1 text-xs text-muted-foreground" data-testid={`venue-auto-approved-${venue.id}`}>
+                                Automatically, at the end of onboarding
+                              </p>
+                            )}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
                             {venue.createdAt ? new Date(venue.createdAt).toLocaleDateString() : '-'}
@@ -1977,7 +1983,12 @@ export default function AdminDashboard() {
                                     variant="destructive"
                                     onClick={() => {
                                       // Reject is a review with notes; the owner reads them.
-                                      const notes = window.prompt(`Why is "${venue.name}" not approved? The owner sees this note.`, "");
+                                      // On an approved venue it is Revoke (Tim, 14 Dec: venues
+                                      // approve themselves, the admin can take that back). Either
+                                      // way the venue is "rejected", which the slot gate refuses.
+                                      const notes = window.prompt(venue.status === 'approved'
+                                        ? `Why is "${venue.name}" no longer approved? Its slots stop showing. The owner sees this note.`
+                                        : `Why is "${venue.name}" not approved? The owner sees this note.`, "");
                                       if (notes === null || notes === undefined) return;
                                       updateVenueStatus.mutate({
                                         id: venue.id,
@@ -1990,7 +2001,7 @@ export default function AdminDashboard() {
                                     data-testid={`button-reject-${venue.id}`}
                                   >
                                     <XCircle className="w-4 h-4 mr-1" />
-                                    Reject
+                                    {venue.status === 'approved' ? 'Revoke' : 'Reject'}
                                   </Button>
                               )}
                               {venue.status === 'approved' && venue.slug && (

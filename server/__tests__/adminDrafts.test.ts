@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { routeFunction, routeResponse } from '../../tests/routeHarness';
 import { adminDraftItems } from '../adminDrafts';
 import { venueSubmitProblems } from '@shared/venueSubmitReadiness';
+import { autoApprovedVenueUpdate, venueSubmitOutcome } from '@shared/venueAutoApproval';
 import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE } from '@shared/partnerAccess';
 
 // Tim could see that people had made an account, never what they had started:
@@ -136,10 +137,12 @@ describe('an admin submitting a venue for its owner', () => {
     const updateVenue = vi.fn(async (_id: string, data: any) => ({ ...completeVenue, ...data }));
     const route = routeFunction('/api/venues/:id/submit', {
       storage: { getVenue: async () => completeVenue, updateVenue }, venueSubmitProblems, checkIsAdmin: async () => true,
+      venueSubmitOutcome, autoApprovedVenueUpdate,
     }, 'patch');
     const response = routeResponse();
     await route({ params: { id: 'v-saga' }, user: { claims: { sub: 'tim' } } }, response);
     expect(response.statusCode).toBe(200);
-    expect(updateVenue.mock.calls[0][1]).toMatchObject({ status: 'pending' });
+    // Finishing onboarding approves the venue (Tim, 14 Dec), whoever presses the button.
+    expect(updateVenue.mock.calls[0][1]).toMatchObject({ status: 'approved', approved: true });
   });
 });

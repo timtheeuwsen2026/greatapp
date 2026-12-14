@@ -4,6 +4,8 @@ import { normalizeCityName } from '@shared/cities';
 import { extendedInsertVenueSchema } from '@shared/schema';
 import { venueSubmitProblems } from '@shared/venueSubmitReadiness';
 import { venueDraftUpdate } from '../venueDraftSave';
+import { autoApprovedVenueUpdate, VENUE_AUTO_APPROVED_NOTE, venueSubmitOutcome } from '@shared/venueAutoApproval';
+import { slotVenueRefusal } from '../venueSlotGate';
 
 // Venues reported that the listing form "saved nothing" after the first save:
 // every later save of an unfinished listing failed the full venue schema and
@@ -92,7 +94,10 @@ describe('submitting a venue for review', () => {
       getVenue: vi.fn(async () => venue),
       updateVenue: vi.fn(async (_id: string, data: any) => ({ ...venue, ...data })),
     };
-    return { storage, route: routeFunction('/api/venues/:id/submit', { storage, venueSubmitProblems }, 'patch') };
+    return {
+      storage,
+      route: routeFunction('/api/venues/:id/submit', { storage, venueSubmitProblems, venueSubmitOutcome, autoApprovedVenueUpdate }, 'patch'),
+    };
   }
 
   it('refuses an unfinished venue with a list of what is missing', async () => {
@@ -106,13 +111,40 @@ describe('submitting a venue for review', () => {
     expect(storage.updateVenue).not.toHaveBeenCalled();
   });
 
-  it('submits a complete venue', async () => {
-    const complete = { ...draftVenue, name: 'Casa', city: 'Barcelona', description: 'd'.repeat(60), location: 'Carrer 1, Barcelona', capacity: 40 };
+  const complete = { ...draftVenue, name: 'Casa', city: 'Barcelona', description: 'd'.repeat(60), location: 'Carrer 1, Barcelona', capacity: 40 };
+
+  // Tim, 14 Dec: approve venues automatically when onboarding is finished.
+  it('approves a finished draft automatically, says so, and its slots are allowed', async () => {
     const { route, storage } = submitRoute(complete);
     const response = routeResponse();
     await route({ params: { id: 'v1' }, user: { claims: { sub: 'owner' } } }, response);
     expect(response.statusCode).toBe(200);
-    expect(storage.updateVenue.mock.calls[0][1]).toMatchObject({ status: 'pending' });
+    const saved = storage.updateVenue.mock.calls[0][1];
+    expect(saved).toMatchObject({ status: 'approved', approved: true, reviewedBy: null, reviewNotes: VENUE_AUTO_APPROVED_NOTE });
+    expect(saved.reviewedAt).toBeInstanceOf(Date);
+    expect(response.body.status).toBe('approved');
+    expect(slotVenueRefusal(response.body)).toBeNull();
+  });
+
+  it('sends a venue an admin rejected or revoked back to review, not to approved', async () => {
+    const { route, storage } = submitRoute({ ...complete, status: 'rejected', rejectionCount: 1 });
+    const response = routeResponse();
+    await route({ params: { id: 'v1' }, user: { claims: { sub: 'owner' } } }, response);
+    expect(response.statusCode).toBe(200);
+    expect(storage.updateVenue.mock.calls[0][1]).toMatchObject({ status: 'pending', approved: false });
+    expect(slotVenueRefusal(response.body)).not.toBeNull();
+  });
+
+  it('leaves a venue already waiting for review waiting, and an approved one approved', async () => {
+    const waiting = submitRoute({ ...complete, status: 'pending' });
+    await waiting.route({ params: { id: 'v1' }, user: { claims: { sub: 'owner' } } }, routeResponse());
+    expect(waiting.storage.updateVenue.mock.calls[0][1]).toMatchObject({ status: 'pending', approved: false });
+
+    const live = submitRoute({ ...complete, status: 'approved', approved: true });
+    const response = routeResponse();
+    await live.route({ params: { id: 'v1' }, user: { claims: { sub: 'owner' } } }, response);
+    expect(live.storage.updateVenue).not.toHaveBeenCalled();
+    expect(response.body.status).toBe('approved');
   });
 });
 
@@ -180,5 +212,23 @@ describe('an admin approving a venue', () => {
     await route({ params: { id: 'v1' }, body: { status: 'deleted' }, user: { claims: { sub: 'admin-1' } } }, other);
     expect(other.statusCode).toBe(400);
     expect(storage.rejectVenue).toHaveBeenCalledTimes(1);
+  });
+
+  // Tim, 14 Dec: the admin can revoke an automatic approval, and approve again.
+  it('revokes an automatically approved venue so its slots are refused, and can approve it again', async () => {
+    const autoApproved = { ...complete, status: 'approved', approved: true, reviewNotes: VENUE_AUTO_APPROVED_NOTE };
+    const { route, storage } = adminRoute(autoApproved);
+    storage.rejectVenue = vi.fn(async (_id: string, _by: string, notes?: string) => ({
+      ...autoApproved, status: 'rejected', approved: false, reviewNotes: notes,
+    }));
+    const revoked = routeResponse();
+    await route({ params: { id: 'v1' }, body: { status: 'rejected', reviewNotes: 'Photos are not of this venue' }, user: { claims: { sub: 'admin-1' } } }, revoked);
+    expect(revoked.statusCode).toBe(200);
+    expect(storage.rejectVenue).toHaveBeenCalledWith('v1', 'admin-1', 'Photos are not of this venue');
+    expect(slotVenueRefusal(revoked.body.venue)).toBe('This venue is not approved, so its slots can\'t show in Events. Pick your approved venue, or edit this one and send it for review again.');
+
+    const again = routeResponse();
+    await route({ params: { id: 'v1' }, body: { status: 'approved' }, user: { claims: { sub: 'admin-1' } } }, again);
+    expect(storage.approveVenue).toHaveBeenCalledWith('v1', 'admin-1', undefined);
   });
 });

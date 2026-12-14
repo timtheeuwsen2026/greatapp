@@ -1,11 +1,11 @@
 import { useAuth } from "@/hooks/useAuth";
 import { commissionStage } from "@shared/payoutStage";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Rocket, AlertTriangle, DollarSign, TrendingUp, Users, Copy, Check, ExternalLink, Clock, CheckCircle, XCircle, Sparkles, Calendar, MapPin, RefreshCw, Send, Trophy, Handshake } from "lucide-react";
+import { Rocket, DollarSign, TrendingUp, Users, Copy, Check, ExternalLink, Clock, CheckCircle, XCircle, Sparkles, Calendar, MapPin, RefreshCw, Send, Trophy, Handshake } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import CollabOpportunitiesCard from "@/components/CollabOpportunitiesCard";
+import PromoteEventsSection from "@/components/PromoteEventsSection";
 import PromoterOnboardingPrompt from "@/components/PromoterOnboardingPrompt";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -1122,6 +1122,17 @@ function ActivePromotionDealsCard({
   );
 }
 
+function PromoteHeader() {
+  return (
+    <div className="mb-6">
+      <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Promote</h1>
+      <p className="text-muted-foreground mt-1 max-w-2xl">
+        Pick an event, get your own link and share it. Bookings through your link earn what the card shows.
+      </p>
+    </div>
+  );
+}
+
 export default function PromoterDashboard() {
   // Inside the organiser menu the shell shows the top bar (27 Nov, point 5).
   const inShell = useInOrganiserShell();
@@ -1245,25 +1256,16 @@ export default function PromoterDashboard() {
     );
   }
 
+  // Logged out: the events still show, so anyone can see what they would
+  // earn; "Get my link" on a card asks them to log in (Tim, 14 Dec, D6).
   if (!user) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Card className="max-w-md">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-amber-500" />
-              Sign In Required
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-muted-foreground mb-4">
-              Please sign in to view your referrals and impact.
-            </p>
-            <Button onClick={() => window.location.href = '/api/login'}>
-              Sign In
-            </Button>
-          </CardContent>
-        </Card>
+      <div className="min-h-screen bg-gradient-to-b from-primary/5 to-white dark:from-gray-900 dark:to-gray-950">
+        {!inShell && <Navigation />}
+        <div className="max-w-6xl mx-auto py-8 px-4 sm:py-12">
+          <PromoteHeader />
+          <PromoteEventsSection loggedIn={false} />
+        </div>
       </div>
     );
   }
@@ -1274,26 +1276,13 @@ export default function PromoterDashboard() {
       {/* The onboarding step a promoter never had. Renders nothing once the
           profile is done, and nothing at all for a non-promoter account. */}
       <PromoterOnboardingPrompt />
-      <div className="max-w-6xl mx-auto py-12 px-4">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold flex items-center gap-3">
-            <div className="p-2 bg-primary/10 dark:bg-primary/20 rounded-lg">
-              <Rocket className="h-6 w-6 text-primary dark:text-primary/80" />
-            </div>
-            Rewards & Referrals
-          </h1>
-          <p className="text-muted-foreground mt-2 max-w-2xl">
-            Every person you invite brings your experience one step closer to confirming.
-          </p>
-        </div>
+      <div className="max-w-6xl mx-auto py-8 px-4 sm:py-12">
+        <PromoteHeader />
 
-        {/* The cross-role feed belongs on every role home, not just the venue
-            one — a promoter spotting a "seeking venue" post and knowing a venue
-            owner is the whole reason the feed is shared. */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-          <CollabOpportunitiesCard />
-        </div>
+        {/* Every live event first, with what you earn and "Get my link"
+            (Tim, 14 Dec, D6). The old "Rewards & Referrals" heading and the
+            Collab Opportunities card that sat here are gone. */}
+        <PromoteEventsSection loggedIn />
 
         {/* ── RECRUITMENT STATS SCOREBOARD ─────────────────────────── */}
         <RecruitmentStatsSection

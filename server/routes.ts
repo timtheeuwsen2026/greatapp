@@ -44,6 +44,7 @@ import { registerPushRoutes } from "./pushRoutes";
 import { BLOCKED_MESSAGE, blockedUserIds, isBlockedEitherWay, registerReportRoutes, withoutBlocked } from "./reportRoutes";
 import { registerSuspensionRoutes } from "./userSuspension";
 import { registerAdminProfileRoutes } from "./adminProfiles";
+import { registerPromoteRoutes } from "./promoteRoutes";
 import { rolesForUser } from "./accountRoles";
 import { ensureDealRoomRow, noticeNewDealRoomMessage, registerDealThreadRoutes } from "./dealThreads";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
@@ -206,6 +207,7 @@ import { currentCategory, isActivity } from "@shared/eventCategories";
 import { redactPartnerSecrets } from "@shared/partnerPrivacy";
 import { partnerRowForViewer, summarisePartnerPeople } from "@shared/partnerPeople";
 import { venueSubmitProblems } from "@shared/venueSubmitReadiness";
+import { autoApprovedVenueUpdate, venueSubmitOutcome } from "@shared/venueAutoApproval";
 import { venueDraftUpdate } from "./venueDraftSave";
 import { adminDraftItems } from "./adminDrafts";
 import { summariseVenueSales } from "@shared/venueSales";
@@ -2358,6 +2360,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Reports > Suspend user (Tim, 2 Dec).
   registerSuspensionRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
   registerAdminProfileRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
+  registerPromoteRoutes(app);
 
   app.get('/email-assets/email_logo.png', (_req, res) => {
     const sourceLogoPath = path.resolve(process.cwd(), 'client', 'public', 'assets', 'email_logo.png');
@@ -11941,12 +11944,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      // Update status to pending and keep the venue unpublished until admin approval.
-      const updatedVenue = await storage.updateVenue(req.params.id, {
-        status: 'pending',
-        approved: false,
-        submittedAt: new Date(),
-      } as any);
+      // Finishing onboarding approves the venue (Tim, 14 Dec). One an admin
+      // rejected or revoked goes back to review instead: @shared/venueAutoApproval.
+      const outcome = venueSubmitOutcome(venue);
+      if (outcome === 'unchanged') return res.json(venue);
+      const updatedVenue = await storage.updateVenue(req.params.id, (outcome === 'approve'
+        ? autoApprovedVenueUpdate(new Date())
+        : { status: 'pending', approved: false, submittedAt: new Date() }) as any);
       res.json(updatedVenue);
     } catch (error) {
       console.error("Error submitting venue for review:", error);

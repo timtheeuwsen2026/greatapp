@@ -76,7 +76,7 @@ export function tabSetFor(mode: AppMode): TabSet {
 
 /** Where each tab set starts: its first tab. */
 export const APP_MODE_HOME: Record<TabSet, string> = {
-  participant: "/",
+  participant: "/swipe",
   b2b: "/business",
   promoter: "/promoter",
 };

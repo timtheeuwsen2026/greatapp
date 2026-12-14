@@ -40,9 +40,9 @@ export default function Navigation() {
     setMobileMenuOpen(false);
     navigate(modeHome(next));
   };
-  // In a business mode the bar carries that mode's tabs (Home is the logo).
+  // In a business mode the bar carries that mode's tabs, Home (/business)
+  // included: the logo is the site's homepage in every mode (Tim, 14 Dec).
   const modeTabs = tabsForMode(mode);
-  const b2bLinks = modeTabs.filter((tab) => tab.id !== "home");
   // In the app the hosting tools are either inside the app or on the website
   // ("hostTools" in client/public/app-config.json). Only in the second case
   // does the menu offer "Host an experience" in the phone's browser.
@@ -86,7 +86,8 @@ export default function Navigation() {
 
           {/* Logo */}
           <div className="flex items-center gap-3">
-            <Link href={modeHome(mode)} className="flex items-center space-x-2">
+            {/* The homepage, in every mode (Tim, 14 Dec): no Home tab for participants. */}
+            <Link href="/" className="flex items-center space-x-2" data-testid="nav-logo">
               <BrandLogo className="h-12 w-auto rounded-md" />
               <span className="hidden sm:inline text-xl font-bold text-primary">experiences</span>
             </Link>
@@ -97,11 +98,11 @@ export default function Navigation() {
           {/* Desktop nav */}
           <div className="hidden lg:flex items-center space-x-6">
             {businessMode ? (
-              b2bLinks.map((tab) => (
+              modeTabs.map((tab) => (
                 <Link
                   key={tab.id}
                   href={tab.href}
-                  className={`transition-colors font-medium ${pathname === tab.href || pathname.startsWith(`${tab.href}/`) ? "text-primary" : "text-gray-700 hover:text-primary"}`}
+                  className={`transition-colors font-medium ${pathname === tab.href || (tab.id !== "home" && pathname.startsWith(`${tab.href}/`)) ? "text-primary" : "text-gray-700 hover:text-primary"}`}
                   data-testid={`nav-b2b-${tab.id}`}
                 >
                   {tab.label}

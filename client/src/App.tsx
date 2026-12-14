@@ -190,13 +190,14 @@ function Router() {
       <Route path="/reset-password" component={ResetPasswordPage} />
       <Route path="/email-preferences" component={EmailPreferencesPage} />
       <Route path="/unsubscribe" component={UnsubscribePage} />
-      {/* Swipe is the first tab and where the app opens (Tim, 11 Dec; boards
-          T1 and SW1). It replaces the homepage, which stays at /welcome. */}
-      <Route path="/" component={SwipePage} />
-      <Route path="/welcome" component={Home} />
+      {/* The homepage, the same for everyone, logged in or not (Tim, 14 Dec).
+          The logo leads here. Swipe is the participants' first tab at /swipe. */}
+      <Route path="/" component={Home} />
+      <Route path="/swipe" component={SwipePage} />
+      <Route path="/welcome">{() => <Redirect to="/" replace />}</Route>
       {/* Each city has its own address (66.24): /amsterdam, /barcelona. */}
       {LIVE_CITIES.map((city) => (
-        <Route key={city.slug} path={`/${city.slug}`} component={SwipePage} />
+        <Route key={city.slug} path={`/${city.slug}`} component={Home} />
       ))}
 
       {/* Homepage CTA Routes - Redirects */}

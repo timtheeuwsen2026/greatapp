@@ -100,7 +100,8 @@ describe('Events: open slots and Going', () => {
     expect(row.textContent).toContain('La Casa Coffee');
     expect(row.textContent).toContain('12:00 to 13:00');
     expect(row.textContent).toContain('4 left');
-    expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).textContent).toBe('€10 per person · Book');
+    // Free, Paid or Pay what you want, as on the Swipe cards (Tim, 14 Dec), not the amount.
+    expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).textContent).toBe('Paid · Book');
     expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).getAttribute('href'))
       .toBe(`/v/la-casa-coffee?slot=casa&date=${tomorrow}`);
     // Weekly for 4 weeks: four days, and only this city's published slots.
@@ -119,6 +120,23 @@ describe('Events: open slots and Going', () => {
     fireEvent.click(screen.getByTestId('events-group-move'));
     expect(screen.queryByTestId(/^slot-row-/)).toBeNull();
     expect(screen.getByTestId('event-row-e1')).toBeTruthy();
+  });
+
+  it('says Free, Paid or Pay what you want on each event, never the amount (Tim, 14 Dec)', async () => {
+    data['/api/experiences?includeParticipants=true'] = [
+      event('e1', 'Sunday 5K', 3),
+      { ...event('e2', 'Track night', 4), ticketSkus: [{ id: 'std', pricingMode: 'fixed', pricePerPerson: 18 }], price: '18' },
+      { ...event('e3', 'Jam session', 5), ticketSkus: [{ id: 'pw', pricingMode: 'pwyw', pricePerPerson: 0 }] },
+    ];
+    try {
+      renderEvents();
+      expect((await screen.findByTestId('event-ticket-type-e1')).textContent).toBe('Free');
+      expect(screen.getByTestId('event-ticket-type-e2').textContent).toBe('Paid');
+      expect(screen.getByTestId('event-ticket-type-e3').textContent).toBe('Pay what you want');
+      expect(screen.getByTestId('events-list').textContent).not.toContain('€');
+    } finally {
+      data['/api/experiences?includeParticipants=true'] = [event('e1', 'Sunday 5K', 3), event('e2', 'Track night', 4)];
+    }
   });
 
   it('is a list only: the cards are on Swipe now (Tim, 11 Dec)', async () => {

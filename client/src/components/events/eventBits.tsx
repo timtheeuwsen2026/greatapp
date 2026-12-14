@@ -1,7 +1,7 @@
 import { Link } from "wouter";
 import { activityById, currentCategory, eventCategoryLabel, type EventCategoryId } from "@shared/eventCategories";
 import { eventStartsAt, eventTimeZone, formatInZone, parseClockTime } from "@shared/eventTime";
-import { formatSlotPriceWithUnit, formatSlotTime, formatSpotsLeft, slotBookHref, slotIsFree, slotTimesWithSpots, type ListedOpenSlot, slotBookingLine, slotDaySummary } from "@shared/venueOpenSlots";
+import { formatSlotTime, formatSpotsLeft, slotBookHref, slotIsFree, slotTicketType, slotTimesWithSpots, type ListedOpenSlot, slotBookingLine, slotDaySummary } from "@shared/venueOpenSlots";
 import { GoingBadge } from "./GoingBadge";
 
 /**
@@ -103,6 +103,16 @@ export function eventTicketType(event: any): TicketType {
   return priceOf(event) > 0 ? "paid" : "free";
 }
 
+/** "Free", "Paid" or "Pay what you want": what a card and a list row say instead of the amount. */
+export function eventTicketLabel(event: any): string {
+  return TICKET_TYPE_LABEL[eventTicketType(event)];
+}
+
+/** The same for a venue's open slot. */
+export function slotTicketLabel(slot: Parameters<typeof slotTicketType>[0]): string {
+  return TICKET_TYPE_LABEL[slotTicketType(slot)];
+}
+
 export function eventHref(event: any): string {
   return `/e/${event?.slug || event?.id}`;
 }
@@ -115,8 +125,12 @@ export function spotsLeft(event: any): number | null {
   return Math.max(0, max - taken);
 }
 
-/** One event as a row: picture, category, title, time and place; "Going" when you booked it. */
-export function EventRow({ event, action, sub, going = false }: { event: any; action?: React.ReactNode; sub?: string; going?: boolean }) {
+/**
+ * One event as a row: picture, category, title, time and place; "Going" when
+ * you booked it. With `ticket`, the ticket type the cards show (Free, Paid,
+ * Pay what you want; Tim, 14 Dec), never the amount.
+ */
+export function EventRow({ event, action, sub, going = false, ticket = false }: { event: any; action?: React.ReactNode; sub?: string; going?: boolean; ticket?: boolean }) {
   const tone = toneOf(event);
   const cover = coverOf(event);
   const label = eventCategoryLabel(event);
@@ -129,9 +143,14 @@ export function EventRow({ event, action, sub, going = false }: { event: any; ac
           <span className={`h-16 w-16 shrink-0 rounded-xl ${tone.block}`} aria-hidden="true" />
         )}
         <span className="min-w-0">
-          {(label || going) && (
+          {(label || going || ticket) && (
             <span className="flex items-center gap-1.5">
               {label && <span className={`block truncate text-xs font-semibold ${tone.text}`}>{label}</span>}
+              {ticket && (
+                <span className="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-700 dark:bg-gray-800 dark:text-gray-300" data-testid={`event-ticket-type-${event.id}`}>
+                  {eventTicketLabel(event)}
+                </span>
+              )}
               {going && <GoingBadge testId={`event-going-${event.id}`} />}
             </span>
           )}
@@ -172,7 +191,9 @@ export function slotBookLine(slot: ListedOpenSlot): string {
 
 /**
  * A venue's open slot on one day, as a row among the events of that day
- * (Tim, 7 Dec): the venue, the time, the spots it opened, the price and Book.
+ * (Tim, 7 Dec): the venue, the time, the spots it opened, and Book with the
+ * ticket type (Free, Paid, Pay what you want; Tim, 14 Dec). The amount is on
+ * the venue's Book a spot sheet.
  */
 export function SlotRow({ slot, day }: { slot: ListedOpenSlot; day: string }) {
   const href = slotHref(slot, day);
@@ -201,7 +222,7 @@ export function SlotRow({ slot, day }: { slot: ListedOpenSlot; day: string }) {
         className="shrink-0 rounded-xl bg-gray-950 px-3 py-2.5 text-sm font-bold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-950"
         data-testid={`slot-book-${slot.id}-${day}`}
       >
-        {formatSlotPriceWithUnit(slot)} · Book
+        {slotTicketLabel(slot)} · Book
       </Link>
     </li>
   );

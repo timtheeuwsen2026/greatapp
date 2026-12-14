@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
-import { ArrowRight, Search } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { AskBar, swipeAskHref } from "@/components/AskBar";
 import { EVENT_CATEGORIES, eventCategoryLabel } from "@shared/eventCategories";
 import { formatEventWhen } from "@shared/eventTime";
 import { GoingBadge } from "@/components/events/GoingBadge";
@@ -24,13 +24,17 @@ type HeroEvent = {
 /**
  * The homepage banner (Tim, point 47 and board U2a, desktop and mobile): one
  * blue banner with the headline, Join and Start something on the left,
- * example cards on the right, then the search bar and the category chips over
+ * example cards on the right, then the ask bar and the category chips over
  * the full width. Compact on purpose (66.31g): Happening now must still be
  * visible without scrolling, on a laptop and on a phone.
  *
  * The example cards are real events from the city, never sample content
  * (point 47: samples in the design are replaced by real data). With no events
  * the right side is left out and the left side takes the width.
+ *
+ * The ask bar is the Swipe tab's (Tim, 14 Dec): Ask opens Swipe with the
+ * words (/swipe?q=...), where they filter the cards and, with nothing that
+ * matches, offer "Start an idea with this".
  */
 export function HomeHero({
   isAuthenticated,
@@ -61,10 +65,6 @@ export function HomeHero({
     setLocation("/create-experience");
   };
 
-  const search = () => {
-    const words = query.trim();
-    setLocation(`/experiences${words ? `?search=${encodeURIComponent(words)}` : ""}`);
-  };
 
   return (
     <section
@@ -141,36 +141,13 @@ export function HomeHero({
           )}
         </div>
 
-        <form
-          className="mt-4 flex gap-2 rounded-full bg-white p-1.5 shadow-2xl shadow-black/25 sm:mt-6"
-          onSubmit={(event) => {
-            event.preventDefault();
-            search();
-          }}
-          role="search"
-          aria-label="Search events, ideas, communities"
-        >
-          <div className="relative min-w-0 flex-1">
-            <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-500" aria-hidden="true" />
-            <Input
-              type="search"
-              // Short, so it fits a phone (Tim, 29 Nov): the city is already in the bar.
-              placeholder="Search events"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              className="h-10 border-0 bg-transparent pl-12 pr-2 text-base text-slate-950 shadow-none placeholder:text-slate-500 focus-visible:ring-0 sm:h-12"
-              aria-label="Search events, ideas, communities"
-              data-testid="input-homepage-experience-search"
-            />
-          </div>
-          <Button
-            type="submit"
-            className="h-10 rounded-full bg-[#4326E6] px-5 text-base font-bold text-white hover:bg-[#4326E6]/90 sm:h-12 sm:px-8"
-            data-testid="button-homepage-search"
-          >
-            Search
-          </Button>
-        </form>
+        <AskBar
+          value={query}
+          onChange={setQuery}
+          onAsk={(words) => setLocation(swipeAskHref(words))}
+          className="mt-4 rounded-[26px] shadow-2xl shadow-black/25 sm:mt-6"
+          testId="home-ask"
+        />
 
         {/* The 7 groups (board A1), the same list as the Events filter. */}
         <div className="-mx-4 mt-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden">

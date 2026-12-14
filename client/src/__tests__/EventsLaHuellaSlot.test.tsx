@@ -86,7 +86,9 @@ describe("Events: La Huella's slot (10 Dec)", () => {
 
     const row = await screen.findByTestId(`slot-row-${laHuella.id}-2026-12-14`);
     expect(row.textContent).toContain('La Huella Workout Club Gran Via');
-    expect(row.textContent).toContain('€10 per hour · Book');
+    // The list says the ticket type (Tim, 14 Dec); the amount is on the venue's sheet.
+    expect(row.textContent).toContain('Paid · Book');
+    expect(row.textContent).not.toContain('€');
     expect(screen.getAllByTestId(new RegExp(`^slot-row-${laHuella.id}-`))).toHaveLength(4);
   });
 

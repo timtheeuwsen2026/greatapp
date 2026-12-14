@@ -9,7 +9,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useCity } from "@/hooks/useCity";
 import { useMyBookings } from "@/hooks/useMyBookings";
 import { ideaWhenText, useIdeaJoin, type IdeaForCard } from "@/components/events/IdeaCard";
-import { EventRow, SlotRow, dayOf, eventHref, placeOf, priceLabel, priceOf, spotsLeft, toneOf } from "@/components/events/eventBits";
+import { EventRow, SlotRow, dayOf, eventHref, eventTicketLabel, eventTicketType, placeOf, priceOf, spotsLeft, toneOf } from "@/components/events/eventBits";
 import { liveSlotOccurrences, localClock, localToday, type ListedOpenSlot, type SlotOccurrence } from "@shared/venueOpenSlots";
 import { ALL_CITIES, LIVE_CITIES, cityOfEvent, inCity, liveCityByName } from "@shared/cities";
 import { searchEvents } from "@shared/eventSearch";
@@ -27,7 +27,7 @@ import {
  * Events (/experiences), board U2f (Tim, 29 Nov).
  *
  * - "Happening in <city>", as a list (Tim, 11 Dec: the cards moved to their
- *   own tab, Swipe, at "/"; board T2).
+ *   own tab, Swipe, at /swipe; board T2).
  * - The category groups as chips, then the events by day.
  * - Ideas looking for people, with "I'm in".
  * - Other cities, and Start your own.
@@ -38,6 +38,9 @@ import {
  * among the events of that day, with Book. A slot says what the
  * venue opens ("Day pass"), not an activity, so it shows under All only.
  * Events you booked say Going.
+ *
+ * Rows say Free, Paid or Pay what you want, as the Swipe cards do (Tim,
+ * 14 Dec); the amount is on the event's page.
  */
 
 type ResultTab = "all" | "events" | "ideas" | "communities";
@@ -526,7 +529,7 @@ export default function Experiences() {
                             className="shrink-0 rounded-xl bg-gray-950 px-3 py-2.5 text-sm font-bold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-950"
                             data-testid={`events-book-${event.id}`}
                           >
-                            {priceLabel(event)} · {priceOf(event) > 0 ? "Book" : "Join"}
+                            {eventTicketLabel(event)} · {eventTicketType(event) === "free" ? "Join" : "Book"}
                           </Link>
                         )}
                       />
@@ -628,7 +631,7 @@ export default function Experiences() {
                   <h2 className="mb-2 text-sm font-bold text-gray-600 dark:text-gray-400">{day}</h2>
                   <ul className="space-y-3">
                     {items.map((item) => item.kind === "event"
-                      ? <EventRow key={item.key} event={item.event} going={isGoing(item.event.id)} />
+                      ? <EventRow key={item.key} event={item.event} going={isGoing(item.event.id)} ticket />
                       : <SlotRow key={item.key} slot={item.entry.slot} day={item.entry.day} />)}
                   </ul>
                 </div>

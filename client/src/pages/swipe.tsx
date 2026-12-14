@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocation } from "wouter";
-import { Mic, Plus, Sparkles } from "lucide-react";
+import { Link, useLocation, useSearch } from "wouter";
+import { Plus, Sparkles } from "lucide-react";
 import Navigation from "@/components/navigation";
+import { AskBar } from "@/components/AskBar";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -15,16 +16,16 @@ import { useIdeaJoin, type IdeaForCard } from "@/components/events/IdeaCard";
 import { slotHref } from "@/components/events/eventBits";
 import { SlotBookSheet } from "@/components/profiles/SlotBookSheet";
 import { firstDateOf } from "@shared/ideaDates";
-import { ALL_CITIES, cityOfEvent, inCity, liveCityBySlug } from "@shared/cities";
+import { ALL_CITIES, cityOfEvent, inCity } from "@shared/cities";
 import { searchEvents, searchRank, type Searchable } from "@shared/eventSearch";
 import { eventStartsAt } from "@shared/eventTime";
 import { liveSlotOccurrences, localClock, localToday, type ListedOpenSlot } from "@shared/venueOpenSlots";
 
 /**
- * Swipe (Tim, 11 Dec; boards T1, T2 and SW1): the first tab, where the app
- * opens. A full screen of cards to swipe (events, ideas and venues' open
- * slots in the visitor's city, soonest first) with the ask bar and a
- * microphone on top.
+ * Swipe (Tim, 11 and 14 Dec; boards T1, T2 and SW1): the participants' first
+ * tab, at /swipe. A full screen of cards to swipe (events, ideas and venues'
+ * open slots in the visitor's city, soonest first) with the ask bar and a
+ * microphone on top, and nothing else from the homepage.
  *
  * - Swipe right: an event is saved to Plan, an idea gets I'm in, an open
  *   slot is saved to Plan.
@@ -34,10 +35,10 @@ import { liveSlotOccurrences, localClock, localToday, type ListedOpenSlot } from
  *   "Start an idea with this": the idea builder with the words as the title.
  *   Asking in a sentence ("Plan my week", point 83) comes later.
  * - The microphone fills the ask bar by voice where the browser can.
+ * - /swipe?q=words opens with the words in the ask bar: the homepage's ask
+ *   bar sends people here.
  *
- * Replaces Home at "/". The cities' own addresses (/barcelona, /amsterdam,
- * linked from Instagram) open Swipe in that city. The old homepage is at
- * /welcome.
+ * The homepage stays at "/" for everyone (Tim, 14 Dec); the logo goes there.
  */
 
 type PublicIdea = IdeaForCard & {
@@ -60,51 +61,6 @@ const SLOT_DAYS_SHOWN = 2;
 
 export const IDEA_WITH_TITLE_HREF = (title: string) =>
   `/create-experience?start=idea&title=${encodeURIComponent(title.trim().slice(0, 120))}`;
-
-/** The browser's speech recognition, where there is one (Chrome, Safari, the app's web view on newer phones). */
-function speechRecognitionClass(): any {
-  if (typeof window === "undefined") return null;
-  return (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition || null;
-}
-
-function useVoiceInput(onText: (text: string) => void) {
-  const [listening, setListening] = useState(false);
-  const recognition = useRef<any>(null);
-  const supported = !!speechRecognitionClass();
-
-  useEffect(() => () => recognition.current?.abort?.(), []);
-
-  const toggle = () => {
-    const Recognition = speechRecognitionClass();
-    if (!Recognition) return;
-    if (listening) {
-      recognition.current?.stop?.();
-      return;
-    }
-    const instance = new Recognition();
-    instance.lang = (typeof navigator !== "undefined" && navigator.language) || "en-GB";
-    instance.interimResults = true;
-    instance.maxAlternatives = 1;
-    instance.onresult = (event: any) => {
-      const text = Array.from(event.results ?? [])
-        .map((result: any) => result?.[0]?.transcript ?? "")
-        .join("")
-        .trim();
-      if (text) onText(text);
-    };
-    instance.onend = () => setListening(false);
-    instance.onerror = () => setListening(false);
-    recognition.current = instance;
-    try {
-      instance.start();
-      setListening(true);
-    } catch {
-      setListening(false);
-    }
-  };
-
-  return { supported, listening, toggle };
-}
 
 /** The words an ask matches on, per card. */
 function searchableOf(item: DeckItem): Searchable {
@@ -130,31 +86,29 @@ function searchableOf(item: DeckItem): Searchable {
 }
 
 export default function SwipePage() {
-  const [path, navigate] = useLocation();
+  const [, navigate] = useLocation();
+  const search = useSearch();
   const { toast } = useToast();
   const { isAuthenticated } = useAuth();
-  const { city: savedCity, setCity } = useCity();
   const { isGoing } = useMyBookings();
   const join = useIdeaJoin();
   const deckRef = useRef<EventDeckHandle>(null);
   const askRef = useRef<HTMLInputElement>(null);
   const offerRef = useRef<HTMLButtonElement>(null);
 
-  // /barcelona and /amsterdam open that city (66.24: the Instagram links).
-  const pathCity = liveCityBySlug(path.replace(/^\//, "").split(/[/?#]/)[0]);
-  useEffect(() => {
-    if (pathCity && savedCity !== pathCity.name) setCity(pathCity.name);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathCity?.name]);
-  const city = pathCity?.name ?? savedCity;
+  const { city } = useCity();
   const cityParam = city && city !== ALL_CITIES ? city : undefined;
 
-  const [ask, setAsk] = useState("");
-  const [asked, setAsked] = useState(false);
-  const voice = useVoiceInput((text) => {
-    setAsk(text);
-    setAsked(false);
-  });
+  // The words from the homepage's ask bar (/swipe?q=...).
+  const askedFor = new URLSearchParams(search).get("q")?.trim() ?? "";
+  const [ask, setAsk] = useState(askedFor);
+  const [asked, setAsked] = useState(!!askedFor);
+  const [listening, setListening] = useState(false);
+  useEffect(() => {
+    if (!askedFor) return;
+    setAsk(askedFor);
+    setAsked(true);
+  }, [askedFor]);
 
   const { data: experiences = [], isLoading } = useQuery<any[]>({
     queryKey: ["/api/experiences?includeParticipants=true"],
@@ -303,8 +257,7 @@ export default function SwipePage() {
     navigate(deckItemHref(item));
   };
 
-  const submitAsk = (event: React.FormEvent) => {
-    event.preventDefault();
+  const submitAsk = () => {
     setAsked(true);
     if (noMatch) window.requestAnimationFrame(() => offerRef.current?.focus());
     else askRef.current?.blur();
@@ -317,45 +270,19 @@ export default function SwipePage() {
       <Navigation />
       <main className="mx-auto w-full max-w-md flex-1 px-4 pb-6 pt-4" data-testid="swipe-page">
         <h1 className="sr-only">Swipe</h1>
-        <form role="search" onSubmit={submitAsk} data-testid="swipe-ask">
-          <div className="flex items-center gap-2 rounded-[26px] border-2 border-primary bg-white py-1.5 pl-4 pr-1.5 dark:bg-gray-900">
-            <input
-              ref={askRef}
-              type="search"
-              value={ask}
-              onChange={(event) => {
-                setAsk(event.target.value);
-                setAsked(false);
-              }}
-              placeholder="What do you feel like doing?"
-              aria-label="What do you feel like doing?"
-              enterKeyHint="search"
-              className="h-10 min-w-0 flex-1 bg-transparent text-sm font-bold text-gray-950 outline-none placeholder:text-gray-500 dark:text-white [&::-webkit-search-cancel-button]:hidden"
-              data-testid="swipe-ask-input"
-            />
-            {voice.supported && (
-              <button
-                type="button"
-                onClick={voice.toggle}
-                aria-pressed={voice.listening}
-                aria-label={voice.listening ? "Stop listening" : "Say it"}
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${voice.listening ? "animate-pulse bg-red-100 text-red-600" : "text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"}`}
-                data-testid="swipe-ask-mic"
-              >
-                <Mic className="h-5 w-5" />
-              </button>
-            )}
-            <button
-              type="submit"
-              className="h-10 shrink-0 rounded-full bg-primary px-4 text-sm font-extrabold text-white hover:bg-primary/90"
-              data-testid="swipe-ask-submit"
-            >
-              Ask
-            </button>
-          </div>
-        </form>
+        <AskBar
+          ref={askRef}
+          value={ask}
+          onChange={(text) => {
+            setAsk(text);
+            setAsked(false);
+          }}
+          onAsk={submitAsk}
+          onListeningChange={setListening}
+          testId="swipe-ask"
+        />
         <p className="mt-2 px-1 text-xs text-gray-500" data-testid="swipe-where">
-          {voice.listening
+          {listening
             ? "Listening… say what you feel like doing."
             : asking
               ? `${shown.length} ${shown.length === 1 ? "card" : "cards"} for "${ask.trim()}"`
@@ -408,7 +335,7 @@ export default function SwipePage() {
         </div>
         {/* Kept from the old homepage: a visible way to reach us (app review) and the story. */}
         <p className="mt-6 text-center text-xs text-gray-400" data-testid="swipe-footer">
-          <Link href="/welcome" className="hover:underline">About Great</Link>
+          <Link href="/" className="hover:underline">About Great</Link>
           {" · "}
           <Link href="/how-it-works" className="hover:underline">How it works</Link>
           {" · "}

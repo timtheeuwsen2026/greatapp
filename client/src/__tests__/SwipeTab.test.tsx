@@ -6,7 +6,8 @@ import path from 'path';
 import { weekdayOf } from '@shared/venueOpenSlots';
 
 // Tim, 11 Dec (boards T1, T2, SW1, SW1b, SW3b): Swipe is the first tab, a full
-// screen of cards with the ask bar and a microphone. Cards say Free, Paid or
+// screen of cards with the ask bar and a microphone. Since 14 Dec it lives at
+// /swipe; the homepage at "/" sends its asks here as /swipe?q=... Cards say Free, Paid or
 // Pay what you want, never the amount; ideas show no price. Swipe right saves
 // an event or a slot and says I'm in to an idea. Tap a slot for its detail,
 // where Book opens the venue's Book a spot sheet.
@@ -16,8 +17,10 @@ const toast = vi.fn();
 const apiRequest = vi.fn();
 const invalidateQueries = vi.fn();
 
+let search = '';
 vi.mock('wouter', () => ({
-  useLocation: () => ['/', navigate],
+  useLocation: () => ['/swipe', navigate],
+  useSearch: () => search,
   Link: ({ children, href, ...rest }: any) => <a href={href} {...rest}>{children}</a>,
 }));
 vi.mock('@/components/navigation', () => ({ default: () => <nav /> }));
@@ -138,6 +141,7 @@ async function skipTo(testId: string) {
 
 describe('Swipe tab', () => {
   beforeEach(() => {
+    search = '';
     navigate.mockReset();
     toast.mockReset();
     apiRequest.mockReset();
@@ -288,6 +292,24 @@ describe('Swipe tab', () => {
     expect(navigate).toHaveBeenCalledWith('/create-experience?start=idea&title=kayak%20at%20sunset');
   });
 
+  it('opens with the words asked on the homepage (/swipe?q=...)', async () => {
+    search = '?q=kayak%20at%20sunset';
+    renderSwipe();
+    expect((screen.getByTestId('swipe-ask-input') as HTMLInputElement).value).toBe('kayak at sunset');
+    const offer = await screen.findByTestId('swipe-start-idea');
+    fireEvent.click(offer);
+    expect(navigate).toHaveBeenCalledWith('/create-experience?start=idea&title=kayak%20at%20sunset');
+  });
+
+  it('has nothing from the homepage: the ask bar and the cards only', async () => {
+    renderSwipe();
+    await screen.findByTestId(/^deck-card-slot:gym\|/);
+    expect(screen.getByTestId('swipe-ask')).toBeTruthy();
+    expect(screen.queryByTestId('home-hero')).toBeNull();
+    expect(screen.queryByTestId('home-ask')).toBeNull();
+    expect(screen.queryByText(/Join experiences/)).toBeNull();
+  });
+
   it('shows the microphone only where the browser can listen, and fills the ask bar', async () => {
     const first = renderSwipe();
     await screen.findByTestId(/^deck-card-slot:gym\|/);
@@ -321,6 +343,8 @@ describe('participant tabs', () => {
     expect(config.tabBar.items.map((item: any) => [item.label, item.url])).toEqual(
       PARTICIPANT_TABS.map((tab) => [tab.label, tab.href]),
     );
-    expect(config.tabBar.items[0]).toMatchObject({ id: 'swipe', url: '/' });
+    // Swipe has its own address; "/" is the homepage, reached through the logo (Tim, 14 Dec).
+    expect(config.tabBar.items[0]).toMatchObject({ id: 'swipe', url: '/swipe' });
+    expect(config.tabBar.items.some((item: any) => item.url === '/')).toBe(false);
   });
 });

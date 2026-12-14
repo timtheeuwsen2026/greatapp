@@ -14,7 +14,8 @@ vi.mock("wouter", () => ({
 
 const cityState = { city: "Amsterdam", chosen: false, suggested: "Amsterdam" as string | null, setCity: vi.fn() };
 vi.mock("@/hooks/useCity", () => ({ useCity: () => cityState }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: null, isAuthenticated: false }) }));
+const authState = { user: null as any, isAuthenticated: false };
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => authState }));
 vi.mock("@/components/navigation", () => ({ default: () => null }));
 vi.mock("@/components/CityMenu", () => ({
   CityMenu: ({ triggerLabel }: any) => <button type="button">{triggerLabel ?? "city"}</button>,
@@ -48,6 +49,7 @@ function renderHome() {
 beforeEach(() => {
   path = "/";
   navigate.mockReset();
+  Object.assign(authState, { user: null, isAuthenticated: false });
   Object.assign(cityState, { city: "Amsterdam", chosen: false, suggested: "Amsterdam", setCity: vi.fn() });
   window.scrollTo = vi.fn() as any;
 });
@@ -105,5 +107,21 @@ describe("homepage per city (66.24)", () => {
     expect(list.getByText("Sunday Social 5K, Good Soles")).toBeInTheDocument();
     expect(list.getByText("020 Run Culture, Sunday 5K")).toBeInTheDocument();
     expect(screen.queryByTestId("other-cities-section")).not.toBeInTheDocument();
+  });
+
+  it("is the same homepage logged in and logged out, with the ask bar (Tim, 14 Dec)", async () => {
+    const first = renderHome();
+    expect(await screen.findByTestId("heading-happening-now")).toBeTruthy();
+    expect(screen.getByTestId("home-hero")).toBeTruthy();
+    expect(screen.getByTestId("home-ask-input").getAttribute("placeholder")).toBe("What do you feel like doing?");
+    expect(screen.queryByTestId("input-homepage-experience-search")).toBeNull();
+    first.unmount();
+
+    Object.assign(authState, { user: { id: "demo-test-buyer" }, isAuthenticated: true });
+    renderHome();
+    expect(await screen.findByTestId("heading-happening-now")).toBeTruthy();
+    expect(screen.getByTestId("home-ask-input")).toBeTruthy();
+    expect(screen.queryByTestId("swipe-page")).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import { AppPushTokenSync } from "@/components/AppPushTokenSync";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Switch, Route, Redirect, useLocation } from "wouter";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { queryClient } from "./lib/queryClient";
@@ -400,17 +400,25 @@ function Router() {
 function AppModeSync() {
   const { user, isLoading, isAuthenticated } = useAuth();
   useAppModeShellSync(user as any, isLoading, isAuthenticated);
-  // In an app build that draws the B2B tab bar, a business mode never shows
-  // the participant Swipe page at "/" under it: it opens the mode's home
-  // (/business). Builds without setTabBar keep the participant tabs, so "/"
-  // stays Swipe there.
+  // In an app build that draws the B2B tab bar, a business mode that opens
+  // on "/" lands on the mode's home (/business) instead of the homepage under
+  // the B2B tabs. Only the first page of the visit: the logo still opens the
+  // homepage afterwards (Tim, 14 Dec). Builds without setTabBar are left alone.
   const [location, setLocation] = useLocation();
+  const startPath = useRef(location);
+  const startHandled = useRef(false);
   const roles = isLoading ? null : isAuthenticated ? ((user as any)?.roles ?? []) : [];
   const { mode } = useAppMode(roles, user as any);
-  const target = isAuthenticated && Array.isArray(roles) ? appStartRedirect(location, mode, typeof nativeApp()?.setTabBar === "function") : null;
+  if (location !== startPath.current) startHandled.current = true;
+  const target =
+    !startHandled.current && !isLoading && isAuthenticated && Array.isArray(roles)
+      ? appStartRedirect(location, mode, typeof nativeApp()?.setTabBar === "function")
+      : null;
   useEffect(() => {
+    if (isLoading) return;
+    startHandled.current = true;
     if (target) setLocation(target, { replace: true });
-  }, [target, setLocation]);
+  }, [target, isLoading, setLocation]);
   return null;
 }
 

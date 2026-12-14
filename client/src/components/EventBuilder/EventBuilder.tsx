@@ -5899,7 +5899,7 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
                           Show in Experience Pool
                         </p>
                         <p className="text-xs text-gray-500">
-                          Surfaces this deal on the Collab board so any qualifying
+                          Surfaces this deal on Match so any qualifying
                           affiliate can pick it up — not just the one assigned.
                         </p>
                       </div>

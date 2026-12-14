@@ -132,7 +132,7 @@ export function IdeaPartnersPanel({ form, draftId }: { form: any; draftId: strin
     <div className="rounded-xl border bg-white p-4 dark:bg-gray-900" data-testid="idea-partners-panel">
       <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">From your idea</p>
       <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
-        The people you invited and the replies on the Collab board. Invited partners are on your list below. They
+        The people you invited and the replies on Match. Invited partners are on your list below. They
         were sent your invite already, so publishing does not send them another.
       </p>
 
@@ -189,7 +189,7 @@ export function IdeaPartnersPanel({ form, draftId }: { form: any; draftId: strin
 
       {(data?.replies?.length ?? 0) > 0 && (
         <>
-          <p className="mt-4 text-sm font-semibold text-gray-900 dark:text-white">Replies on the Collab board</p>
+          <p className="mt-4 text-sm font-semibold text-gray-900 dark:text-white">Replies on Match</p>
           <ul className="mt-2 space-y-3" data-testid="idea-partners-replies">
             {data!.replies.map((reply) => {
               const listed = reply.entry ? onList(null, reply.entry.id) || partners.some((partner) => partner.partnerUserId && partner.partnerUserId === reply.entry?.partnerUserId) : false;

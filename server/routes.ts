@@ -44,6 +44,7 @@ import { registerPushRoutes } from "./pushRoutes";
 import { BLOCKED_MESSAGE, blockedUserIds, isBlockedEitherWay, registerReportRoutes, withoutBlocked } from "./reportRoutes";
 import { registerSuspensionRoutes } from "./userSuspension";
 import { registerAdminProfileRoutes } from "./adminProfiles";
+import { registerPromoteRoutes } from "./promoteRoutes";
 import { rolesForUser } from "./accountRoles";
 import { ensureDealRoomRow, noticeNewDealRoomMessage, registerDealThreadRoutes } from "./dealThreads";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
@@ -2358,6 +2359,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Reports > Suspend user (Tim, 2 Dec).
   registerSuspensionRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
   registerAdminProfileRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
+  registerPromoteRoutes(app);
 
   app.get('/email-assets/email_logo.png', (_req, res) => {
     const sourceLogoPath = path.resolve(process.cwd(), 'client', 'public', 'assets', 'email_logo.png');

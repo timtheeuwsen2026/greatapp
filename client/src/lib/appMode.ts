@@ -54,6 +54,23 @@ export function modeLabel(mode: AppMode): string {
 }
 
 /**
+ * The name of a role wherever the site shows one (Tim, 14 Dec: the same
+ * words everywhere): the switch's own words without "As ". Participant,
+ * Organiser, Venue, Promoter, Brand, Provider, Admin. Database values stay
+ * as they are ("creator", "venue_provider"…); this is only what people read.
+ */
+export function roleName(role: string | null | undefined): string {
+  const value = String(role ?? "participant") || "participant";
+  const label = MODE_LABEL[value as AppMode];
+  return label ? label.replace(/^As /, "").replace(/^./, (first) => first.toUpperCase()) : "Participant";
+}
+
+/** "Participant, Organiser and Venue": the account's roles in the switch's order. */
+export function roleNames(roles: readonly string[] | null | undefined): string[] {
+  return ["participant", ...switchRoles(roles)].map(roleName);
+}
+
+/**
  * The business roles the switch offers, one each. Admin only shows on its own
  * when the account has no other business role.
  */
@@ -111,8 +128,12 @@ export function tabsForMode(mode: AppMode): readonly ModeTab[] {
 }
 
 /**
- * The mode of a first login: the role the account signed up with when it
- * holds it, else the role on the account, else participant.
+ * The mode of a first login on a device: the role the account signed up
+ * with when it still holds it; else participant for an account whose role
+ * is participant; else the first business role of the switch (organiser
+ * first). The role column alone never picks a business mode: it is
+ * overwritten by flows such as claiming a venue invite, and an organiser
+ * that also runs a space opened "As venue" because of it (Tim, 13 Dec).
  */
 export function firstLoginMode(
   roles: readonly string[] | null | undefined,
@@ -120,31 +141,45 @@ export function firstLoginMode(
   accountRole?: string | null,
 ): AppMode {
   const options = switchRoles(roles);
-  for (const candidate of [signupRole, accountRole]) {
-    if (candidate && (options as string[]).includes(candidate)) return candidate as BusinessRole;
-  }
-  return "participant";
+  if (signupRole === "participant") return "participant";
+  if (signupRole && (options as string[]).includes(signupRole)) return signupRole as BusinessRole;
+  if (!accountRole || accountRole === "participant" || options.length === 0) return "participant";
+  return options[0];
 }
 
+const KNOWN_MODES = Object.keys(MODE_LABEL) as AppMode[];
+
 /**
- * The mode to use: what this device used last, if the account still has
- * that role. "b2b" stored by a build before point 91 means the first
- * business role. Nothing stored: the first-login mode.
+ * The mode to use. Only a tap on the switch changes it (Tim, 14 Dec: "the
+ * switch must never change by itself"):
+ *
+ * - What this device chose last, while the account still has that role.
+ * - While the account is loading (roles null), the stored choice as it is:
+ *   no participant flash, nothing for a page to act on.
+ * - A stored role the account no longer has: the first business role of
+ *   the switch (organiser first), else participant. Never the role column.
+ * - "b2b" stored by a build before point 91: the same first business role.
+ * - Nothing stored: the first-login mode (`fallback`).
  */
 export function resolveAppMode(
   stored: { role?: string | null; tabSet?: string | null },
   roles: readonly string[] | null | undefined,
   fallback: AppMode = "participant",
 ): AppMode {
-  const options = switchRoles(roles);
   const role = stored.role ?? null;
   if (role === "participant") return "participant";
+  if (roles == null) {
+    if (role && (KNOWN_MODES as string[]).includes(role)) return role as AppMode;
+    if (stored.tabSet === "promoter") return "promoter";
+    if (stored.tabSet === "participant") return "participant";
+    return fallback;
+  }
+  const options = switchRoles(roles);
   if (role && (options as string[]).includes(role)) return role as BusinessRole;
-  if (role) return options.length && fallback !== "participant" ? fallback : "participant";
+  if (role) return options[0] ?? "participant";
   if (stored.tabSet === "b2b" || stored.tabSet === "promoter") {
     if (stored.tabSet === "promoter" && options.includes("promoter")) return "promoter";
-    if (options.length) return fallback !== "participant" ? fallback : options[0];
-    return "participant";
+    return options[0] ?? "participant";
   }
   if (stored.tabSet === "participant") return "participant";
   return fallback;
@@ -208,10 +243,21 @@ export function storeAppMode(mode: AppMode): void {
   listeners.forEach((listener) => listener());
 }
 
-/** Tells the native shell which tab bar to show. A no-op in a browser. */
+/** What this page last told the shell, so the same answer is not sent twice. */
+let lastTold: string | null = null;
+
+/**
+ * Tells the native shell which tab bar to show. A no-op in a browser. Each
+ * page load tells it once, and again only when the mode changes: a second
+ * identical setTabBar right after the first could make a shell redraw (or
+ * reload) for nothing.
+ */
 export function tellShellAppMode(mode: AppMode): void {
   if (typeof window === "undefined") return;
   const tabSet = shellTabSet(tabSetFor(mode));
+  const told = `${tabSet}:${mode}`;
+  if (told === lastTold) return;
+  lastTold = told;
   try {
     window.localStorage.setItem(APP_MODE_KEY, tabSet);
   } catch {
@@ -261,15 +307,58 @@ export function useAppModeShellSync(account: AccountForMode, isLoading: boolean,
   const nothingStored = readStored().role === null;
   useEffect(() => {
     if (!rolesKnown) return;
-    // The first login on this device: keep the mode it opened in.
+    // The first login on this device: keep the mode it opened in. Only
+    // then: after that the stored choice changes on a tap, nowhere else.
     if (isAuthenticated && nothingStored) storeAppMode(mode);
     tellShellAppMode(mode);
   }, [mode, rolesKnown, isAuthenticated, nothingStored]);
 }
 
+/**
+ * The mode of an account on this device, outside React (the sign-in
+ * redirect): the stored choice resolved against the account's roles.
+ */
+export function accountAppMode(account: AccountForMode): AppMode {
+  const roles = account?.roles ?? [];
+  return resolveAppMode(readStored(), roles, firstLoginMode(roles, account?.signupRole, account?.role));
+}
+
+/**
+ * Where a fresh sign-in lands: the home of the mode in use, the same place
+ * the switch opens. Never a dashboard picked from the role column, which
+ * sent an organiser whose account row said "venue_provider" to the venue
+ * dashboard (Tim, 13 Dec).
+ */
+export function signInHome(account: AccountForMode): string {
+  return modeHome(accountAppMode(account));
+}
+
+/**
+ * In the app, "/" is the participant Swipe tab. The shell can open there in
+ * a business mode (its start page, or a Home tab it still keys to the old
+ * participant "home" tab at "/"), so the B2B tab bar showed over the Swipe
+ * cards. Returns the mode's home to go to instead, or null to stay.
+ */
+export function appStartRedirect(path: string, mode: AppMode, inApp: boolean): string | null {
+  if (!inApp || path !== "/" || !isBusinessMode(mode)) return null;
+  return modeHome(mode);
+}
+
+/**
+ * Where /user-dashboard goes (Tim, 14 Dec: it said "Access Restricted …
+ * requires creator role"). It opens the home of the mode in use, Plan for a
+ * participant. Only "My Gigs", which the role-application emails link to,
+ * still shows there, for any account. Null: stay.
+ */
+export function userDashboardRedirect(search: string, mode: AppMode): string | null {
+  if (new URLSearchParams(search).get("tab") === "my-gigs") return null;
+  return isBusinessMode(mode) ? modeHome(mode) : "/plan";
+}
+
 /** Test helper: forget the cached choice after changing localStorage. */
 export function resetAppModeCache(): void {
   cached = null;
+  lastTold = null;
 }
 
 /**

@@ -3,38 +3,30 @@ import type { User } from "@shared/schema";
 import { supabase } from "@/lib/supabase";
 import { queryClient } from "@/lib/queryClient";
 import { setAccessToken } from "@/lib/authToken";
+import { signInHome } from "@/lib/appMode";
 
-// ─── Role-based dashboard routes ─────────────────────────────────────────────
-const ROLE_DASHBOARD: Record<string, string> = {
-  admin:            "/admin",
-  creator:          "/creator-dashboard",
-  venue_provider:   "/venue-dashboard",
-  service_provider: "/service-provider-dashboard",
-  promoter:         "/promoter",
-  participant:      "/",
-};
-
-function redirectToDashboard(user: User) {
-  const role = user.role ?? "participant";
-  const target = ROLE_DASHBOARD[role] ?? "/";
+// ─── Where a fresh sign-in lands ──────────────────────────────────────────────
+// The home of the mode in use on this device (signInHome), the same place the
+// role switch in the profile menu opens. It used to be a dashboard picked from
+// the account's role column, and it ran on "/" too: Supabase fires SIGNED_IN
+// on session restores, so every app start on the Swipe tab bounced an
+// organiser whose row said "venue_provider" to the venue dashboard, as if the
+// app had switched to venue by itself (Tim, 13 Dec). Now only the sign-in
+// pages redirect, and only to the mode that is in use.
+function redirectAfterSignIn(user: User) {
   const current = window.location.pathname;
+  if (current !== "/login" && current !== "/signup") return;
 
   // If the user was sent to login from somewhere specific (e.g. a booking flow),
-  // return them there instead of their dashboard. Only allow internal paths to
-  // avoid open-redirects (must start with a single "/").
+  // return them there instead. Only allow internal paths to avoid open-redirects
+  // (must start with a single "/").
   const returnTo = new URLSearchParams(window.location.search).get("returnTo");
   if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
     window.location.replace(returnTo);
     return;
   }
 
-  // Only redirect when coming from an auth/landing page AND the target is different.
-  // Without the `current !== target` guard a participant on "/" would reload indefinitely
-  // because Supabase fires SIGNED_IN on every session restore, not just on fresh logins.
-  const authPages = ["/login", "/signup", "/"];
-  if (authPages.includes(current) && current !== target) {
-    window.location.replace(target);
-  }
+  window.location.replace(signInHome(user as any));
 }
 
 // ─── Module-level token store ────────────────────────────────────────────────
@@ -149,9 +141,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (event === "USER_UPDATED" || (previousUserId && nextUserId && previousUserId !== nextUserId)) {
             queryClient.invalidateQueries();
           }
-          // Redirect to the role's home dashboard on fresh sign-in
+          // A fresh sign-in on the sign-in page: on to the mode's home.
           if (event === "SIGNED_IN" && dbUser) {
-            redirectToDashboard(dbUser);
+            redirectAfterSignIn(dbUser);
           }
         }
         // TOKEN_REFRESHED: token already updated above — don't refetch or invalidate

@@ -967,10 +967,10 @@ function CreatorDashboardContent() {
                 <Users className="w-8 h-8 text-primary" />
               </div>
               <h1 className="text-3xl font-bold text-gray-900 mb-4">
-                Complete Your Creator Profile
+                Complete Your Organiser Profile
               </h1>
               <p className="text-lg text-gray-600 mb-8">
-                To access your creator dashboard, you need to complete your creator profile setup first.
+                To open your organiser dashboard, complete your organiser profile first.
               </p>
               <div className="flex flex-col sm:flex-row gap-4 justify-center">
                 <Button 
@@ -978,7 +978,7 @@ function CreatorDashboardContent() {
                   onClick={() => setLocation('/creator/profile-setup')}
                   data-testid="button-complete-creator-profile"
                 >
-                  Complete Creator Profile
+                  Complete Organiser Profile
                 </Button>
                 <Button 
                   variant="outline" 

@@ -4,10 +4,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Navigation from "@/components/navigation";
-import DashboardGuard from "@/components/DashboardGuard";
 import { useAuth } from "@/hooks/useAuth";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, Redirect } from "wouter";
+import { useEffect } from "react";
+import { useAppMode, userDashboardRedirect } from "@/lib/appMode";
 import { Briefcase, Calendar, MapPin, Users, Star, Loader2 } from "lucide-react";
 
 const ACTIVE_STATUSES = new Set([
@@ -405,10 +406,28 @@ function UserDashboardContent() {
   );
 }
 
+// Not a dashboard of its own any more (Tim, 14 Dec): see userDashboardRedirect.
 export default function UserDashboard() {
-  return (
-    <DashboardGuard requiredRole="participant">
-      <UserDashboardContent />
-    </DashboardGuard>
-  );
+  const { user, isLoading, isAuthenticated } = useAuth();
+  const roles: string[] | null = isLoading ? null : isAuthenticated ? ((user as any)?.roles ?? []) : [];
+  const { mode } = useAppMode(roles, user as any);
+  const search = typeof window === "undefined" ? "" : window.location.search;
+  const target = userDashboardRedirect(search, mode);
+
+  useEffect(() => {
+    if (target || isLoading || isAuthenticated) return;
+    const returnTo = window.location.pathname + window.location.search;
+    window.location.href = `/login?returnTo=${encodeURIComponent(returnTo)}`;
+  }, [target, isLoading, isAuthenticated]);
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+  if (target) return <Redirect to={target} replace />;
+  if (!isAuthenticated) return null;
+  return <UserDashboardContent />;
 }

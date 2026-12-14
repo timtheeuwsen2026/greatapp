@@ -30,7 +30,7 @@ const routeMap: Record<string, BreadcrumbItem[]> = {
     { label: "Dashboard", current: true }
   ],
   "/journey-builder": [
-    { label: "Creator Dashboard", href: "/creator-dashboard" },
+    { label: "Organiser Dashboard", href: "/creator-dashboard" },
     { label: "Journey Builder", current: true }
   ],
   
@@ -45,7 +45,7 @@ const routeMap: Record<string, BreadcrumbItem[]> = {
   
   // Service Provider Flow
   "/service-provider-dashboard": [
-    { label: "Service Provider Dashboard", current: true }
+    { label: "Provider Dashboard", current: true }
   ],
   
   // Experience Flow

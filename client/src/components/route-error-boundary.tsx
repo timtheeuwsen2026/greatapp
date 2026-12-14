@@ -36,7 +36,7 @@ export class RouteErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
-      const { fallbackRoute = "/creator-dashboard", fallbackText = "Creator Dashboard" } = this.props;
+      const { fallbackRoute = "/creator-dashboard", fallbackText = "Organiser Dashboard" } = this.props;
 
       return (
         <div className="min-h-screen bg-gradient-to-br from-red-50 to-orange-50 dark:from-gray-900 dark:to-red-900 flex items-center justify-center p-4">

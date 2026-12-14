@@ -1,6 +1,7 @@
 import { useAuth } from './useAuth';
 import { useEffect } from 'react';
 import { useToast } from '@/hooks/use-toast';
+import { roleName } from '@/lib/appMode';
 
 export type UserRole = 'participant' | 'creator' | 'venue_provider' | 'service_provider' | 'admin' | 'promoter';
 
@@ -61,7 +62,7 @@ export function useRoleAuth(requiredRole: UserRole | 'any') {
     if (!isLoading && isAuthenticated && !hasRequiredRole) {
       toast({
         title: "Access Denied",
-        description: `This page requires ${requiredRole.replace('_', ' ')} access.`,
+        description: `This page is for the ${roleName(requiredRole)} role.`,
         variant: "destructive",
       });
     }

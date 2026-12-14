@@ -60,9 +60,11 @@ export default function Navigation() {
 
   // One menu for everyone (board U2b): the avatar dropdown and the phone menu
   // render the same list, so they never drift apart again.
-  // The menu follows the mode: in "As venue" the dashboard is the venue's.
+  // The menu follows the mode: in "As venue" the dashboard is the venue's,
+  // and the word under the name is the role in use (Tim, 14 Dec: the menu
+  // said "Organiser" while My Account said "Participant").
   const profileMenu = buildProfileMenu({
-    role: businessMode && mode !== "admin" ? mode : user?.role,
+    role: mode,
     isAdmin: isAdminUser(user),
     hasPartnerHome: !!partnerAccess?.hasAccess,
     partnerPending: partnerAccess?.pendingCount,

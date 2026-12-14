@@ -8,6 +8,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { eventCategoryLabel } from "@shared/eventCategories";
 import { describeDateOption, describeDateOptionsShort, type IdeaDateOption } from "@shared/ideaDates";
 import { toneOf } from "./eventBits";
+import { CoverImage } from "@/components/CoverImage";
 import { STARTER_LABEL } from "@shared/starterIdeas";
 
 /**
@@ -75,11 +76,14 @@ export function IdeaCardFace({
   const activityLine = builtLine && builtLine !== label && builtLine !== idea.title ? builtLine : null;
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-3xl border-2 border-dashed border-primary/40 bg-white dark:bg-gray-900" data-testid="idea-card">
-      {photoSlot ?? (idea.photoUrl ? (
-        <img src={idea.photoUrl} alt="" className={`${compact ? "h-36" : "h-48"} w-full object-cover`} draggable={false} />
-      ) : (
-        <div className={`${compact ? "h-24" : "h-32"} w-full ${tone.soft}`} aria-hidden="true" />
-      ))}
+      {photoSlot ?? (
+        <CoverImage
+          src={idea.photoUrl}
+          className={`${compact ? "h-36" : "h-48"} w-full object-cover`}
+          draggable={false}
+          fallback={<div className={`${compact ? "h-24" : "h-32"} w-full ${tone.soft}`} aria-hidden="true" data-testid="idea-card-photo-placeholder" />}
+        />
+      )}
       <div className="flex flex-1 flex-col p-5">
         <div className="flex items-center gap-2">
           <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary">Idea</span>

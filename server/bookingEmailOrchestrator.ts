@@ -15,7 +15,7 @@ async function settleNotificationTasks(tasks: Array<{ label: string; task: Promi
 
 function formatCurrency(amount: string | number | null | undefined, currency?: string | null): string {
   const value = Number(amount || 0);
-  const code = String(currency || "USD").toUpperCase();
+  const code = String(currency || "EUR").toUpperCase();
   return `${code} ${Number.isFinite(value) ? value.toFixed(2) : "0.00"}`;
 }
 

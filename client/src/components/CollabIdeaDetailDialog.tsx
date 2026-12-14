@@ -21,6 +21,7 @@ import {
 import {
   Calendar, Loader2, MapPin, Pencil, Trash2, Users, Handshake, ArrowRight,
 } from "lucide-react";
+import { CoverImage } from "@/components/CoverImage";
 
 /**
  * One Collab Idea, opened from its card.
@@ -161,18 +162,16 @@ export default function CollabIdeaDetailDialog({
             </p>
           ) : (
             <div className="space-y-5" data-testid="collab-idea-detail">
-              {idea.photoUrl ? (
-                <img
-                  src={idea.photoUrl}
-                  alt=""
-                  className="h-44 w-full rounded-xl object-cover"
-                />
-              ) : (
-                /* Neutral tile, never a stock photo — see the post modal. */
-                <div className="flex h-24 w-full items-center justify-center rounded-xl bg-indigo-50 dark:bg-indigo-950/40">
-                  <Handshake className="h-8 w-8 text-indigo-400" />
-                </div>
-              )}
+              <CoverImage
+                src={idea.photoUrl}
+                className="h-44 w-full rounded-xl object-cover"
+                fallback={
+                  /* Neutral tile, never a stock photo — see the post modal. */
+                  <div className="flex h-24 w-full items-center justify-center rounded-xl bg-indigo-50 dark:bg-indigo-950/40">
+                    <Handshake className="h-8 w-8 text-indigo-400" />
+                  </div>
+                }
+              />
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-600 dark:text-gray-300">
                 {(idea.city || idea.region) && (

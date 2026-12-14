@@ -77,6 +77,8 @@ import {
   FormDescription,
 } from "@/components/ui/form";
 import { SharedPhotoUpload, PhotoPreview } from "@/components/SharedPhotoUpload";
+import { isSafeImageUrl, safeImageUrl } from "@shared/imageUrl";
+import { isPaidTicketWithoutPrice, paidTicketPriceProblems, PAID_TICKET_PRICE_MESSAGE } from "@shared/paidTicketPrice";
 import { getAccessToken } from "@/lib/authToken";
 import { experienceToBuilderFields, fetchJsonOrNull } from "@/lib/experienceEditing";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -528,6 +530,7 @@ type EventBuilderData = z.infer<typeof eventBuilderSchema>;
 // create it, and a bare 3 or 4 in that check would be a puzzle later.
 const DATES_STEP_ID = 3;
 const VENUE_STEP_ID = 4;
+const PRICING_STEP_ID = 10;
 const PARTNERS_STEP_ID = 8;
 
 /**
@@ -1512,6 +1515,25 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
     }
   };
 
+  /**
+   * False, with the message shown on the ticket and in a toast, when a Paid
+   * ticket has no price above 0. True when every ticket is fine.
+   */
+  const holdForUnpricedPaidTicket = (): boolean => {
+    const problems = paidTicketPriceProblems(form.getValues('ticketSkus'));
+    if (problems.length === 0) {
+      form.clearErrors('ticketSkus');
+      return true;
+    }
+    form.setError('ticketSkus', { type: 'manual', message: PAID_TICKET_PRICE_MESSAGE });
+    toast({
+      title: "Set a price for your paid ticket",
+      description: problems.join(". "),
+      variant: "destructive",
+    });
+    return false;
+  };
+
   const nextStep = async () => {
     // A venue that is already booked on these dates cannot host this event.
     // Refuse to carry the creator deeper into a plan that cannot happen —
@@ -1524,6 +1546,10 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
       });
       return;
     }
+
+    // A Paid ticket at 0 is refused at this step's Next (Tim, 14 Dec). The
+    // draft is still saved by Save Draft: only moving on is held back.
+    if (currentStep === PRICING_STEP_ID && !holdForUnpricedPaidTicket()) return;
 
     // Find current position in activeSteps and move to next
     const currentIdx = activeSteps.findIndex(s => s.id === currentStep);
@@ -1829,35 +1855,18 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
     if (!isDemoEvent) {
       if (!data.coverImageUrl || data.coverImageUrl.trim() === '') {
         errors.push("Cover photo is required and must be uploaded");
-      } else {
-        // Validate URL format and protocol
-        try {
-          const url = new URL(data.coverImageUrl);
-          const allowedProtocols = ['https:', 'http:', 'blob:', 'data:'];
-          if (!allowedProtocols.includes(url.protocol)) {
-            errors.push("Cover photo must use a valid protocol (https, http, blob, or data)");
-          }
-        } catch {
-          errors.push("Cover photo must be a valid URL");
-        }
+      } else if (!isSafeImageUrl(data.coverImageUrl)) {
+        // The same rule as the server: a full http(s) address of an uploaded picture.
+        errors.push("Cover photo must be an uploaded image. Please upload it again");
       }
     }
     
     // Gallery validation - ensure valid URLs with protocol allowlist
     // Skip for demo events
     if (!isDemoEvent && data.gallery && data.gallery.length > 0) {
-      const allowedProtocols = ['https:', 'http:', 'blob:', 'data:'];
-      const invalidGalleryUrls = data.gallery.filter((url: string) => {
-        if (!url || url.trim() === '') return true;
-        try {
-          const urlObj = new URL(url);
-          return !allowedProtocols.includes(urlObj.protocol);
-        } catch {
-          return true;
-        }
-      });
+      const invalidGalleryUrls = data.gallery.filter((url: string) => !isSafeImageUrl(url));
       if (invalidGalleryUrls.length > 0) {
-        errors.push("All gallery images must be valid URLs with supported protocols");
+        errors.push("All gallery images must be uploaded images. Please remove and upload them again");
       }
     }
     
@@ -1969,6 +1978,8 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
     if (!hasTicketPricing && !hasBasePricing) {
       errors.push("Please set a ticket price, including 0 for free RSVP events");
     }
+    // A Paid ticket needs a price above 0 (Tim, 14 Dec); Free and PWYW may be 0.
+    errors.push(...paidTicketPriceProblems(ticketSkus));
 
     // 66.33: Commission per Ticket is always offered on Partners, before the
     // price is set. At publish a ticket has to have a price, or the partner
@@ -2170,6 +2181,12 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
         variant: "destructive",
       });
       setCurrentStep(VENUE_STEP_ID);
+      return;
+    }
+
+    // Publishing, or saving a live event, with a Paid ticket at 0 (Tim, 14 Dec).
+    if (!holdForUnpricedPaidTicket()) {
+      setCurrentStep(PRICING_STEP_ID);
       return;
     }
 
@@ -2719,8 +2736,10 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
             </div>
           )}
 
-          {/* Navigation */}
-          <div className="flex justify-between items-center mt-8">
+          {/* Navigation. On a phone the buttons stack full width, the main
+              one first and Previous last, so "Submit for Review" never runs
+              off the right edge (Tim, 14 Dec). */}
+          <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between" data-testid="builder-footer">
             <Button
               type="button"
               variant="outline"
@@ -2732,10 +2751,10 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
               Previous
             </Button>
 
-            <div className="flex flex-col items-end gap-2">
+            <div className="flex min-w-0 flex-col items-stretch gap-2 sm:items-end">
               {/* Inline Error Messages */}
               {(saveError || publishError) && (
-                <div className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg p-3 max-w-md">
+                <div className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg p-3 max-w-md break-words">
                   <div className="flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 mt-0.5 flex-shrink-0" />
                     <div>
@@ -2752,7 +2771,7 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
                 </div>
               )}
 
-              <div className="flex items-center gap-4">
+              <div className="flex flex-col-reverse items-stretch gap-2 sm:flex-row sm:items-center sm:gap-4 [&>button]:h-auto [&>button]:min-h-10 [&>button]:whitespace-normal">
                 {editingExperienceId ? (
                   // A live event has no draft behind it. The save is available
                   // from every step so a one-field fix does not mean walking
@@ -3112,9 +3131,11 @@ function MediaStep({ form, isSaving, setIsSaving, autoSaveMutation }: { form: an
   const coverImageUrl = form.watch('coverImageUrl');
   const gallery = form.watch('gallery') || [];
 
-  const handleCoverImageUpload = (url: string) => {
-    // Accept all valid URLs including blob URLs for immediate preview
-    if (url && (url.startsWith('https://') || url.startsWith('http://') || url.startsWith('blob:') || url.startsWith('data:'))) {
+  const handleCoverImageUpload = (rawUrl: string) => {
+    // Only a full http(s) picture address is kept (Tim, 14 Dec): a site path
+    // or a blob: that only lives in this tab must never become the cover.
+    const url = safeImageUrl(rawUrl);
+    if (url) {
       form.setValue('coverImageUrl', url, { shouldDirty: true });
       
       // Only trigger auto-save for permanent URLs (https), not temporary blob URLs
@@ -3129,9 +3150,9 @@ function MediaStep({ form, isSaving, setIsSaving, autoSaveMutation }: { form: an
     }
   };
 
-  const handleGalleryImageUpload = (url: string) => {
-    // Accept all valid URLs including blob URLs for immediate preview
-    if (url && (url.startsWith('https://') || url.startsWith('http://') || url.startsWith('blob:') || url.startsWith('data:'))) {
+  const handleGalleryImageUpload = (rawUrl: string) => {
+    const url = safeImageUrl(rawUrl);
+    if (url) {
       const currentGallery = form.getValues('gallery') || [];
       const updatedGallery = [...currentGallery, url];
       form.setValue('gallery', updatedGallery, { shouldDirty: true });
@@ -5926,14 +5947,16 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
               </p>
               <ul className="mt-2 space-y-1.5" data-testid="split-deal-preview">
                 {partners.map((partner) => (
-                  <li key={partner.id} className="flex items-start justify-between gap-3 text-sm">
-                    <span className="text-gray-700 dark:text-gray-200">
+                  // On a phone the terms go under the name and wrap, instead
+                  // of being cut off on the right (Tim, 14 Dec).
+                  <li key={partner.id} className="flex flex-col gap-0.5 text-sm sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                    <span className="min-w-0 break-words text-gray-700 dark:text-gray-200">
                       <strong>{partner.name}</strong>{' '}
                       <span className="text-gray-500">
                         ({partnerTypeLabel(partner.partnerType)})
                       </span>
                     </span>
-                    <span className="shrink-0 text-right text-xs text-gray-600 dark:text-gray-300">
+                    <span className="min-w-0 break-words text-xs text-gray-600 dark:text-gray-300 sm:max-w-[60%] sm:text-right">
                       {partnerTermSummary(partner, currencySymbol)}
                       {/* Which side of the waterfall this partner settles on.
                           A barter partner reading a percentage row would expect
@@ -6228,6 +6251,14 @@ export function PricingStep({ form, manualDealUnlocked = false, experienceId, go
 }) {
   // Watch form values for reactivity
   const currency = form.watch('currency');
+  // "A paid ticket needs a price above 0" (Tim, 14 Dec): said under a ticket
+  // once its price was left, and under every such ticket once Next refused.
+  const [leftPriceFields, setLeftPriceFields] = useState<Record<string, boolean>>({});
+  const [paidPriceRefused, setPaidPriceRefused] = useState(false);
+  const ticketSkusError = form.formState?.errors?.ticketSkus;
+  useEffect(() => {
+    if (ticketSkusError?.type === 'manual') setPaidPriceRefused(true);
+  }, [ticketSkusError]);
   const rooms = form.watch('rooms') || [];
   const eventNightCount = countNightsBetween(form.watch('startDate'), form.watch('endDate'));
   const pricePerPerson = form.watch('pricePerPerson') || 0;
@@ -7193,10 +7224,23 @@ export function PricingStep({ form, manualDealUnlocked = false, experienceId, go
                                 prefix={currencySymbol}
                                 value={sku.pricePerPerson || ''}
                                 onValueChange={(amount) => updateTicketSku(sku.id, 'pricePerPerson', amount ?? 0)}
+                                onBlur={() => setLeftPriceFields((left) => ({ ...left, [sku.id]: true }))}
                                 placeholder="0.00"
                                 disabled={!currency}
+                                aria-invalid={isPaidTicketWithoutPrice(sku) && (paidPriceRefused || !!leftPriceFields[sku.id])}
+                                aria-describedby={`sku-price-error-${sku.id}`}
                                 data-testid={`input-ticket-price-${index}`}
                               />
+                              {isPaidTicketWithoutPrice(sku) && (paidPriceRefused || leftPriceFields[sku.id]) && (
+                                <p
+                                  id={`sku-price-error-${sku.id}`}
+                                  role="alert"
+                                  className="mt-1.5 text-sm text-red-600 dark:text-red-400"
+                                  data-testid={`error-ticket-price-${index}`}
+                                >
+                                  {PAID_TICKET_PRICE_MESSAGE}
+                                </p>
+                              )}
                             </div>
                           )}
 
@@ -7234,12 +7278,12 @@ export function PricingStep({ form, manualDealUnlocked = false, experienceId, go
                           </div>
                         </div>
 
-                        {/* Free RSVP: price locked at $0 */}
+                        {/* Free RSVP: price locked at 0 */}
                         {sku.pricingMode === 'free_rsvp' && (
                           <div className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-gray-900 rounded-md">
                             <span className="text-sm text-gray-500">Price locked at</span>
                             <span className="font-semibold">
-                              {currency ? CURRENCY_CONFIG[String(currency).toLowerCase() as keyof typeof CURRENCY_CONFIG]?.symbol : '$'}0.00
+                              {currency ? CURRENCY_CONFIG[String(currency).toLowerCase() as keyof typeof CURRENCY_CONFIG]?.symbol : '€'}0.00
                             </span>
                             <span className="text-xs text-gray-400">(free admission)</span>
                           </div>
@@ -7252,7 +7296,7 @@ export function PricingStep({ form, manualDealUnlocked = false, experienceId, go
                               <Label htmlFor={`sku-minprice-${sku.id}`}>Minimum Price</Label>
                               <div className="flex gap-2">
                                 <span className="px-3 py-2 bg-gray-100 dark:bg-gray-700 border rounded-md text-sm">
-                                  {currency ? CURRENCY_CONFIG[String(currency).toLowerCase() as keyof typeof CURRENCY_CONFIG]?.symbol : '$'}
+                                  {currency ? CURRENCY_CONFIG[String(currency).toLowerCase() as keyof typeof CURRENCY_CONFIG]?.symbol : '€'}
                                 </span>
                                 <MoneyInput
                                   id={`sku-minprice-${sku.id}`}
@@ -7270,7 +7314,7 @@ export function PricingStep({ form, manualDealUnlocked = false, experienceId, go
                               <Label htmlFor={`sku-suggested-${sku.id}`}>Suggested Price</Label>
                               <div className="flex gap-2">
                                 <span className="px-3 py-2 bg-gray-100 dark:bg-gray-700 border rounded-md text-sm">
-                                  {currency ? CURRENCY_CONFIG[String(currency).toLowerCase() as keyof typeof CURRENCY_CONFIG]?.symbol : '$'}
+                                  {currency ? CURRENCY_CONFIG[String(currency).toLowerCase() as keyof typeof CURRENCY_CONFIG]?.symbol : '€'}
                                 </span>
                                 <MoneyInput
                                   id={`sku-suggested-${sku.id}`}
@@ -7627,7 +7671,7 @@ export function PricingStep({ form, manualDealUnlocked = false, experienceId, go
                             <Label htmlFor={`sku-deposit-${sku.id}`}>Deposit Per Person</Label>
                             <div className="flex gap-2">
                               <span className="px-3 py-2 bg-gray-100 dark:bg-gray-700 border rounded-md text-sm">
-                                {currency ? CURRENCY_CONFIG[String(currency).toLowerCase() as keyof typeof CURRENCY_CONFIG]?.symbol : '$'}
+                                {currency ? CURRENCY_CONFIG[String(currency).toLowerCase() as keyof typeof CURRENCY_CONFIG]?.symbol : '€'}
                               </span>
                               <MoneyInput
                                 id={`sku-deposit-${sku.id}`}
@@ -8341,7 +8385,8 @@ export function PricingStep({ form, manualDealUnlocked = false, experienceId, go
               
               {requireMinimumParticipants && (
                 <div className="space-y-4 ml-4 border-l-2 border-gray-200 pl-4">
-                  <div className="grid grid-cols-2 gap-4">
+                  {/* One column on a phone: side by side the deadline read "7 days b". */}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <Label htmlFor="minimum-participants">Minimum Participants</Label>
                       <Input
@@ -8541,7 +8586,7 @@ export function PricingStep({ form, manualDealUnlocked = false, experienceId, go
                       <div className="grid grid-cols-3 gap-4">
                         <div>
                           <Label htmlFor={`discount-value-${discount.id}`}>
-                            Value {discount.type === 'percentage' ? '(%)' : `(${currency ? CURRENCY_CONFIG[String(currency).toLowerCase() as keyof typeof CURRENCY_CONFIG]?.symbol : '$'})`}
+                            Value {discount.type === 'percentage' ? '(%)' : `(${currency ? CURRENCY_CONFIG[String(currency).toLowerCase() as keyof typeof CURRENCY_CONFIG]?.symbol : '€'})`}
                           </Label>
                           <MoneyInput
                             id={`discount-value-${discount.id}`}

@@ -23,6 +23,7 @@ import DayPickerField from "@/components/CreateFlow/DayPickerField";
 import { CollabDirectInvite } from "@/components/PostCollabIdeaModal";
 import { SharedPhotoUpload, PhotoPreview } from "@/components/SharedPhotoUpload";
 import { COLLAB_DEAL_PREFERENCES, REVENUE_SPLIT_CAVEAT } from "@shared/collabIdeaOptions";
+import { safeImageUrl } from "@shared/imageUrl";
 import {
   EMPTY_IDEA,
   IDEA_INTERESTS,
@@ -158,14 +159,6 @@ function FieldError({ message, testId }: { message?: string; testId: string }) {
   );
 }
 
-/** Upload results can be site-relative; the draft only takes a full URL. */
-function absoluteUrl(url: string): string {
-  try {
-    return new URL(url, window.location.origin).href;
-  } catch {
-    return url;
-  }
-}
 
 export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?: string | null } = {}) {
   const [, navigate] = useLocation();
@@ -1381,7 +1374,13 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                       </div>
                     ) : (
                       <SharedPhotoUpload
-                        onUploadComplete={(url) => patch({ photoUrl: absoluteUrl(url) })}
+                        // Only a full http(s) picture address. A site-relative
+                        // path used to be made absolute here, and a page is
+                        // not a picture (Tim, 14 Dec).
+                        onUploadComplete={(url) => {
+                          const photo = safeImageUrl(url);
+                          if (photo) patch({ photoUrl: photo });
+                        }}
                         maxFileSize={10 * 1024 * 1024}
                         multiple={false}
                         className="rounded-none border-0"

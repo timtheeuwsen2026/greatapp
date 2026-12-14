@@ -29,6 +29,7 @@ import {
   sanitiseDateOptions,
   type IdeaDateOption,
 } from "./ideaDates";
+import { safeImageUrl } from "./imageUrl";
 
 /**
  * When? (Tim, 30 Nov; board L1b): Exact date | Several options | Period.
@@ -908,7 +909,7 @@ export function buildCollabIdeaPayload(input: IdeaInput, draftId: string | null,
     groupSizeMax: concept.groupSizeMax,
     estimatedStart: dayInstant(start),
     estimatedEnd: dayInstant(end),
-    photoUrl: input.photoUrl.trim() || null,
+    photoUrl: safeImageUrl(input.photoUrl),
     listed: onBoard.length > 0,
     ...(options.openToPeople !== undefined ? { openToPeople: options.openToPeople } : {}),
     dateOptions,
@@ -968,7 +969,7 @@ export function ideaInputFromDraft(draft: Record<string, any> | null | undefined
     needs: concept.needs ?? null,
     slots: concept.slots ?? {},
     note: concept.note ?? "",
-    photoUrl: String(draft.coverImageUrl ?? ""),
+    photoUrl: safeImageUrl(draft.coverImageUrl) ?? "",
     collabIdeaId: concept.collabIdeaId ?? null,
     sentAt: concept.sentAt ?? null,
     handoff: concept.handoff ?? null,
@@ -1084,7 +1085,7 @@ export function buildIdeaDraftFields(input: IdeaInput) {
     ...(minimum ?? {}),
     // The review screen's optional photo is the event's cover. Only a full URL:
     // the draft schema refuses anything else, and one bad field fails the whole save.
-    coverImageUrl: /^https?:\/\//i.test(input.photoUrl ?? "") ? input.photoUrl.trim() : "",
+    coverImageUrl: safeImageUrl(input.photoUrl) ?? "",
     concept: buildConcept(input),
   };
 }

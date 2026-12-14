@@ -5,6 +5,8 @@ import { useToast } from "@/hooks/use-toast";
 import { Upload, X, Image as ImageIcon, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getAccessToken } from "@/lib/authToken";
+import { CoverImage } from "@/components/CoverImage";
+import { isSafeImageUrl } from "@shared/imageUrl";
 
 interface SharedPhotoUploadProps {
   onUploadComplete: (url: string) => void;
@@ -283,6 +285,12 @@ export function SharedPhotoUpload({
         if (xhr.status === 200) {
           try {
             const response = JSON.parse(xhr.responseText);
+            // Only a full http(s) picture address is ever handed on: never a
+            // site path, which a card would load as a page (Tim, 14 Dec).
+            if (!isSafeImageUrl(response?.url)) {
+              reject(new Error("The upload did not return a picture. Please try again."));
+              return;
+            }
             
             // Clean up blob URL since we now have the server URL
             if (blobUrl && blobUrlsRef.current.has(blobUrl)) {
@@ -290,7 +298,7 @@ export function SharedPhotoUpload({
               blobUrlsRef.current.delete(blobUrl);
             }
             
-            onUploadComplete(response.url);
+            onUploadComplete(response.url.trim());
             toast({
               title: "Upload successful",
               description: "Your image has been uploaded successfully.",
@@ -538,16 +546,26 @@ export function PhotoPreview({ src, alt, onRemove, className, size = 'md' }: Pho
 
   return (
     <div className={cn("relative group", sizeClasses[size], className)}>
-      <img 
-        src={src} 
-        alt={alt} 
+      {/* A picture that does not load shows the neutral placeholder, never a broken image. */}
+      <CoverImage
+        src={src}
+        alt={alt}
         className="w-full h-full object-cover rounded-lg border-2 border-gray-200 dark:border-gray-600"
+        fallback={
+          <div
+            className="flex w-full h-full items-center justify-center rounded-lg border-2 border-gray-200 bg-gray-100 dark:border-gray-600 dark:bg-gray-800"
+            data-testid="photo-preview-placeholder"
+          >
+            <ImageIcon className="w-8 h-8 text-gray-400" aria-hidden="true" />
+          </div>
+        }
       />
       <Button
         type="button"
         variant="destructive"
         size="sm"
-        className="absolute -top-2 -right-2 opacity-0 group-hover:opacity-100 transition-opacity p-1 h-6 w-6 rounded-full"
+        className="absolute -top-2 -right-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity p-1 h-6 w-6 rounded-full"
+        aria-label="Remove photo"
         onClick={onRemove}
         data-testid="button-remove-image"
       >

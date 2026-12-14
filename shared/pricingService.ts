@@ -292,7 +292,7 @@ export function applyDiscounts(
 /**
  * 4. formatPriceByCurrency - Format prices consistently by currency
  * @param amount Price amount to format
- * @param currency Currency code (default: 'usd')
+ * @param currency Currency code (default: 'eur')
  * @returns Formatted price string with currency symbol
  */
 export function formatPriceByCurrency(
@@ -441,15 +441,15 @@ function formatDiscountDescription(discount: Discount): string {
 /**
  * Validate and normalize currency code
  * @param currency Currency string to validate
- * @returns Valid currency code or 'usd' as fallback
+ * @returns Valid currency code or 'eur' as fallback (the platform sells in euro, Tim 14 Dec)
  */
 export function normalizeCurrency(currency?: string): SupportedCurrency {
   if (!currency || typeof currency !== 'string') {
-    return 'usd';
+    return 'eur';
   }
 
   const normalized = currency.toLowerCase() as SupportedCurrency;
-  return CURRENCY_CONFIG[normalized] ? normalized : 'usd';
+  return CURRENCY_CONFIG[normalized] ? normalized : 'eur';
 }
 
 /**

@@ -141,6 +141,7 @@ import { sumBookingTicketQuantity } from "@shared/ticketDeduction";
 import { availableBookingQuantity, BookingCapacityError, withTicketCapacity } from "@shared/ticketAvailability";
 import { getVenueDealTermsKey, normalizeVenueDealModel } from "@shared/venueDealModels";
 import { placeAfterVenueAccepted } from "@shared/venueDealCard";
+import { withSafeImageFields } from "@shared/imageUrl";
 
 /**
  * Drops the untracked-deal unlock from any ordinary write.
@@ -721,7 +722,7 @@ export class DatabaseStorage implements IStorage {
 
   async createExperience(experienceData: InsertExperience): Promise<Experience> {
     const city = await this.eventCity(experienceData);
-    const normalizedExperience = withTicketCapacity(withoutEventFeeOverrides(withoutManualDealUnlock(withoutSingleDayDeposits({ ...experienceData, city } as InsertExperience))));
+    const normalizedExperience = withTicketCapacity(withoutEventFeeOverrides(withoutManualDealUnlock(withoutSingleDayDeposits(withSafeImageFields({ ...experienceData, city } as InsertExperience)))));
     const [experience] = await db.insert(experiences).values([normalizedExperience]).returning();
     this.syncDirectPromotionDeals(experience.id).catch((err) =>
       console.error("Error syncing direct promotion deals:", err),
@@ -951,7 +952,7 @@ export class DatabaseStorage implements IStorage {
         ? { city: await this.eventCity({ ...current, ...updates } as any) }
         : {};
     const updateData = {
-      ...withoutEventFeeOverrides(withoutManualDealUnlock(normalizedUpdates)),
+      ...withoutEventFeeOverrides(withoutManualDealUnlock(withSafeImageFields(normalizedUpdates))),
       ...cityUpdate,
       ...(current ? { maxParticipants: withTicketCapacity({ ...current, ...normalizedUpdates }).maxParticipants } : {}),
       updatedAt: new Date(),
@@ -3753,7 +3754,8 @@ export class DatabaseStorage implements IStorage {
   async createExperienceDraft(draft: InsertExperienceDraft): Promise<ExperienceDraft> {
     const [created] = await db
       .insert(experienceDrafts)
-      .values(withSanitisedConcept(withoutManualDealUnlock(draft)))
+      // A new event or idea is in euros unless it says otherwise (Tim, 14 Dec).
+      .values(withSanitisedConcept(withoutManualDealUnlock(withSafeImageFields({ ...draft, currency: draft.currency || "eur" }))))
       .returning();
     return created;
   }
@@ -3790,7 +3792,7 @@ export class DatabaseStorage implements IStorage {
     const [updated] = await db
       .update(experienceDrafts)
       .set({
-        ...withSanitisedConcept(withoutManualDealUnlock(updates)),
+        ...withSanitisedConcept(withoutManualDealUnlock(withSafeImageFields(updates))),
         updatedAt: new Date(),
       })
       .where(and(

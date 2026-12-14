@@ -15,7 +15,7 @@ import { RoleShell, type ShellMenuItem } from "./RoleShell";
 
 export const VENUE_DASHBOARD_PATH = "/venue-dashboard";
 
-/** The venue's tabs under Collab board, in the order the row shows them (point 91). */
+/** The venue's tabs under Match (formerly Collab board), in the order the row shows them (point 91). */
 export const VENUE_COLLAB_TABS = ["my-postings", "open-events", "flash-deals"];
 /** @deprecated The Deals filters became the Collab board row (point 91). */
 export const VENUE_DEALS_FILTERS = VENUE_COLLAB_TABS;
@@ -62,9 +62,9 @@ const tabMatch = (...tabs: string[]) => [{ path: VENUE_DASHBOARD_PATH, tabs }];
 
 /**
  * The venue's menu (Tim, 29 Nov and point 91, board D3): Overview, My venues,
- * Schedule, Sales, Money, Deals, Collab board, Promote, Analytics. Deals is the
+ * Schedule, Sales, Money, Deals, Match, Promote, Analytics. Deals is the
  * one Deals page (/deals); My open postings, Open events and Flash deals are
- * under Collab board.
+ * under Match (the swipe stack, Tim 14 Dec; it was called Collab board).
  */
 export const VENUE_MENU: ShellMenuItem[] = [
   { label: "Overview", href: tabHref("overview"), icon: LayoutDashboard, match: tabMatch("overview") },
@@ -77,10 +77,13 @@ export const VENUE_MENU: ShellMenuItem[] = [
   { label: "Money", href: tabHref("money"), icon: Wallet, match: tabMatch("money") },
   { label: "Deals", href: "/deals", icon: Handshake, badge: "deals", match: [{ path: "/deals", prefix: true }] },
   {
-    label: "Collab board", href: "/collab-opportunities", icon: Lightbulb,
-    match: [...tabMatch(...VENUE_COLLAB_TABS), { path: "/collab-opportunities" }],
+    label: "Match", href: "/match", icon: Lightbulb,
+    match: [...tabMatch(...VENUE_COLLAB_TABS), { path: "/match" }, { path: "/collab-opportunities" }],
+    // Postings, open events and flash deals keep their row on their own tabs;
+    // the Match page itself has no chips (Tim, 14 Dec).
+    subsOn: tabMatch(...VENUE_COLLAB_TABS),
     subs: [
-      { label: "Collab board", href: "/collab-opportunities", match: { path: "/collab-opportunities" } },
+      { label: "Match", href: "/match", match: { path: "/match" } },
       { label: "My open postings", href: tabHref("my-postings"), match: { path: VENUE_DASHBOARD_PATH, tabs: ["my-postings"] } },
       { label: "Open events", href: tabHref("open-events"), match: { path: VENUE_DASHBOARD_PATH, tabs: ["open-events"] } },
       { label: "Flash deals", href: tabHref("flash-deals"), match: { path: VENUE_DASHBOARD_PATH, tabs: ["flash-deals"] } },

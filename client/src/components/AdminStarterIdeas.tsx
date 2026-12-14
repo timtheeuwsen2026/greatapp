@@ -345,7 +345,7 @@ export default function AdminStarterIdeas() {
           <p><strong>Photo: optional.</strong> Without one the card is dashed with the group colour.</p>
           <p><strong>Where: a public place near you.</strong> No address. The place is chosen later by whoever takes it.</p>
           <p><strong>Cities: one copy per city.</strong> Switch an idea off where it does not fit.</p>
-          <p><strong>Nudge at {STARTER_NUDGE_AT} people in</strong> per moment. Anyone can take it as host; a venue or community can take it from the Collab board.</p>
+          <p><strong>Nudge at {STARTER_NUDGE_AT} people in</strong> per moment. Anyone can take it as host; a venue or community can use it from Match.</p>
           <p><strong>Label on the card: "{STARTER_LABEL}"</strong>, so nobody thinks a host has confirmed it.</p>
         </CardContent>
       </Card>

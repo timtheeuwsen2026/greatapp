@@ -140,7 +140,7 @@ export default function PromoterProfileSetup() {
       queryClient.invalidateQueries({ queryKey: ["/api/promoter-profile"] });
       toast({
         title: "Partner profile complete",
-        description: "The Collab board is open — these are the events looking for someone like you.",
+        description: "Match is open: events and partners looking for someone like you.",
       });
       setLocation("/promoter/experience-pool");
     },

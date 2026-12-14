@@ -23,13 +23,13 @@ export default function CollabOpportunitiesCard({ className = "" }: { className?
 
   return (
     <Card className={`hover:shadow-lg transition-shadow cursor-pointer ${className}`}>
-      <Link href="/collab-opportunities">
+      <Link href="/match">
         <CardHeader className="text-center">
           <div className="mx-auto w-12 h-12 bg-indigo-100 rounded-lg flex items-center justify-center mb-4">
             <Handshake className="h-6 w-6 text-indigo-600" />
           </div>
           <CardTitle className="text-xl flex items-center justify-center gap-2">
-            Collab Opportunities
+            Match
             {total > 0 && (
               <Badge variant="secondary" data-testid="badge-collab-count">
                 {total}

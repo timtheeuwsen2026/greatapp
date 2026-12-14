@@ -86,3 +86,12 @@ export function readIdeaTitleFromSearch(search: string, max = 120): string {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   return (params.get("title") ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 }
+
+/**
+ * The one-line description handed to the idea builder (?about=), from a
+ * starter idea's "Use this idea" on Match (Tim, 14 Dec). Empty when there is none.
+ */
+export function readIdeaAboutFromSearch(search: string, max = 280): string {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  return (params.get("about") ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+}

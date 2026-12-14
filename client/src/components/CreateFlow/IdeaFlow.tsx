@@ -15,7 +15,7 @@ import { DATE_OPTIONS_MAX } from "@shared/ideaDates";
 import { titleOutsideRule, titleRuleHint } from "@shared/eventTextRules";
 import { AddPhotoSlot, IdeaCardFace } from "@/components/events/IdeaCard";
 import { useAuth } from "@/hooks/useAuth";
-import { readIdeaTitleFromSearch, readPlaceFromSearch } from "@/lib/placeHandoff";
+import { readIdeaAboutFromSearch, readIdeaTitleFromSearch, readPlaceFromSearch } from "@/lib/placeHandoff";
 import { isAdminUser } from "@/lib/authUtils";
 import { canHostEvents } from "@shared/partnerAccess";
 import PlaceFinder from "@/components/PlaceFinder";
@@ -180,7 +180,9 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
     const handed = readPlaceFromSearch(window.location.search);
     // "Start an idea with this" on Swipe hands over the words as the title.
     const title = readIdeaTitleFromSearch(window.location.search, IDEA_TITLE_MAX);
-    const start = title ? { ...EMPTY_IDEA, title } : EMPTY_IDEA;
+    // "Use this idea" on a Match starter card hands over its line as well.
+    const oneLiner = readIdeaAboutFromSearch(window.location.search, IDEA_LINE_MAX);
+    const start = title ? { ...EMPTY_IDEA, title, ...(oneLiner ? { oneLiner } : {}) } : EMPTY_IDEA;
     return handed
       ? { ...start, place: handed.place, placeCity: handed.placeCity, placeLat: handed.placeLat, placeLng: handed.placeLng, linkedVenueId: handed.venueId ?? null }
       : start;
@@ -464,7 +466,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
       await saveDraft(sent.answers);
       if (sent.posted) {
         const parts = [
-          sent.listed ? "Posted to the Collab board." : null,
+          sent.listed ? "Posted to Match." : null,
           sent.invited > 0 ? `${sent.invited} ${sent.invited === 1 ? "invite" : "invites"} created. Copy the links in the builder.` : null,
           sent.failedInvites > 0 ? `${sent.failedInvites} ${sent.failedInvites === 1 ? "invite" : "invites"} could not be created. Try sending again.` : null,
         ].filter(Boolean);
@@ -497,7 +499,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
       await saveDraft(sent.answers);
       const parts = [
         "People can now say I'm in on Events.",
-        sent.listed ? "Partners see it on the Collab board." : null,
+        sent.listed ? "Partners see it on Match." : null,
         sent.invited > 0 ? `${sent.invited} ${sent.invited === 1 ? "invite" : "invites"} created.` : null,
         sent.failedInvites > 0 ? `${sent.failedInvites} ${sent.failedInvites === 1 ? "invite" : "invites"} could not be created. Open the idea and send again.` : null,
       ].filter(Boolean);
@@ -1390,7 +1392,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                     footer={<span className="rounded-full border-2 border-primary px-3 py-1 text-sm font-bold text-primary" aria-hidden="true">I'm in</span>}
                   />
                 </div>
-                <p className="mt-1.5 text-xs text-gray-500">The photo is optional. It shows on your card and the Collab board.</p>
+                <p className="mt-1.5 text-xs text-gray-500">The photo is optional. It shows on your card and on Match.</p>
               </div>
 
               <div className="divide-y rounded-2xl border bg-white" data-testid="idea-review-summary">

@@ -46,6 +46,7 @@ import { registerSuspensionRoutes } from "./userSuspension";
 import { registerAdminProfileRoutes } from "./adminProfiles";
 import { rolesForUser } from "./accountRoles";
 import { ensureDealRoomRow, noticeNewDealRoomMessage, registerDealThreadRoutes } from "./dealThreads";
+import { registerMatchRoutes } from "./match";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
 import { dealRooms, dealRoomMessages, dealRoomReads } from "@shared/schema";
 import type { Booking, CreatorProfile, Experience } from "@shared/schema";
@@ -1984,6 +1985,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // One Deals page for every role (Tim, point 91): the thread list and the
   // offer shown inside a deal room.
   registerDealThreadRoutes(app, { isAuthenticated, resolveCurrentUserId });
+  // Match (Tim, 14 Dec): the swipe stack, and a match that opens a deal room.
+  registerMatchRoutes(app, { isAuthenticated, resolveCurrentUserId });
 
   /**
    * Approve a creator the moment their profile is first complete — but only

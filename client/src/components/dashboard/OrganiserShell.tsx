@@ -18,7 +18,7 @@ import { RoleShell, type ShellMenuItem } from "./RoleShell";
 
 const DASHBOARD = "/creator-dashboard";
 
-/** Tabs of the dashboard that live under Collab board (point 91). */
+/** Tabs of the dashboard that live under Match (formerly Collab board, point 91). */
 export const ORGANISER_COLLAB_TABS = ["my-postings", "flash-deals"];
 /** Tabs of the dashboard that live under Promote (point 91). */
 export const ORGANISER_PROMOTE_TABS = ["promotion-deals", "role-applications", "fulfillment"];
@@ -28,8 +28,8 @@ export const ORGANISER_OLD_DEALS_TABS = ["deals", "partners", "venue-offers", "a
 /**
  * The organiser's menu (Tim, point 60, 27 Nov point 5 and point 91; boards
  * D1 to D5 and D3): one white panel on the left, the same on every page of
- * the organiser area. Deals is the one Deals page (/deals), next to Collab
- * board. My open postings and Flash deals sit under Collab board; Promotion
+ * the organiser area. Deals is the one Deals page (/deals), next to Match
+ * (the swipe stack). My open postings and Flash deals sit under Match; Promotion
  * deals, Role applications and Rewards to hand out under Promote.
  */
 export const ORGANISER_MENU: ShellMenuItem[] = [
@@ -43,10 +43,13 @@ export const ORGANISER_MENU: ShellMenuItem[] = [
   { label: "Money", href: `${DASHBOARD}?tab=earnings`, icon: Wallet, match: [{ path: DASHBOARD, tabs: ["earnings"] }] },
   { label: "Deals", href: "/deals", icon: Handshake, badge: "deals", match: [{ path: "/deals", prefix: true }] },
   {
-    label: "Collab board", href: "/collab-opportunities", icon: Lightbulb,
-    match: [{ path: DASHBOARD, tabs: ORGANISER_COLLAB_TABS }, { path: "/collab-opportunities" }],
+    label: "Match", href: "/match", icon: Lightbulb,
+    match: [{ path: DASHBOARD, tabs: ORGANISER_COLLAB_TABS }, { path: "/match" }, { path: "/collab-opportunities" }],
+    // Postings and flash deals keep their row on their own tabs; the Match
+    // page itself has no chips (Tim, 14 Dec).
+    subsOn: [{ path: DASHBOARD, tabs: ORGANISER_COLLAB_TABS }],
     subs: [
-      { label: "Collab board", href: "/collab-opportunities", match: { path: "/collab-opportunities" } },
+      { label: "Match", href: "/match", match: { path: "/match" } },
       { label: "My open postings", href: `${DASHBOARD}?tab=my-postings`, match: { path: DASHBOARD, tabs: ["my-postings"] } },
       { label: "Flash deals", href: `${DASHBOARD}?tab=flash-deals`, match: { path: DASHBOARD, tabs: ["flash-deals"] } },
     ],

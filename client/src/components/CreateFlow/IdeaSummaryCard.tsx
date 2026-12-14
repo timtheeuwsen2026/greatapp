@@ -23,7 +23,7 @@ import {
 function slotStatus(slot: IdeaSlot | undefined): string {
   if (!slot) return "";
   return [
-    slot.board ? "On the Collab board" : null,
+    slot.board ? "On Match" : null,
     slot.direct ? (slot.inviteUrl ? "Invite sent" : "Invite not sent yet") : null,
     slot.ownCommunity ? "Your own community" : null,
   ].filter(Boolean).join(" · ");

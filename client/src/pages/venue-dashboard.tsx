@@ -547,7 +547,7 @@ function VenueDashboardContent() {
     schedule: "Schedule",
     analytics: "Analytics",
   };
-  const sectionTitle = SECTION_TITLE[activeTab] ?? (VENUE_COLLAB_TABS.includes(activeTab) ? "Collab board" : "Overview");
+  const sectionTitle = SECTION_TITLE[activeTab] ?? (VENUE_COLLAB_TABS.includes(activeTab) ? "Match" : "Overview");
   const approvedVenueList = (venues as any[]).filter((venue) => venue.status === "approved");
 
   return (

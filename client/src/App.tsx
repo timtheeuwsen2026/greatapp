@@ -79,6 +79,7 @@ import EventCheckIn from "@/pages/event-check-in";
 import VenueHome from "@/pages/venue-home";
 import PartnerHome from "@/pages/partner-home";
 import CollabOpportunities from "@/pages/collab-opportunities";
+import MatchPage from "@/pages/match";
 import BusinessHome from "@/pages/business-home";
 import { b2bPlanHref } from "@/lib/b2bPlan";
 import { useAuth } from "@/hooks/useAuth";
@@ -296,11 +297,11 @@ function Router() {
       <Route path="/collab-opportunities" component={CollabOpportunities} />
       {/* The B2B tab bar (point 79, board T1): Home, Match, Plan, Deals,
           Promote. Same routes as "b2bTabBar" in public/app-config.json. Match
-          shows the Collab board until the swipe stack (MK3) replaces it, and
-          Plan goes to the role's events or Schedule until B2B2 is built. */}
+          is the swipe stack (Tim, 14 Dec); /collab-opportunities stays for old
+          links. Plan goes to the role's events or Schedule until B2B2 is built. */}
       <Route path="/business/plan" component={BusinessPlanRedirect} />
       <Route path="/business" component={BusinessHome} />
-      <Route path="/match" component={CollabOpportunities} />
+      <Route path="/match" component={MatchPage} />
       {/* Places near you from OpenStreetMap (board ST4). */}
       <Route path="/places" component={PlacesNearYou} />
       {/* B2B negotiation, deliberately not under /messages: that inbox is

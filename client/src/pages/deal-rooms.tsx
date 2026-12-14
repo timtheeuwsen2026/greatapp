@@ -54,6 +54,8 @@ type DealTerms = {
   currency?: string;
   proposedBy?: string;
   acceptedAt?: string;
+  /** In words: a venue's usual terms after a match, a collab idea's deal preference. */
+  note?: string;
 };
 
 type Room = {
@@ -62,6 +64,10 @@ type Room = {
   status: "open" | "agreed" | "closed";
   subjectType: string;
   currentTerms?: DealTerms;
+  /** A match on a venue with "Ask me first": requested until it accepts. */
+  matchStatus?: "requested" | "accepted" | "declined" | null;
+  initiatorId?: string;
+  counterpartId?: string;
   lastMessageAt?: string;
   counterpart?: { id: string; name: string; profileImageUrl?: string; role?: string } | null;
   hasUnread?: boolean;
@@ -83,6 +89,7 @@ const SUBJECT_LABELS: Record<string, string> = {
   open_event: "Offer",
   flash_deal: "Free date",
   promotion_deal: "Promotion deal",
+  match: "Match",
 };
 
 function describeTerms(terms: DealTerms | undefined | null): string | null {
@@ -189,6 +196,16 @@ export function DealRoom({ roomId }: { roomId: string }) {
     },
   });
 
+  // "Ask me first": the venue accepts or declines a match in the room.
+  const answerMatch = useMutation({
+    mutationFn: async (accept: boolean) =>
+      (await apiRequest("POST", `/api/match/rooms/${roomId}/answer`, { accept })).json(),
+    onSuccess: () => invalidate(),
+    onError: (error: any) => {
+      toast({ title: "Couldn't record that", description: error?.message || "Please try again.", variant: "destructive" });
+    },
+  });
+
   if (isLoading) return <p className="text-slate-500">Opening the deal room…</p>;
   if (isError || !data) {
     return (
@@ -248,6 +265,46 @@ export function DealRoom({ roomId }: { roomId: string }) {
         </CardContent>
       </Card>
 
+      {room.matchStatus === "requested" && room.status !== "closed" && (
+        <Card className="mb-4 border-amber-300 bg-amber-50" data-testid="match-request">
+          <CardContent className="py-4 text-sm text-amber-950">
+            {room.counterpartId === viewerId ? (
+              <>
+                <p className="font-semibold">{counterpart?.name || "Someone"} wants to match with you.</p>
+                <p className="mt-1">You approve each collab first. Accept to work on it together here, or decline.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    className="bg-emerald-600 hover:bg-emerald-700"
+                    disabled={answerMatch.isPending}
+                    onClick={() => answerMatch.mutate(true)}
+                    data-testid="button-accept-match"
+                  >
+                    <Check className="mr-1 h-4 w-4" />
+                    Accept match
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={answerMatch.isPending}
+                    onClick={() => answerMatch.mutate(false)}
+                    data-testid="button-decline-match"
+                  >
+                    <X className="mr-1 h-4 w-4" />
+                    Decline
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <p>
+                <span className="font-semibold">Match request sent.</span>{" "}
+                {counterpart?.name || "The venue"} approves each collab first. You can say hello here meanwhile.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {/* A venue deal: the offer screen the dashboards had, with Accept and
           Counter offer for the side that answers (point 91). */}
       <div className="mb-4 empty:hidden">
@@ -264,7 +321,7 @@ export function DealRoom({ roomId }: { roomId: string }) {
             {room.status === "agreed" ? "Agreed terms" : "Terms on the table"}
           </p>
           <p className="mt-1 text-lg font-semibold text-slate-900" data-testid="text-deal-room-terms">
-            {describeTerms(room.currentTerms) || "Nothing proposed yet"}
+            {describeTerms(room.currentTerms) || room.currentTerms?.note || "Nothing proposed yet"}
           </p>
 
           {liveProposal && room.status !== "closed" && (

@@ -21,8 +21,10 @@ export type ShellMenuItem = {
   badge?: "deals";
   /** Drawn indented under the item before it. */
   sub?: boolean;
-  /** A second row of links, shown while this item is open (Collab board, Promote). */
+  /** A second row of links, shown while this item is open (Match, Promote). */
   subs?: ShellSubItem[];
+  /** Show the row only on these pages. Match has no row on its own page (Tim, 14 Dec: no chips). */
+  subsOn?: ShellMatch[];
 };
 
 function matches(match: ShellMatch, location: string, tab: string): boolean {
@@ -64,6 +66,7 @@ export function RoleShell({
   const dealsWaiting = typeof deals?.needsYou === "number" ? deals.needsYou : 0;
   const isActive = (item: ShellMenuItem) => item.match.some((match) => matches(match, location, tab));
   const open = menu.find(isActive);
+  const showSubs = !!open?.subs && (!open.subsOn || open.subsOn.some((match) => matches(match, location, tab)));
   const name = [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.email || "";
 
   return (
@@ -117,7 +120,7 @@ export function RoleShell({
           </ul>
         </nav>
         <main className="min-w-0 flex-1 px-4 py-5 lg:px-8 lg:py-8">
-          {open?.subs && (
+          {showSubs && open?.subs && (
             <div className="mb-5 flex flex-wrap gap-2 rounded-lg bg-muted/60 p-1" data-testid={`${testId}-subs`}>
               {open.subs.map((sub) => {
                 const active = matches(sub.match, location, tab);

@@ -4793,6 +4793,7 @@ export const dealRoomSubjectEnum = pgEnum("deal_room_subject", [
   "open_event",      // a creator approached a space directly
   "flash_deal",      // a creator answered a venue's free date
   "promotion_deal",  // a creator and a promoter/brand
+  "match",           // swipe right on Match (Tim, 14 Dec): venue, community, brand, promoter or event
 ]);
 
 export const dealRoomStatusEnum = pgEnum("deal_room_status", [
@@ -4819,6 +4820,12 @@ export const dealRooms = pgTable(
     /** Shown at the top of the room so neither side has to re-explain it. */
     title: varchar("title").notNull(),
     status: dealRoomStatusEnum("status").default("open"),
+    /**
+     * A match on a venue that approves each collab first ("Ask me first"):
+     * "requested" until the venue accepts ("accepted") or declines
+     * ("declined"). Null for every other room.
+     */
+    matchStatus: varchar("match_status", { length: 20 }),
     /** The terms currently on the table, replaced each time a proposal lands. */
     currentTerms: jsonb("current_terms")
       .$type<{
@@ -4903,6 +4910,25 @@ export const dealRoomReads = pgTable(
   },
   (table) => [unique("deal_room_reads_room_user_unique").on(table.roomId, table.userId)],
 );
+
+// Match (Tim, 14 Dec): what a person did with a card. A skip keeps the card
+// out of their stack for good; a match points at the deal room it opened.
+export const matchDecisions = pgTable(
+  "match_decisions",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+    /** venue | community | brand | promoter | event | collab_idea | starter */
+    cardType: varchar("card_type", { length: 30 }).notNull(),
+    cardId: varchar("card_id").notNull(),
+    /** skip | match */
+    decision: varchar("decision", { length: 10 }).notNull(),
+    roomId: varchar("room_id").references(() => dealRooms.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+  (table) => [unique("match_decisions_user_card_unique").on(table.userId, table.cardType, table.cardId)],
+);
+export type MatchDecision = typeof matchDecisions.$inferSelect;
 
 export type DealRoom = typeof dealRooms.$inferSelect;
 export type InsertDealRoom = typeof dealRooms.$inferInsert;

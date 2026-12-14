@@ -1004,7 +1004,7 @@ function CreatorDashboardContent() {
     analytics: "Analytics",
   };
   const sectionTitle = SECTION_TITLE[activeTab]
-    ?? (ORGANISER_COLLAB_TABS.includes(activeTab) ? "Collab board" : ORGANISER_PROMOTE_TABS.includes(activeTab) ? "Promote" : "Dashboard");
+    ?? (ORGANISER_COLLAB_TABS.includes(activeTab) ? "Match" : ORGANISER_PROMOTE_TABS.includes(activeTab) ? "Promote" : "Dashboard");
 
   return (
     <OrganiserShell>

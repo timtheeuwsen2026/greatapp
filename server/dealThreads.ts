@@ -48,6 +48,7 @@ const SUBJECT_LABELS: Record<string, string> = {
   collab_idea: "Collab idea",
   flash_deal: "Free date",
   promotion_deal: "Promotion deal",
+  match: "Match",
 };
 
 /** Name and place only: a venue's prices and payout details stay out of the room. */
@@ -60,7 +61,7 @@ function personName(user: any): string {
 }
 
 type EnsureInput = {
-  subjectType: "venue_offer" | "collab_idea" | "open_event" | "flash_deal" | "promotion_deal";
+  subjectType: "venue_offer" | "collab_idea" | "open_event" | "flash_deal" | "promotion_deal" | "match";
   subjectId: string;
   initiatorId: string;
   counterpartId: string;
@@ -463,6 +464,11 @@ async function loadThreads(userId: string): Promise<DealThread[]> {
     if (!stage) {
       const proposer = proposalBy.get(room.id);
       if (proposer) waitingOn = proposer === userId ? "them" : "me";
+    }
+    // A match on a venue with "Ask me first": the venue has to say yes.
+    if (room.matchStatus === "requested" && room.status !== "closed") {
+      waitingOn = room.counterpartId === userId ? "me" : "them";
+      subjectLabel = "Match request";
     }
 
     const phase = dealPhase({

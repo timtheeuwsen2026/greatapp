@@ -31,9 +31,9 @@ function renderShell(deals: any, phoneMenu = true) {
 }
 
 describe('venue menu', () => {
-  it('has the items of board D3, in order, with Deals next to Collab board', () => {
+  it('has the items of board D3, in order, with Deals next to Match', () => {
     expect(VENUE_MENU.map((item) => item.label)).toEqual([
-      'Overview', 'My venues', 'Schedule', 'Sales', 'Money', 'Deals', 'Collab board', 'Promote', 'Analytics',
+      'Overview', 'My venues', 'Schedule', 'Sales', 'Money', 'Deals', 'Match', 'Promote', 'Analytics',
     ]);
     expect(VENUE_MENU.find((item) => item.label === 'Deals')!.href).toBe('/deals');
   });
@@ -49,7 +49,7 @@ describe('venue menu', () => {
     expect(resolveVenueTab('tab=deals')).toBe('deals');
     expect(resolveVenueTab('tab=offers')).toBe('deals');
     expect(resolveVenueTab('tab=active-deals')).toBe('deals');
-    // Postings, open events and flash deals stay, under Collab board.
+    // Postings, open events and flash deals stay, under Match.
     expect(resolveVenueTab('tab=deals&sub=flash-deals')).toBe('flash-deals');
     expect(resolveVenueTab('tab=open-events')).toBe('open-events');
     expect(resolveVenueTab('tab=my-postings')).toBe('my-postings');
@@ -79,13 +79,22 @@ describe('venue menu', () => {
     expect(screen.getByText('content')).toBeTruthy();
   });
 
-  it('shows the Collab board row on open events, and keeps the menu off the phone on Deals', () => {
+  it('shows the Match row on open events, and keeps the menu off the phone on Deals', () => {
     currentPath = '/venue-dashboard';
     currentSearch = 'tab=open-events';
     renderShell({ threads: [], needsYou: 0 });
-    expect(screen.getByTestId('venue-menu-collab-board').getAttribute('aria-current')).toBe('page');
+    expect(screen.getByTestId('venue-menu-match').getAttribute('aria-current')).toBe('page');
     expect(screen.getByTestId('venue-menu-sub-open-events').getAttribute('aria-current')).toBe('page');
     expect(screen.getByTestId('venue-menu-sub-flash-deals').getAttribute('aria-current')).toBeNull();
+  });
+
+  it('marks Match on the Match page without the old row of chips (Tim, 14 Dec)', () => {
+    currentPath = '/match';
+    currentSearch = '';
+    renderShell({ threads: [], needsYou: 0 });
+    expect(screen.getByTestId('venue-menu-match').getAttribute('aria-current')).toBe('page');
+    expect(screen.getByTestId('venue-menu-match').getAttribute('href')).toBe('/match');
+    expect(screen.queryByTestId('venue-menu-subs')).toBeNull();
   });
 
   it('hides the menu on a phone when the page asks (the app tab bar leads there)', () => {

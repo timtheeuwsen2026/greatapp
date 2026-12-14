@@ -40,7 +40,7 @@ export default function CollabIdeasStrip({ city }: { city?: string | null } = {}
   return (
     <section id="collab-ideas-strip" data-testid="collab-ideas-strip">
       <Link
-        href="/collab-opportunities"
+        href="/match"
         className="flex items-center gap-3 rounded-xl border border-dashed border-indigo-200 bg-indigo-50/60 px-4 py-3 transition-colors hover:border-indigo-400 hover:bg-indigo-50 dark:border-indigo-900 dark:bg-indigo-950/30"
       >
         <Lightbulb className="h-5 w-5 shrink-0 text-amber-500" />

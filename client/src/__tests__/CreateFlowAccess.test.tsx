@@ -165,7 +165,7 @@ describe('the builder shows what the idea already said', () => {
       },
     }} />);
     expect(screen.getByTestId('idea-summary-for')).toHaveTextContent('For Sport and movement');
-    expect(screen.getByTestId('idea-summary-need-venue')).toHaveTextContent('A venue or space · On the Collab board');
+    expect(screen.getByTestId('idea-summary-need-venue')).toHaveTextContent('A venue or space · On Match');
     expect(screen.getByTestId('idea-summary-need-community')).toHaveTextContent('Invite sent · €2.00 per person who checks in');
     expect(screen.getByTestId('idea-summary-need-community')).toHaveTextContent('https://great.test/collab-invite/abc');
     expect(screen.getByTestId('idea-summary-change')).toHaveAttribute('href', '/create-experience?start=idea&draft=draft-9');

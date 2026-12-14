@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useState } from "react";
 import { useLocation } from "wouter";
 import { Check, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ import {
   timeOf,
 } from "./eventBits";
 import { ideaWhenText, type IdeaForCard } from "./IdeaCard";
+import { useSwipeCard } from "@/components/swipe/useSwipeCard";
 
 /**
  * The swipe stack (Tim, 11 Dec; boards SW1, SW1b and T2). One card at a time,
@@ -62,8 +63,6 @@ export function yesWord(item: DeckItem, saved = false): string {
   if (item.kind === "idea") return item.idea.joinedByMe ? "You're in" : item.idea.mine ? "Your idea" : "I'm in";
   return saved ? "Saved" : "I'm in";
 }
-
-const SWIPE_DISTANCE = 110;
 
 function Pill({ children, className = "", testId }: { children: React.ReactNode; className?: string; testId?: string }) {
   return (
@@ -220,49 +219,35 @@ export const EventDeck = forwardRef<EventDeckHandle, {
   heightClassName = "h-[calc(100dvh-15rem)] min-h-[24rem] max-h-[40rem]",
 }, ref) {
   const [index, setIndex] = useState(0);
-  const [dragX, setDragX] = useState(0);
-  const [leaving, setLeaving] = useState<"left" | "right" | null>(null);
-  const start = useRef<{ x: number; y: number; id: number } | null>(null);
   const [, navigate] = useLocation();
+
+  const current = items[index];
+  const next = items[index + 1];
+
+  const open = (item: DeckItem) => (onOpen ? onOpen(item) : navigate(deckItemHref(item)));
+
+  // The drag, the buttons and the arrow keys: shared with Match.
+  const swipe = useSwipeCard({
+    active: !!current,
+    onDecide: async (direction) => {
+      if (direction === "right" && current) await onSave(current);
+    },
+    onDone: () => setIndex((value) => value + 1),
+    onTap: () => {
+      if (current) open(current);
+    },
+  });
+  const decide = swipe.decide;
 
   // A new filter or city starts the stack again.
   const key = items.map((item) => item.id).join(",");
   useEffect(() => {
     setIndex(0);
-    setDragX(0);
-    setLeaving(null);
+    swipe.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  const current = items[index];
-  const next = items[index + 1];
-
-  const decide = async (direction: "left" | "right") => {
-    if (!current || leaving) return;
-    setLeaving(direction);
-    if (direction === "right") await onSave(current);
-    window.setTimeout(() => {
-      setIndex((value) => value + 1);
-      setDragX(0);
-      setLeaving(null);
-    }, 180);
-  };
-
   useImperativeHandle(ref, () => ({ skip: () => void decide("left") }));
-
-  const open = (item: DeckItem) => (onOpen ? onOpen(item) : navigate(deckItemHref(item)));
-
-  // Arrow keys do the same as the swipe.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable)) return;
-      if (document.querySelector("[role='dialog']")) return;
-      if (event.key === "ArrowLeft") void decide("left");
-      if (event.key === "ArrowRight") void decide("right");
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
 
   if (!items.length && empty) return <>{empty}</>;
 
@@ -283,8 +268,7 @@ export const EventDeck = forwardRef<EventDeckHandle, {
     );
   }
 
-  const offset = leaving === "right" ? 600 : leaving === "left" ? -600 : dragX;
-  const hint = offset > 40 ? "yes" : offset < -40 ? "skip" : null;
+  const hint = swipe.hint;
   const saved = isSaved?.(current) ?? false;
 
   return (
@@ -300,38 +284,8 @@ export const EventDeck = forwardRef<EventDeckHandle, {
           role="button"
           tabIndex={0}
           aria-label={`${current.kind === "event" ? current.event.title : current.kind === "slot" ? current.slot.title : current.idea.title}. Open the detail.`}
-          style={{
-            transform: `translateX(${offset}px) rotate(${offset / 20}deg)`,
-            transition: start.current ? "none" : "transform 180ms ease-out",
-          }}
-          onKeyDown={(event) => {
-            if (event.target === event.currentTarget && event.key === "Enter") open(current);
-          }}
-          onPointerDown={(event) => {
-            if ((event.target as HTMLElement).closest("a,button")) return;
-            start.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
-            (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
-          }}
-          onPointerMove={(event) => {
-            if (!start.current || start.current.id !== event.pointerId) return;
-            setDragX(event.clientX - start.current.x);
-          }}
-          onPointerUp={(event) => {
-            if (!start.current) return;
-            const moved = Math.abs(event.clientX - start.current.x) + Math.abs(event.clientY - start.current.y);
-            start.current = null;
-            if (dragX > SWIPE_DISTANCE) void decide("right");
-            else if (dragX < -SWIPE_DISTANCE) void decide("left");
-            else {
-              setDragX(0);
-              // A tap, not a swipe: the detail (Tim, 11 Dec; board SW3b).
-              if (moved < 8) open(current);
-            }
-          }}
-          onPointerCancel={() => {
-            start.current = null;
-            setDragX(0);
-          }}
+          style={swipe.style}
+          {...swipe.handlers}
           data-testid={`deck-card-${current.id}`}
         >
           <SwipeCardFace item={current}>

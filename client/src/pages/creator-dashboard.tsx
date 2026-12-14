@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { getCoverImage, getVenueImage, normalizeImageUrl } from "@/lib/utils";
+import { CoverImage } from "@/components/CoverImage";
 import {
   Plus,
   DollarSign,
@@ -1138,17 +1139,16 @@ function CreatorDashboardContent() {
                       {(experienceDrafts as any[]).map((draft: any) => (
                         <Card key={draft.id} className="bg-white dark:bg-gray-800 border-blue-200">
                           <div className="aspect-video bg-gray-200 dark:bg-gray-700 rounded-t-lg">
-                            {getCoverImage(draft.coverImageUrl, draft.gallery) ? (
-                              <img 
-                                src={getCoverImage(draft.coverImageUrl, draft.gallery) || ''} 
-                                alt={draft.title || 'Draft'}
-                                className="w-full h-full object-cover rounded-t-lg"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center">
-                                <Edit className="w-8 h-8 text-gray-400" />
-                              </div>
-                            )}
+                            <CoverImage
+                              src={getCoverImage(draft.coverImageUrl, draft.gallery)}
+                              alt={draft.title || 'Draft'}
+                              className="w-full h-full object-cover rounded-t-lg"
+                              fallback={
+                                <div className="w-full h-full flex items-center justify-center">
+                                  <Edit className="w-8 h-8 text-gray-400" />
+                                </div>
+                              }
+                            />
                           </div>
                           <CardContent className="p-4">
                             <div className="flex justify-between items-start mb-2">
@@ -1213,18 +1213,17 @@ function CreatorDashboardContent() {
                       {(pendingExperiences as any[]).map((experience: any) => (
                         <Card key={experience.id} className="bg-white dark:bg-gray-800 border-yellow-200">
                           <div className="aspect-video bg-gray-200 dark:bg-gray-700 rounded-t-lg overflow-hidden">
-                            {getCoverImage(experience.coverImageUrl, experience.gallery) ? (
-                              <img 
-                                src={getCoverImage(experience.coverImageUrl, experience.gallery) || ''} 
-                                alt={experience.title}
-                                className="w-full h-full object-cover"
-                                data-testid={`img-pending-cover-${experience.id}`}
-                              />
-                            ) : (
-                              <div className="w-full h-full bg-gradient-to-br from-yellow-100 to-orange-100 dark:from-yellow-900 dark:to-orange-900 flex items-center justify-center">
-                                <Calendar className="w-8 h-8 text-yellow-600 dark:text-yellow-400" />
-                              </div>
-                            )}
+                            <CoverImage
+                              src={getCoverImage(experience.coverImageUrl, experience.gallery)}
+                              alt={experience.title}
+                              className="w-full h-full object-cover"
+                              data-testid={`img-pending-cover-${experience.id}`}
+                              fallback={
+                                <div className="w-full h-full bg-gradient-to-br from-yellow-100 to-orange-100 dark:from-yellow-900 dark:to-orange-900 flex items-center justify-center">
+                                  <Calendar className="w-8 h-8 text-yellow-600 dark:text-yellow-400" />
+                                </div>
+                              }
+                            />
                           </div>
                           <CardContent className="p-4">
                             <div className="flex justify-between items-start mb-2">
@@ -1349,18 +1348,17 @@ function CreatorDashboardContent() {
                   {typedExperiences.map((experience: any) => (
                     <Card key={experience.id} className="overflow-hidden" data-testid={`card-experience-${experience.id}`}>
                       <div className="aspect-video bg-gray-200 dark:bg-gray-700 overflow-hidden">
-                        {getCoverImage(experience.coverImageUrl, experience.gallery) ? (
-                          <img 
-                            src={getCoverImage(experience.coverImageUrl, experience.gallery) || ''} 
-                            alt={experience.title}
-                            className="w-full h-full object-cover"
-                            data-testid={`img-experience-cover-${experience.id}`}
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-gradient-to-br from-blue-100 to-purple-100 dark:from-blue-900 dark:to-purple-900 flex items-center justify-center">
-                            <Calendar className="w-12 h-12 text-primary" />
-                          </div>
-                        )}
+                        <CoverImage
+                          src={getCoverImage(experience.coverImageUrl, experience.gallery)}
+                          alt={experience.title}
+                          className="w-full h-full object-cover"
+                          data-testid={`img-experience-cover-${experience.id}`}
+                          fallback={
+                            <div className="w-full h-full bg-gradient-to-br from-blue-100 to-purple-100 dark:from-blue-900 dark:to-purple-900 flex items-center justify-center">
+                              <Calendar className="w-12 h-12 text-primary" />
+                            </div>
+                          }
+                        />
                       </div>
                       <CardContent className="p-4">
                         <div className="flex justify-between items-start mb-2">

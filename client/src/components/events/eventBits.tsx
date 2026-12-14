@@ -3,6 +3,7 @@ import { activityById, currentCategory, eventCategoryLabel, type EventCategoryId
 import { eventStartsAt, eventTimeZone, formatInZone, parseClockTime } from "@shared/eventTime";
 import { formatSlotPriceWithUnit, formatSlotTime, formatSpotsLeft, slotBookHref, slotIsFree, slotTimesWithSpots, type ListedOpenSlot, slotBookingLine, slotDaySummary } from "@shared/venueOpenSlots";
 import { GoingBadge } from "./GoingBadge";
+import { CoverImage } from "@/components/CoverImage";
 
 /**
  * Small pieces the Events page (board U2f) and its Cards view share: the
@@ -123,11 +124,12 @@ export function EventRow({ event, action, sub, going = false }: { event: any; ac
   return (
     <li className="flex items-center gap-3 rounded-2xl border bg-white p-3 dark:bg-gray-900" data-testid={`event-row-${event.id}`}>
       <Link href={eventHref(event)} className="flex min-w-0 flex-1 items-center gap-3">
-        {cover ? (
-          <img src={cover} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" loading="lazy" />
-        ) : (
-          <span className={`h-16 w-16 shrink-0 rounded-xl ${tone.block}`} aria-hidden="true" />
-        )}
+        <CoverImage
+          src={cover}
+          className="h-16 w-16 shrink-0 rounded-xl object-cover"
+          loading="lazy"
+          fallback={<span className={`h-16 w-16 shrink-0 rounded-xl ${tone.block}`} aria-hidden="true" />}
+        />
         <span className="min-w-0">
           {(label || going) && (
             <span className="flex items-center gap-1.5">
@@ -180,11 +182,12 @@ export function SlotRow({ slot, day }: { slot: ListedOpenSlot; day: string }) {
   return (
     <li className="flex items-center gap-3 rounded-2xl border bg-white p-3 dark:bg-gray-900" data-testid={`slot-row-${slot.id}-${day}`}>
       <Link href={href} className="flex min-w-0 flex-1 items-center gap-3">
-        {cover ? (
-          <img src={cover} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" loading="lazy" />
-        ) : (
-          <span className="h-16 w-16 shrink-0 rounded-xl bg-amber-100 dark:bg-amber-950/40" aria-hidden="true" />
-        )}
+        <CoverImage
+          src={cover}
+          className="h-16 w-16 shrink-0 rounded-xl object-cover"
+          loading="lazy"
+          fallback={<span className="h-16 w-16 shrink-0 rounded-xl bg-amber-100 dark:bg-amber-950/40" aria-hidden="true" />}
+        />
         <span className="min-w-0">
           <span className="block truncate text-xs font-semibold text-amber-700 dark:text-amber-300">
             Open slot{slot.venueName ? ` · ${slot.venueName}` : ""}

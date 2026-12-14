@@ -586,11 +586,11 @@ describe('Helper Functions', () => {
       expect(normalizeCurrency('GBP')).toBe('gbp');
     });
 
-    test('should fallback to USD for invalid currencies', () => {
-      expect(normalizeCurrency('invalid')).toBe('usd');
-      expect(normalizeCurrency('')).toBe('usd');
-      expect(normalizeCurrency(null as any)).toBe('usd');
-      expect(normalizeCurrency(undefined)).toBe('usd');
+    test('should fallback to EUR for invalid currencies', () => {
+      expect(normalizeCurrency('invalid')).toBe('eur');
+      expect(normalizeCurrency('')).toBe('eur');
+      expect(normalizeCurrency(null as any)).toBe('eur');
+      expect(normalizeCurrency(undefined)).toBe('eur');
     });
   });
 

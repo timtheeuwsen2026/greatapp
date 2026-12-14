@@ -25,6 +25,7 @@ import {
   timeOf,
 } from "./eventBits";
 import { ideaWhenText, type IdeaForCard } from "./IdeaCard";
+import { CoverImage } from "@/components/CoverImage";
 
 /**
  * The swipe stack (Tim, 11 Dec; boards SW1, SW1b and T2). One card at a time,
@@ -166,7 +167,7 @@ export function SwipeCardFace({ item, children }: { item: DeckItem; children?: R
       className={`relative flex h-full flex-col overflow-hidden rounded-[26px] text-white shadow-xl ${face.backdrop}`}
       data-testid={face.testId}
     >
-      {face.cover && <img src={face.cover} alt="" className="absolute inset-0 h-full w-full object-cover" draggable={false} />}
+      <CoverImage src={face.cover} className="absolute inset-0 h-full w-full object-cover" draggable={false} fallback={null} />
       <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-black/10 to-black/80" aria-hidden="true" />
       <div className="relative flex h-full flex-col gap-2 p-[18px]">
         <div className="flex flex-wrap gap-1.5">

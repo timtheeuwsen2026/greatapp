@@ -258,6 +258,8 @@ import {
   getConfiguredPublicAppBaseUrl,
   getPublicAppBaseUrl,
 } from "./publicUrl";
+import { isSafeImageUrl, safeImageUrl, withSafeImageFields } from "@shared/imageUrl";
+import { paidTicketPriceProblems } from "@shared/paidTicketPrice";
 
 // ─── Base URL Helper ─────────────────────────────────────────────────────────
 // Returns the canonical public URL for the app.
@@ -1080,7 +1082,8 @@ function parseCollabIdeaBody(body: any): { error?: string; values: Record<string
       // No stock fallback. A default yoga photo on a coffee rave implies a
       // category the poster never chose, so an idea with no upload renders a
       // neutral placeholder in the browser instead.
-      photoUrl: body?.photoUrl ? String(body.photoUrl) : null,
+      // Only a full http(s) picture address (Tim, 14 Dec): never a site path.
+      photoUrl: safeImageUrl(body?.photoUrl),
       // Only when said: an edit from the old Collab Idea form sends nothing and
       // must not put an invite-only posting back on the board.
       ...(forPeopleOnly ? { listed: false } : typeof body?.listed === "boolean" ? { listed: body.listed } : {}),
@@ -1706,7 +1709,7 @@ function buildExperienceFromBuilderPayload(draft: any, userId: string) {
       currentParticipants: 0,
       price: resolvedPrice.toString(),
       pricePerPerson: resolvedPrice.toString(),
-      currency: draft.currency || 'usd',
+      currency: draft.currency || 'eur',
       depositEnabled: !!draft.depositEnabled || (Array.isArray((draft as any).ticketSkus)
         && (draft as any).ticketSkus.some((sku: any) => numberOrZero(sku?.depositPerPerson) > 0)),
       depositPercentage: draft.depositPercentage,
@@ -4126,7 +4129,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       mapped.selectedVenueId = data.selectedVenueId; // Keep as 'selectedVenueId' for drafts, will be mapped to 'linkedVenueId' on publish
     }
     if ('concept' in mapped) mapped.concept = sanitiseConcept(mapped.concept);
-    return mapped;
+    // Before validation: a cover that is not an http(s) picture is dropped,
+    // not allowed to fail the whole save.
+    return withSafeImageFields(mapped);
   };
 
   // Save Draft API endpoint - Creates new draft with incomplete data
@@ -5089,7 +5094,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         
         // Pricing data (rooms/SKUs with price, discount, available spots)
         pricing: {
-          currency: (experience as any).currency || 'usd',
+          currency: (experience as any).currency || 'eur',
           basePrice: (experience as any).pricePerPerson
             ? parseFloat((experience as any).pricePerPerson.toString())
             : (experience.price ? parseFloat(experience.price.toString()) : 0),
@@ -5201,14 +5206,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const isDemoEvent = data.title?.toLowerCase().includes('mystic') && 
                        data.title?.toLowerCase().includes('marrakesh');
     
-    const isSupportedMediaUrl = (value: string) => {
-      try {
-        const url = new URL(value);
-        return ['https:', 'http:', 'blob:', 'data:'].includes(url.protocol);
-      } catch {
-        return false;
-      }
-    };
+    // A cover is a full http(s) picture address. blob: and data: only ever
+    // lived in one browser tab, and a site path is a page, not a picture.
+    const isSupportedMediaUrl = (value: string) => isSafeImageUrl(value);
 
     // Required: cover photo - Skip for demo events
     if (!isDemoEvent) {
@@ -5306,6 +5306,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         errors.push("Experience price seems unusually high. Please contact support if this is intentional");
       }
     }
+
+    // A Paid ticket needs a price above 0 (Tim, 14 Dec). Free and Pay what you
+    // want stay allowed at 0.
+    errors.push(...paidTicketPriceProblems(data.ticketSkus));
 
     errors.push(...validateExperienceVenueDeal({
       ...data,

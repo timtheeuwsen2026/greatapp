@@ -8,6 +8,7 @@ import {
   sanitiseTypeDetails,
 } from "@shared/collabIdeaOptions";
 import { normalizeCityName } from "@shared/cities";
+import { safeImageUrl } from "@shared/imageUrl";
 
 // Create flow point 26: the idea flow posts its open slots to the Collab board
 // from the event draft. These run the real handlers out of routes.ts, without
@@ -57,6 +58,7 @@ function response() {
 
 const parseCollabIdeaBody = fn("parseCollabIdeaBody", {
   sanitiseSeekingTypes, sanitiseDealPreferences, sanitiseTypeDetails, describeDealPreferences, normalizeCityName,
+  safeImageUrl,
 });
 
 describe("parseCollabIdeaBody — the listed flag", () => {
@@ -199,5 +201,18 @@ describe("publishing an idea", () => {
     const storageSource = readFileSync("server/storage.ts", "utf8");
     const del = storageSource.slice(storageSource.indexOf("async deleteExperienceDraft"), storageSource.indexOf("async withdrawCollabIdeasForDraft"));
     expect(del).not.toContain("collabIdeas");
+  });
+});
+
+describe("parseCollabIdeaBody — the photo (Tim, 14 Dec)", () => {
+  const body = { title: "Sunset run", seekingPartnerTypes: ["community"] };
+  it("keeps a full http(s) picture address", () => {
+    const url = "https://abc.supabase.co/storage/v1/object/public/uploads/u/images/1.png";
+    expect(parseCollabIdeaBody({ ...body, photoUrl: url }).values.photoUrl).toBe(url);
+  });
+  it("drops a site path or anything that is not http(s)", () => {
+    for (const photoUrl of ["/venue", "venue-home", "blob:https://x/1", "data:image/png;base64,xx", "javascript:alert(1)"]) {
+      expect(parseCollabIdeaBody({ ...body, photoUrl }).values.photoUrl).toBeNull();
+    }
   });
 });

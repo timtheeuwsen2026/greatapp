@@ -494,7 +494,7 @@ export const experienceDrafts = pgTable("experience_drafts", {
 
   // Step 7: Pricing
   price: decimal("price").default("0"),
-  currency: varchar("currency").default("usd"),
+  currency: varchar("currency").default("eur"), // New events and ideas are in euros (Tim, 14 Dec)
   // Deposit Settings
   depositEnabled: boolean("deposit_enabled").default(false),
   depositPercentage: decimal("deposit_percentage", {
@@ -791,7 +791,7 @@ export const experiences = pgTable("experiences", {
   startDate: timestamp("start_date").notNull(),
   endDate: timestamp("end_date").notNull(),
   price: decimal("price", { precision: 10, scale: 2 }).notNull(),
-  currency: varchar("currency").default("usd"),
+  currency: varchar("currency").default("eur"), // New events and ideas are in euros (Tim, 14 Dec)
   // Room types for capacity only (no pricing)
   rooms: jsonb("rooms")
     .$type<

@@ -21,6 +21,7 @@
 
 import { ACTIVITIES, EVENT_CATEGORIES, activityLabel, currentCategory, isActivity } from "./eventCategories";
 import { toCalendarDateISO } from "./calendarDates";
+import { endTimeFor } from "./defaultEndTime";
 import { EVENT_TITLE_MAX, titleProblem } from "./eventTextRules";
 import {
   DATE_OPTIONS_MAX,
@@ -928,6 +929,8 @@ export function ideaInputFromDraft(draft: Record<string, any> | null | undefined
   };
   const startDay = day(draft.startDate);
   const endDay = day(draft.endDate);
+  const startTime = typeof draft.startTime === "string" ? draft.startTime : "";
+  const loadedEnd = typeof draft.endTime === "string" ? draft.endTime : "";
   return {
     ...EMPTY_IDEA,
     title: String(draft.title ?? ""),
@@ -940,8 +943,11 @@ export function ideaInputFromDraft(draft: Record<string, any> | null | undefined
     dateMode: concept.dateMode,
     exactStart: concept.dateMode === "exact" ? startDay : "",
     exactEnd: concept.dateMode === "exact" && endDay && endDay !== startDay ? endDay : "",
-    startTime: typeof draft.startTime === "string" ? draft.startTime : "",
-    endTime: typeof draft.endTime === "string" ? draft.endTime : "",
+    startTime,
+    // A start with no end, or an end that cannot be right, is start + 2 hours (Tim, 15 Dec).
+    endTime: concept.dateMode === "exact"
+      ? endTimeFor({ start: startTime, end: loadedEnd, sameDay: !endDay || endDay === startDay })
+      : loadedEnd,
     periodStart: concept.periodStart ?? "",
     periodEnd: concept.periodEnd ?? "",
     dayPreference: concept.dayPreference,

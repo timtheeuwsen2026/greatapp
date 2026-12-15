@@ -158,8 +158,35 @@ describe('Create experience — screen 1, idea, date, place', () => {
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'What do you want to do?' })).toBeInTheDocument());
     expect(lastDraftCall()[2]).toMatchObject({
-      startDate: '2026-10-31T12:00:00.000Z', endDate: '2026-10-31T12:00:00.000Z', startTime: '16:00', type: 'one-day',
+      startDate: '2026-10-31T12:00:00.000Z', endDate: '2026-10-31T12:00:00.000Z', startTime: '16:00', endTime: '18:00', type: 'one-day',
     });
+  });
+
+  it('shows no time that was not chosen, and ends 2 hours after the start (Tim, 15 Dec)', () => {
+    renderFlow();
+    const start = screen.getByTestId('idea-start-time') as HTMLInputElement;
+    const end = screen.getByTestId('idea-end-time') as HTMLInputElement;
+    // Nothing to derive from: both stay empty, and say so with a plain placeholder.
+    expect(start.value).toBe('');
+    expect(end.value).toBe('');
+    expect(screen.getAllByTestId('time-field-empty')).toHaveLength(2);
+
+    fireEvent.change(start, { target: { value: '18:00' } });
+    expect(end.value).toBe('20:00');
+    fireEvent.change(start, { target: { value: '23:30' } });
+    expect(end.value).toBe('01:30');
+    expect(screen.queryByTestId('time-field-empty')).toBeNull();
+  });
+
+  it('keeps an end time the host typed when the start changes later', () => {
+    renderFlow();
+    fireEvent.change(screen.getByTestId('idea-start-time'), { target: { value: '18:00' } });
+    fireEvent.change(screen.getByTestId('idea-end-time'), { target: { value: '22:30' } });
+    fireEvent.change(screen.getByTestId('idea-start-time'), { target: { value: '19:00' } });
+    expect((screen.getByTestId('idea-end-time') as HTMLInputElement).value).toBe('22:30');
+    // An end that is no longer after the start is start + 2 hours again.
+    fireEvent.change(screen.getByTestId('idea-start-time'), { target: { value: '23:00' } });
+    expect((screen.getByTestId('idea-end-time') as HTMLInputElement).value).toBe('01:00');
   });
 
   it('refuses a date in the past', async () => {

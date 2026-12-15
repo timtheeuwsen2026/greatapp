@@ -88,6 +88,8 @@ import { VenueDateConflictNotice } from "@/components/VenueDateConflictNotice";
 import { IdeaPeriodCard, IdeaSummaryCard } from "@/components/CreateFlow/IdeaSummaryCard";
 import { useVenueDateConflicts } from "@/hooks/useVenueDateConflicts";
 import { toCalendarDateISO, toDateOnly } from "@shared/calendarDates";
+import { endTimeFor } from "@shared/defaultEndTime";
+import { TimeField } from "@/components/ui/time-field";
 import { ALL_EVENT_CATEGORY_VALUES, activityById, eventCategoryLabel } from "@shared/eventCategories";
 import ActivityPicker from "@/components/ActivityPicker";
 import PlaceFinder from "@/components/PlaceFinder";
@@ -671,7 +673,7 @@ interface EventBuilderProps {
 }
 
 // Client-side normalization to prevent bad payloads
-function normalizeDraftForSave(draft: any) {
+export function normalizeDraftForSave(draft: any) {
   const copy = normalizeEventTripFields(draft);
   // A trip runs "12 to 16 August" wherever it is read from, so these are
   // anchored to the day rather than to the creator's local midnight.
@@ -716,8 +718,9 @@ function normalizeEventTripFields(draft: any) {
   }
 
   if (type === 'multi-day') {
-    copy.startTime = '';
-    copy.endTime = '';
+    // A trip keeps its start and end time (A2): clearing them here sent the
+    // server an empty time on every save, so a trip could never be published
+    // and its times came back empty and red (Tim, 15 Dec).
     copy.standingCapacity = null;
     copy.seatedCapacity = null;
     const rooms = Array.isArray(copy.rooms) ? copy.rooms : [];
@@ -744,6 +747,9 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
   const [draftLoaded, setDraftLoaded] = useState(false);
   const [lastAutoSaveTime, setLastAutoSaveTime] = useState<number>(0);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // The red "required" on the time fields waits for a try to continue or
+  // submit; a step that has just opened shows nothing red (Tim, 15 Dec).
+  const [timesTried, setTimesTried] = useState(false);
   // A save the server refused. Distinct from a network blip: retrying changes
   // nothing, so the creator has to be told rather than shown a stale "Saved".
   const [autosaveRejected, setAutosaveRejected] = useState(false);
@@ -1310,8 +1316,18 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
     // Map MVG fields and ensure image fields are properly handled
     const derivedPromotionDealType = data.promotionDealType
       ?? (data.influencerPromotionEnabled ? 'commission_per_ticket' : null);
+    // A start with no end, or an end that cannot be right, gets start + 2 hours
+    // (Tim, 15 Dec). Nothing is filled when there is no start.
+    const loadedStartDay = data.startDate ? toDateOnly(data.startDate) ?? '' : '';
+    const loadedEndDay = data.endDate ? toDateOnly(data.endDate) ?? '' : '';
+    const loadedEndTime = endTimeFor({
+      start: data.startTime,
+      end: data.endTime,
+      sameDay: data.type !== 'multi-day' || !loadedEndDay || loadedEndDay === loadedStartDay,
+    });
     return {
       ...data,
+      endTime: loadedEndTime,
       requireMinimumParticipants: data.mvgEnabled !== undefined ? data.mvgEnabled : true,
       minimumParticipants: data.mvgMinimumSize || data.minimumParticipants || 6,
       mvgDeadlineDays: data.mvgDeadlineDays ?? 7,
@@ -1545,6 +1561,25 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
         variant: "destructive",
       });
       return;
+    }
+
+    // The start and the end time are required (A2). Held here, with the red on
+    // the fields, not when the step first opens (Tim, 15 Dec).
+    if (currentStep === DATES_STEP_ID) {
+      const times = form.getValues();
+      const missingStart = !String(times.startTime ?? '').trim();
+      const missingEnd = !String(times.endTime ?? '').trim();
+      if (missingStart || missingEnd) {
+        setTimesTried(true);
+        const trip = times.type === 'multi-day';
+        toast({
+          title: missingStart
+            ? (trip ? "Please add the time your trip starts" : "Please add a start time for your single-day event")
+            : (trip ? "Please add the time your trip ends" : "Please add an end time for your single-day event"),
+          variant: "destructive",
+        });
+        return;
+      }
     }
 
     // A Paid ticket at 0 is refused at this step's Next (Tim, 14 Dec). The
@@ -2170,6 +2205,8 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
   const handleSubmit = async (data: EventBuilderData) => {
     // Prevent duplicate submissions
     if (isPublishing) return;
+    // From here a missing time is shown red on its field.
+    setTimesTried(true);
 
     // The step gate should have caught this, but a creator can reach Terms by
     // clicking the step rail, and the venue's calendar can change underneath
@@ -2863,7 +2900,7 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
       case 2:
         return <MediaStep form={form} isSaving={isSaving} setIsSaving={setIsSaving} autoSaveMutation={autoSaveMutation} />;
       case 3:
-        return <DatesStep form={form} editingExperienceId={editingExperienceId} />;
+        return <DatesStep form={form} editingExperienceId={editingExperienceId} showTimeErrors={timesTried} />;
       case 4:
         return <VenueStepWrapper form={form} editingExperienceId={editingExperienceId} />;
       case 5:
@@ -3314,7 +3351,7 @@ function MediaStep({ form, isSaving, setIsSaving, autoSaveMutation }: { form: an
   );
 }
 
-function DatesStep({ form, editingExperienceId }: { form: any; editingExperienceId?: string }) {
+export function DatesStep({ form, editingExperienceId, showTimeErrors = false }: { form: any; editingExperienceId?: string; showTimeErrors?: boolean }) {
   // Controlled so a selection closes the popover. Left open it overlays the
   // time fields directly beneath it and swallows the next click.
   const [startDateOpen, setStartDateOpen] = useState(false);
@@ -3333,8 +3370,12 @@ function DatesStep({ form, editingExperienceId }: { form: any; editingExperience
 
   // Inline validation — surface required-field issues right at the input
   // instead of only at publish time. Times are required for both kinds (A2).
-  const startTimeMissing = !startTime || String(startTime).trim() === '';
-  const endTimeMissing = !endTime || String(endTime).trim() === '';
+  // Red only once they tried to continue or submit (Tim, 15 Dec).
+  const startTimeMissing = showTimeErrors && (!startTime || String(startTime).trim() === '');
+  const endTimeMissing = showTimeErrors && (!endTime || String(endTime).trim() === '');
+  // A day event ends the day it starts; a trip ends on a later day, so its end
+  // time may be earlier than its start time.
+  const endsSameDay = isSingleDayEvent || !(startDate && endDate && (toDateOnly(endDate) ?? '') > (toDateOnly(startDate) ?? ''));
   const nights = startDate && endDate
     ? Math.max(0, Math.round((Date.parse(`${toDateOnly(endDate)}T00:00:00Z`) - Date.parse(`${toDateOnly(startDate)}T00:00:00Z`)) / 86_400_000) || 0)
     : 0;
@@ -3567,10 +3608,24 @@ function DatesStep({ form, editingExperienceId }: { form: any; editingExperience
               <FormItem>
                 <FormLabel>Start Time *</FormLabel>
                 <FormControl>
-                  <Input
-                    type="time"
+                  <TimeField
                     {...field}
                     value={field.value || ''}
+                    // The end time follows the start (start + 2 hours) until it is
+                    // edited by hand (Tim, 15 Dec).
+                    onChange={(event) => {
+                      const nextStart = event.target.value;
+                      const nextEnd = endTimeFor({
+                        start: nextStart,
+                        end: form.getValues('endTime'),
+                        previousStart: field.value,
+                        sameDay: endsSameDay,
+                      });
+                      field.onChange(nextStart);
+                      if (nextEnd !== (form.getValues('endTime') || '')) {
+                        form.setValue('endTime', nextEnd, { shouldDirty: true, shouldValidate: true });
+                      }
+                    }}
                     className={`w-full ${startTimeMissing ? 'border-destructive focus-visible:ring-destructive' : ''}`}
                     aria-invalid={startTimeMissing}
                     data-testid="input-start-time"
@@ -3598,8 +3653,7 @@ function DatesStep({ form, editingExperienceId }: { form: any; editingExperience
               <FormItem>
                 <FormLabel>End Time *</FormLabel>
                 <FormControl>
-                  <Input
-                    type="time"
+                  <TimeField
                     {...field}
                     value={field.value || ''}
                     className={`w-full ${endTimeMissing ? 'border-destructive focus-visible:ring-destructive' : ''}`}

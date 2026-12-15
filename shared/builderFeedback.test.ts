@@ -86,6 +86,30 @@ describe("end time in the idea flow (A2)", () => {
     const fields = buildIdeaDraftFields(idea({ ...exact, startTime: "09:30", endTime: "11:00" }));
     expect(ideaInputFromDraft(fields)).toMatchObject({ startTime: "09:30", endTime: "11:00" });
   });
+
+  it("fills start + 2 hours when a reopened idea has a start but no end (Tim, 15 Dec)", () => {
+    const fields = buildIdeaDraftFields(idea({ ...exact, startTime: "18:00", endTime: "" }));
+    expect(fields.endTime).toBeNull();
+    expect(ideaInputFromDraft(fields)).toMatchObject({ startTime: "18:00", endTime: "20:00" });
+    expect(ideaInputFromDraft({ ...fields, startTime: "23:30" })).toMatchObject({ endTime: "01:30" });
+  });
+
+  it("fills start + 2 hours over an end that cannot be right, and keeps one that can", () => {
+    const fields = buildIdeaDraftFields(idea({ ...exact, startTime: "18:00", endTime: "19:00" }));
+    expect(ideaInputFromDraft({ ...fields, endTime: "17:00" })).toMatchObject({ endTime: "20:00" });
+    expect(ideaInputFromDraft({ ...fields, endTime: "soon" })).toMatchObject({ endTime: "20:00" });
+    expect(ideaInputFromDraft({ ...fields, endTime: "22:30" })).toMatchObject({ endTime: "22:30" });
+  });
+
+  it("invents nothing when there is no start", () => {
+    const fields = buildIdeaDraftFields(idea({ ...exact }));
+    expect(ideaInputFromDraft(fields)).toMatchObject({ startTime: "", endTime: "" });
+  });
+
+  it("lets a trip end earlier in the day than it starts", () => {
+    const fields = buildIdeaDraftFields(idea({ ...exact, exactEnd: "2026-12-07", startTime: "18:00", endTime: "09:00" }));
+    expect(ideaInputFromDraft(fields)).toMatchObject({ startTime: "18:00", endTime: "09:00" });
+  });
 });
 
 describe("partner screens (66.36 names)", () => {

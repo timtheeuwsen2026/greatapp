@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { MapPin, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { TimeField } from "@/components/ui/time-field";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
@@ -12,6 +13,7 @@ import { cn } from "@/lib/utils";
 import ActivityPicker from "@/components/ActivityPicker";
 import { categoryLabel, isActivity } from "@shared/eventCategories";
 import { DATE_OPTIONS_MAX } from "@shared/ideaDates";
+import { endTimeFor } from "@shared/defaultEndTime";
 import { titleOutsideRule, titleRuleHint } from "@shared/eventTextRules";
 import { AddPhotoSlot, IdeaCardFace } from "@/components/events/IdeaCard";
 import { useAuth } from "@/hooks/useAuth";
@@ -239,6 +241,27 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
       // The rows of Several options and Period share one message.
       if ("optionRows" in changes || "periodRows" in changes) delete next.dateOptions;
       return next;
+    });
+  };
+
+  // The end time follows the start (start + 2 hours) until it is edited by hand
+  // (Tim, 15 Dec). Worked out from the answers as they are, so two quick taps
+  // never read a stale start.
+  const setStartTime = (value: string) => {
+    setInput((current) => ({
+      ...current,
+      startTime: value,
+      endTime: endTimeFor({
+        start: value,
+        end: current.endTime,
+        previousStart: current.startTime,
+        sameDay: !current.exactEnd || current.exactEnd === current.exactStart,
+      }),
+    }));
+    setSaveError(null);
+    setErrors((current) => {
+      const { startTime: _start, endTime: _end, ...rest } = current;
+      return rest;
     });
   };
 
@@ -697,12 +720,12 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                         <Label htmlFor="idea-start-time" className="text-sm text-gray-600">
                           Start time (optional)
                         </Label>
-                        <Input
+                        <TimeField
                           id="idea-start-time"
-                          type="time"
                           value={input.startTime}
-                          onChange={(event) => patch({ startTime: event.target.value })}
+                          onChange={(event) => setStartTime(event.target.value)}
                           className="mt-1 h-12 rounded-xl text-base"
+                          maskClassName="mt-1 rounded-[0.7rem]"
                           data-testid="idea-start-time"
                         />
                         <FieldError message={errors.startTime} testId="idea-error-start-time" />
@@ -711,12 +734,12 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                         <Label htmlFor="idea-end-time" className="text-sm text-gray-600">
                           End time (optional)
                         </Label>
-                        <Input
+                        <TimeField
                           id="idea-end-time"
-                          type="time"
                           value={input.endTime}
                           onChange={(event) => patch({ endTime: event.target.value })}
                           className="mt-1 h-12 rounded-xl text-base"
+                          maskClassName="mt-1 rounded-[0.7rem]"
                           data-testid="idea-end-time"
                         />
                         <FieldError message={errors.endTime} testId="idea-error-end-time" />

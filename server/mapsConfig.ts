@@ -5,9 +5,11 @@ import type { Express } from "express";
  * baked into the build (Tim, 15 Dec: the idea builder's Where uses the same
  * Google map and search as the event builder).
  *
- * A key added on Railway as GOOGLE_MAPS_API_KEY works on the next page load,
+ * A key added on Railway as GOOGLE_MAPS_BROWSER_KEY works on the next page load,
  * with no rebuild. VITE_GOOGLE_MAPS_API_KEY is read too, for an environment
- * that already has it. A browser Maps key is public by nature: it is sent to
+ * that already has it. The name is its own on purpose: a server-side key kept
+ * under another name (for example GOOGLE_MAPS_API_KEY) is never sent here,
+ * because whatever this returns is visible to every visitor. A browser Maps key is public by nature: it is sent to
  * Google from every visitor's browser and is protected by its referrer
  * restriction in the Google Cloud console, not by being hidden.
  *
@@ -15,7 +17,7 @@ import type { Express } from "express";
  * OpenStreetMap.
  */
 export function mapsConfig(env: NodeJS.ProcessEnv = process.env) {
-  const key = String(env.GOOGLE_MAPS_API_KEY || env.VITE_GOOGLE_MAPS_API_KEY || "").trim();
+  const key = String(env.GOOGLE_MAPS_BROWSER_KEY || env.VITE_GOOGLE_MAPS_API_KEY || "").trim();
   return { googleMapsKey: key || null };
 }
 

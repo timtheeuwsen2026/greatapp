@@ -27,7 +27,7 @@ const OSM_CREDIT = "© OpenStreetMap contributors";
  * use this one finder, so they behave the same (Tim, 15 Dec).
  *
  *  - With a Google Maps key (the build's VITE_GOOGLE_MAPS_API_KEY, or
- *    GOOGLE_MAPS_API_KEY on the server, read at runtime): Google Places
+ *    GOOGLE_MAPS_BROWSER_KEY on the server, read at runtime): Google Places
  *    suggestions and a Google map. See client/src/lib/googleMaps.ts.
  *  - Without one, or when Google refuses the key: Leaflet with OpenStreetMap
  *    tiles (the credit line is required), and Geoapify or Photon for the

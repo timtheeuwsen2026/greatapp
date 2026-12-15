@@ -18,7 +18,7 @@ import { googleIfAvailable, googleSuggest } from "@/lib/googleMaps";
  *
  *  - **It degrades to a plain input.** Google Places needs a billable API key,
  *    and one is not configured in every environment. Without a key (the
- *    build's `VITE_GOOGLE_MAPS_API_KEY`, or `GOOGLE_MAPS_API_KEY` on the
+ *    build's `VITE_GOOGLE_MAPS_API_KEY`, or `GOOGLE_MAPS_BROWSER_KEY` on the
  *    server, read at runtime: see @/lib/googleMaps) this is exactly the field
  *    it replaced — no error, no empty dropdown, no blocked form. The
  *    suggestions appear the day the key is set, with no code change and no

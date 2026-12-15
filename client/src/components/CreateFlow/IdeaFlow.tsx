@@ -829,7 +829,9 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
               <div>
                 <Label htmlFor="idea-place" className="text-base font-semibold">Where?</Label>
                 {/* Any place on the map (Tim, 27 Nov, point 1; board U5b): search
-                    OpenStreetMap or drop a pin. The city comes from the place. */}
+                    or drop a pin. The city comes from the place. The same
+                    finder as the event builder: Google when the site has a
+                    key, OpenStreetMap otherwise (Tim, 15 Dec). */}
                 <div className="mt-2" id="idea-place">
                   <PlaceFinder
                     value={input.place ? { label: input.place, city: input.placeCity, lat: input.placeLat, lng: input.placeLng } : null}

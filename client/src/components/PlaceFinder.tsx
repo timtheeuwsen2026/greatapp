@@ -4,18 +4,38 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { normalizeCityName } from "@shared/cities";
 import { searchPlaces, reversePlace, type FoundPlace } from "@/lib/placeSearch";
+import {
+  createGooglePinMap,
+  googleIfAvailable,
+  googleRefused,
+  googleReverse,
+  googleSuggest,
+  newGoogleSession,
+  onGoogleRefused,
+  type PinMap,
+  type PinMapOptions,
+  type PlaceSuggestion,
+} from "@/lib/googleMaps";
 
 /** The credit OpenStreetMap asks for, next to the search and the map (Tim, 29 Nov). */
 const OSM_CREDIT = "© OpenStreetMap contributors";
 
 /**
  * "Where is it?" (Tim, 27 Nov, point 1; boards U5b and build page 7): search
- * any place on OpenStreetMap, or drop a pin on the map. The city comes from
- * the place, so it is never asked a second time.
+ * any place, or drop a pin on the map. The city comes from the place, so it
+ * is never asked a second time. The idea builder and the event builder both
+ * use this one finder, so they behave the same (Tim, 15 Dec).
  *
- * The map is Leaflet with OpenStreetMap tiles (the credit line is required).
- * The search is Geoapify (OpenStreetMap data) when VITE_GEOAPIFY_KEY is set,
- * otherwise the free Photon service: see client/src/lib/placeSearch.ts.
+ *  - With a Google Maps key (the build's VITE_GOOGLE_MAPS_API_KEY, or
+ *    GOOGLE_MAPS_API_KEY on the server, read at runtime): Google Places
+ *    suggestions and a Google map. See client/src/lib/googleMaps.ts.
+ *  - Without one, or when Google refuses the key: Leaflet with OpenStreetMap
+ *    tiles (the credit line is required), and Geoapify or Photon for the
+ *    search. See client/src/lib/placeSearch.ts.
+ *
+ * In both, the suggestions sit above the map, and a picked place puts a pin
+ * on the map and centres it there (Tim, 15 Dec: "the search suggestion is
+ * hidden behind the map and no pin appears").
  */
 export type PlaceValue = {
   /** What people read: "Bogatell Beach, Barcelona". */
@@ -26,33 +46,108 @@ export type PlaceValue = {
 };
 
 const LEAFLET_VERSION = "1.9.4";
+const LEAFLET_BASE = `https://unpkg.com/leaflet@${LEAFLET_VERSION}/dist`;
 const CITY_CENTRES: Record<string, [number, number]> = {
   Barcelona: [41.3874, 2.1686],
   Amsterdam: [52.3676, 4.9041],
 };
 
 let leafletPromise: Promise<any> | null = null;
-/** Loads Leaflet once, from the CDN, the same way the old address field loaded Google. */
+/**
+ * Loads Leaflet once, from the CDN, and resolves when both its script and its
+ * stylesheet are in. The pin's image path is set by hand: Leaflet otherwise
+ * guesses it from the stylesheet, and a guess made before the stylesheet
+ * arrives is ".../distmarker-icon.png", kept for the whole visit, which is a
+ * broken image and no visible pin (Tim, 15 Dec).
+ */
 export function loadLeaflet(): Promise<any> {
   if (typeof window === "undefined") return Promise.reject(new Error("no window"));
-  if ((window as any).L) return Promise.resolve((window as any).L);
+  const ready = (L: any) => {
+    if (L?.Icon?.Default) L.Icon.Default.imagePath = `${LEAFLET_BASE}/images/`;
+    return L;
+  };
+  if ((window as any).L && document.querySelector('link[data-leaflet="css"]')) {
+    return Promise.resolve(ready((window as any).L));
+  }
   if (leafletPromise) return leafletPromise;
   leafletPromise = new Promise((resolve, reject) => {
     const css = document.createElement("link");
     css.rel = "stylesheet";
-    css.href = `https://unpkg.com/leaflet@${LEAFLET_VERSION}/dist/leaflet.css`;
+    css.href = `${LEAFLET_BASE}/leaflet.css`;
+    css.setAttribute("data-leaflet", "css");
+    const cssReady = new Promise<void>((done) => {
+      css.onload = () => done();
+      // Without the stylesheet the map is untidy but still works.
+      css.onerror = () => done();
+      window.setTimeout(done, 10000);
+    });
     document.head.appendChild(css);
-    const script = document.createElement("script");
-    script.src = `https://unpkg.com/leaflet@${LEAFLET_VERSION}/dist/leaflet.js`;
-    script.async = true;
-    script.onload = () => resolve((window as any).L);
-    script.onerror = () => {
-      leafletPromise = null;
-      reject(new Error("The map could not load"));
-    };
-    document.head.appendChild(script);
+
+    const scriptReady = new Promise<any>((done, fail) => {
+      if ((window as any).L) return done((window as any).L);
+      const script = document.createElement("script");
+      script.src = `${LEAFLET_BASE}/leaflet.js`;
+      script.async = true;
+      script.onload = () => done((window as any).L);
+      script.onerror = () => {
+        script.remove();
+        fail(new Error("The map could not load"));
+      };
+      document.head.appendChild(script);
+    });
+
+    Promise.all([scriptReady, cssReady]).then(
+      ([L]) => resolve(ready(L)),
+      (error) => {
+        leafletPromise = null;
+        css.remove();
+        reject(error);
+      },
+    );
   });
   return leafletPromise;
+}
+
+/** A Leaflet map with one draggable pin. */
+function createLeafletPinMap(L: any, box: HTMLElement, options: PinMapOptions): PinMap {
+  const map = L.map(box).setView(options.centre, options.zoom);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: OSM_CREDIT,
+  }).addTo(map);
+  map.on("click", (event: any) => options.onPick(event.latlng.lat, event.latlng.lng));
+  let marker: any = null;
+  return {
+    setPin(lat, lng) {
+      if (!marker) {
+        marker = L.marker([lat, lng], { draggable: true }).addTo(map);
+        marker.on("dragend", () => {
+          const point = marker.getLatLng();
+          options.onPick(point.lat, point.lng);
+        });
+      } else {
+        marker.setLatLng([lat, lng]);
+      }
+    },
+    centreOn(lat, lng) {
+      map.setView([lat, lng], Math.max(map.getZoom(), 15));
+    },
+    refresh() {
+      map.invalidateSize();
+    },
+    remove() {
+      map.remove();
+      marker = null;
+    },
+  };
+}
+
+type Engine = "google" | "osm";
+
+/** Google when the site has a working key, else OpenStreetMap. */
+async function pickEngine(): Promise<{ engine: Engine; google: any | null }> {
+  const google = await googleIfAvailable().catch(() => null);
+  return google ? { engine: "google", google } : { engine: "osm", google: null };
 }
 
 function placeToValue(place: FoundPlace): PlaceValue {
@@ -61,6 +156,16 @@ function placeToValue(place: FoundPlace): PlaceValue {
     city: normalizeCityName(place.city) ?? null,
     lat: place.lat,
     lng: place.lng,
+  };
+}
+
+function fromOsm(place: FoundPlace, index: number): PlaceSuggestion {
+  return {
+    id: `${place.lat},${place.lng},${index}`,
+    name: place.name,
+    detail: place.detail,
+    description: place.label,
+    place,
   };
 }
 
@@ -81,27 +186,55 @@ export default function PlaceFinder({
   showMapInitially?: boolean;
 }) {
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<FoundPlace[]>([]);
+  const [results, setResults] = useState<PlaceSuggestion[]>([]);
   const [searching, setSearching] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [showMap, setShowMap] = useState(showMapInitially);
   const [mapError, setMapError] = useState<string | null>(null);
+  // Which search and map are in use: known after the first search or map.
+  const [engine, setEngine] = useState<Engine | null>(null);
+  const [mapReady, setMapReady] = useState(0);
   const mapBox = useRef<HTMLDivElement>(null);
-  const map = useRef<any>(null);
-  const marker = useRef<any>(null);
+  const pinMap = useRef<{ engine: Engine; map: PinMap } | null>(null);
+  const session = useRef<any>(undefined);
+  const mounted = useRef(true);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const cityHintRef = useRef(cityHint);
+  cityHintRef.current = cityHint;
 
   const centre = (): [number, number] => {
-    if (value?.lat != null && value?.lng != null) return [value.lat, value.lng];
-    return CITY_CENTRES[normalizeCityName(cityHint) ?? ""] ?? CITY_CENTRES.Barcelona;
+    const current = valueRef.current;
+    if (current?.lat != null && current?.lng != null) return [current.lat, current.lng];
+    return CITY_CENTRES[normalizeCityName(cityHintRef.current) ?? ""] ?? CITY_CENTRES.Barcelona;
   };
+
+  useEffect(() => {
+    mounted.current = true;
+    // Google refused the key after it loaded: carry on with OpenStreetMap.
+    const stop = onGoogleRefused(() => {
+      if (!mounted.current) return;
+      pinMap.current?.map.remove();
+      pinMap.current = null;
+      setEngine("osm");
+    });
+    return () => {
+      mounted.current = false;
+      stop();
+      pinMap.current?.map.remove();
+      pinMap.current = null;
+    };
+  }, []);
 
   // Search as you type, a little after the last key.
   useEffect(() => {
     const words = query.trim();
     if (words.length < 3) {
       setResults([]);
+      setSearching(false);
       return;
     }
     let cancelled = false;
@@ -110,7 +243,21 @@ export default function PlaceFinder({
       setFailed(false);
       try {
         const [lat, lng] = centre();
-        const found = await searchPlaces(words, { lat, lng });
+        const picked = await pickEngine();
+        if (cancelled) return;
+        setEngine(picked.engine);
+        let found: PlaceSuggestion[] | null = null;
+        if (picked.google) {
+          try {
+            session.current ??= newGoogleSession(picked.google);
+            found = await googleSuggest(picked.google, words, { near: { lat, lng }, session: session.current });
+          } catch (error) {
+            // Places not enabled on the key, or over quota: OpenStreetMap still answers.
+            console.warn("Google place search failed, using OpenStreetMap:", error);
+            found = null;
+          }
+        }
+        if (!found) found = (await searchPlaces(words, { lat, lng })).map(fromOsm);
         if (!cancelled) setResults(found);
       } catch {
         if (!cancelled) setFailed(true);
@@ -125,69 +272,77 @@ export default function PlaceFinder({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 
-  const placePin = (L: any, lat: number, lng: number) => {
-    if (!map.current) return;
-    if (!marker.current) {
-      marker.current = L.marker([lat, lng], { draggable: true }).addTo(map.current);
-      marker.current.on("dragend", () => {
-        const point = marker.current.getLatLng();
-        void pinAt(point.lat, point.lng);
-      });
-    } else {
-      marker.current.setLatLng([lat, lng]);
-    }
-  };
-
   const pinAt = async (lat: number, lng: number) => {
-    const L = (window as any).L;
-    if (L) placePin(L, lat, lng);
+    pinMap.current?.map.setPin(lat, lng);
+    const plain = { label: `Pin at ${lat.toFixed(5)}, ${lng.toFixed(5)}`, city: normalizeCityName(cityHintRef.current) ?? null, lat, lng };
+    let found: FoundPlace | null = null;
     try {
-      const found = await reversePlace(lat, lng);
-      onChangeRef.current(found
-        ? { ...placeToValue(found), lat, lng }
-        : { label: `Pin at ${lat.toFixed(5)}, ${lng.toFixed(5)}`, city: normalizeCityName(cityHint) ?? null, lat, lng });
+      const google = pinMap.current?.engine === "google" ? (window as any).google : null;
+      if (google && !googleRefused()) {
+        try {
+          found = await googleReverse(google, lat, lng);
+        } catch {
+          found = await reversePlace(lat, lng);
+        }
+      } else {
+        found = await reversePlace(lat, lng);
+      }
     } catch {
-      onChangeRef.current({ label: `Pin at ${lat.toFixed(5)}, ${lng.toFixed(5)}`, city: normalizeCityName(cityHint) ?? null, lat, lng });
+      found = null;
     }
+    if (!mounted.current) return;
+    onChangeRef.current(found ? { ...placeToValue(found), lat, lng } : plain);
   };
 
-  // The map, once it is opened.
+  // The map, once it is opened. Hiding it keeps it, so opening it again does
+  // not build (and download) a second one.
   useEffect(() => {
-    if (!showMap || !mapBox.current || map.current) return;
+    if (!showMap) return;
+    if (pinMap.current) {
+      pinMap.current.map.refresh();
+      return;
+    }
     let cancelled = false;
-    loadLeaflet()
-      .then((L) => {
-        if (cancelled || !mapBox.current) return;
-        const [lat, lng] = centre();
-        map.current = L.map(mapBox.current).setView([lat, lng], value?.lat != null ? 16 : 13);
-        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-          maxZoom: 19,
-          attribution: "© OpenStreetMap contributors",
-        }).addTo(map.current);
-        if (value?.lat != null && value?.lng != null) placePin(L, value.lat, value.lng);
-        map.current.on("click", (event: any) => void pinAt(event.latlng.lat, event.latlng.lng));
-      })
-      .catch((error) => setMapError(error?.message || "The map could not load"));
+    (async () => {
+      try {
+        const picked = engine === "osm" || googleRefused() ? { engine: "osm" as Engine, google: null } : await pickEngine();
+        if (cancelled || !mapBox.current || pinMap.current) return;
+        const current = valueRef.current;
+        const hasPin = current?.lat != null && current?.lng != null;
+        const options: PinMapOptions = {
+          centre: centre(),
+          zoom: hasPin ? 16 : 13,
+          onPick: (lat, lng) => void pinAt(lat, lng),
+        };
+        let map: PinMap;
+        if (picked.google) {
+          map = createGooglePinMap(picked.google, mapBox.current, options);
+        } else {
+          const L = await loadLeaflet();
+          if (cancelled || !mapBox.current || pinMap.current) return;
+          map = createLeafletPinMap(L, mapBox.current, options);
+        }
+        pinMap.current = { engine: picked.engine, map };
+        setEngine(picked.engine);
+        if (hasPin) map.setPin(current!.lat!, current!.lng!);
+        setMapReady((count) => count + 1);
+      } catch (error: any) {
+        if (!cancelled) setMapError(error?.message || "The map could not load");
+      }
+    })();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showMap]);
+  }, [showMap, engine === "osm"]);
 
-  // A place picked from the list moves the pin.
+  // A place picked from the list moves the pin and centres the map on it.
   useEffect(() => {
-    const L = (window as any).L;
-    if (!L || !map.current || value?.lat == null || value?.lng == null) return;
-    placePin(L, value.lat, value.lng);
-    map.current.setView([value.lat, value.lng], Math.max(map.current.getZoom(), 15));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value?.lat, value?.lng]);
-
-  useEffect(() => () => {
-    map.current?.remove?.();
-    map.current = null;
-    marker.current = null;
-  }, []);
+    const map = pinMap.current?.map;
+    if (!map || value?.lat == null || value?.lng == null) return;
+    map.setPin(value.lat, value.lng);
+    map.centreOn(value.lat, value.lng);
+  }, [value?.lat, value?.lng, mapReady]);
 
   const takeTyped = () => {
     const label = query.trim();
@@ -197,11 +352,34 @@ export default function PlaceFinder({
     setResults([]);
   };
 
-  const pick = (place: FoundPlace) => {
-    onChange(placeToValue(place));
+  const pick = async (suggestion: PlaceSuggestion) => {
+    if (picking) return;
+    let place = suggestion.place ?? null;
+    if (!place && suggestion.resolve) {
+      setPicking(true);
+      try {
+        place = await suggestion.resolve();
+      } catch (error) {
+        console.warn("Could not open the picked place:", error);
+        place = null;
+      } finally {
+        if (mounted.current) setPicking(false);
+      }
+      // The pick ends Google's search session; the next search starts a new one.
+      session.current = undefined;
+    }
+    if (!mounted.current) return;
+    onChange(place
+      ? placeToValue(place)
+      // Google found it but would not say where: keep the words, without a pin.
+      : { label: suggestion.description || suggestion.name, city: normalizeCityName(cityHint) ?? null, lat: null, lng: null });
     setQuery("");
     setResults([]);
+    // The pin is the answer to "where": show it.
+    if (place) setShowMap(true);
   };
+
+  const credit = engine === "google" ? "powered by Google" : engine === "osm" ? `Search: ${OSM_CREDIT}` : null;
 
   return (
     <div className="space-y-2" data-testid={`${testIdPrefix}-finder`}>
@@ -225,28 +403,39 @@ export default function PlaceFinder({
           </button>
         </div>
       ) : (
-        <div className="relative">
+        // Above the map: Leaflet's layers go up to z-index 1000 and Google's
+        // are high too, so the list and the map each get their own layer.
+        <div className="relative z-20">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
           <Input
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              // Enter (the keyboard's Search key) picks the first place. It
+              // never sends the whole form on to the next screen.
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              if (results[0]) void pick(results[0]);
+            }}
             placeholder={placeholder}
             className="h-12 rounded-xl pl-9 text-base"
             aria-label="Search a place"
             autoComplete="off"
+            enterKeyHint="search"
             data-testid={`${testIdPrefix}-search`}
           />
           {query.trim().length >= 2 && (
-            <ul className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-white shadow-lg dark:bg-gray-900" role="listbox">
-              {searching && results.length === 0 && <li className="px-3 py-2 text-sm text-gray-500">Searching…</li>}
+            <ul className="absolute z-50 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-white shadow-lg dark:bg-gray-900" role="listbox" data-testid={`${testIdPrefix}-results`}>
+              {(searching || picking) && results.length === 0 && <li className="px-3 py-2 text-sm text-gray-500">Searching…</li>}
               {failed && <li className="px-3 py-2 text-sm text-gray-500">Search is not available right now. Use what you typed, or drop a pin on the map.</li>}
               {results.map((place, index) => (
-                <li key={`${place.lat},${place.lng},${index}`}>
+                <li key={place.id}>
                   <button
                     type="button"
-                    onClick={() => pick(place)}
-                    className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-800"
+                    onClick={() => void pick(place)}
+                    disabled={picking}
+                    className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-gray-50 disabled:opacity-60 dark:hover:bg-gray-800"
                     data-testid={`${testIdPrefix}-result-${index}`}
                   >
                     <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
@@ -270,9 +459,11 @@ export default function PlaceFinder({
                   Use “{query.trim()}” as written
                 </button>
               </li>
-              <li className="px-3 pb-2 pt-1 text-[11px] text-gray-400" data-testid={`${testIdPrefix}-search-credit`}>
-                Search: {OSM_CREDIT}
-              </li>
+              {credit && (
+                <li className="px-3 pb-2 pt-1 text-[11px] text-gray-400" data-testid={`${testIdPrefix}-search-credit`}>
+                  {credit}
+                </li>
+              )}
             </ul>
           )}
         </div>
@@ -283,32 +474,24 @@ export default function PlaceFinder({
         variant="ghost"
         size="sm"
         className="h-auto px-0 text-sm text-primary hover:bg-transparent hover:underline"
-        onClick={() => {
-          // Hiding removes the map, so opening it again builds a fresh one.
-          if (showMap) {
-            map.current?.remove?.();
-            map.current = null;
-            marker.current = null;
-          }
-          setShowMap((open) => !open);
-        }}
+        onClick={() => setShowMap((open) => !open)}
         data-testid={`${testIdPrefix}-toggle-map`}
       >
         <MapPin className="mr-1 h-4 w-4" />
         {showMap ? "Hide the map" : "Drop a pin on the map"}
       </Button>
-      {showMap && (
-        mapError ? (
-          <p className="text-sm text-gray-500">{mapError}. You can still search above.</p>
-        ) : (
-          <div>
-            <div ref={mapBox} className="h-64 w-full overflow-hidden rounded-xl border" data-testid={`${testIdPrefix}-map`} />
-            <p className="mt-1 flex flex-wrap justify-between gap-x-3 text-xs text-gray-500">
-              <span>Tap the map to drop a pin, or drag the pin to move it.</span>
-              <span data-testid={`${testIdPrefix}-map-credit`}>{OSM_CREDIT}</span>
-            </p>
-          </div>
-        )
+      {mapError ? (
+        showMap && <p className="text-sm text-gray-500">{mapError}. You can still search above.</p>
+      ) : (
+        // Kept while hidden, so the map is built once. `isolate` keeps the
+        // map's own layers inside this box, under the suggestion list.
+        <div className={showMap ? "relative z-0 isolate" : "hidden"}>
+          <div ref={mapBox} className="h-64 w-full overflow-hidden rounded-xl border" data-testid={`${testIdPrefix}-map`} />
+          <p className="mt-1 flex flex-wrap justify-between gap-x-3 text-xs text-gray-500">
+            <span>Tap the map to drop a pin, or drag the pin to move it.</span>
+            {engine !== "google" && <span data-testid={`${testIdPrefix}-map-credit`}>{OSM_CREDIT}</span>}
+          </p>
+        </div>
       )}
     </div>
   );

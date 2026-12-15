@@ -32,6 +32,7 @@ import { notificationService, formatPromotionDealSummary } from "./notifications
 import { getLastEmailAttemptAt } from "./emailDeliveryLedger";
 import { registerOGRoutes } from "./og";
 import { registerAppLinkRoutes } from "./appLinks";
+import { registerMapsConfigRoutes } from "./mapsConfig";
 import { registerAccountDeletionRoutes } from "./accountDeletion";
 import { registerActivityFeedRoutes } from "./activityFeed";
 import { registerProfileAndSlotRoutes } from "./profilesAndSlots";
@@ -2357,6 +2358,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // iOS/Android app: universal-link files and in-app account deletion.
   registerAppLinkRoutes(app);
+  // The Google Maps browser key for the place finder, read at runtime (Tim, 15 Dec).
+  registerMapsConfigRoutes(app);
   registerAccountDeletionRoutes(app);
   registerActivityFeedRoutes(app, db);
   registerProfileAndSlotRoutes(app);

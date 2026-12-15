@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { MapPin } from "lucide-react";
+import { googleIfAvailable, googleSuggest } from "@/lib/googleMaps";
 
 /**
  * An address field that suggests real addresses.
@@ -16,40 +17,18 @@ import { MapPin } from "lucide-react";
  * Two deliberate properties:
  *
  *  - **It degrades to a plain input.** Google Places needs a billable API key,
- *    and one is not configured in every environment. Without
- *    `VITE_GOOGLE_MAPS_API_KEY` this is exactly the field it replaced — no
- *    error, no empty dropdown, no blocked form. The suggestions appear the day
- *    the key is set, with no code change.
+ *    and one is not configured in every environment. Without a key (the
+ *    build's `VITE_GOOGLE_MAPS_API_KEY`, or `GOOGLE_MAPS_API_KEY` on the
+ *    server, read at runtime: see @/lib/googleMaps) this is exactly the field
+ *    it replaced — no error, no empty dropdown, no blocked form. The
+ *    suggestions appear the day the key is set, with no code change and no
+ *    rebuild. It shares the place finder's Google search (Tim, 15 Dec).
  *
  *  - **Typing always wins.** The suggestion list is a convenience, never a
  *    constraint: a pop-up on a beach with no street address has to remain
  *    enterable, so whatever is typed is kept whether or not it was picked from
  *    the list.
  */
-
-let placesLoader: Promise<boolean> | null = null;
-
-/** Load the Places library once per page, whoever asks first. */
-function loadPlaces(apiKey: string): Promise<boolean> {
-  if (placesLoader) return placesLoader;
-
-  placesLoader = new Promise<boolean>((resolve) => {
-    if (typeof window === "undefined") return resolve(false);
-    if ((window as any).google?.maps?.places) return resolve(true);
-
-    const script = document.createElement("script");
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places`;
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve(!!(window as any).google?.maps?.places);
-    // A blocked script, a rejected key, an offline laptop: all the same
-    // answer, which is that the field is a plain text box today.
-    script.onerror = () => resolve(false);
-    document.head.appendChild(script);
-  });
-
-  return placesLoader;
-}
 
 export type AddressAutocompleteProps = {
   value: string;
@@ -73,23 +52,25 @@ export default function AddressAutocomplete({
   country,
   ...rest
 }: AddressAutocompleteProps) {
-  const apiKey = (import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
-  const [ready, setReady] = useState(false);
+  const [google, setGoogle] = useState<any>(null);
   const [suggestions, setSuggestions] = useState<Array<{ id: string; label: string }>>([]);
   const [open, setOpen] = useState(false);
-  const serviceRef = useRef<any>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const latest = useRef("");
 
   useEffect(() => {
-    if (!apiKey) return;
     let cancelled = false;
-    loadPlaces(apiKey).then((loaded) => {
-      if (cancelled || !loaded) return;
-      serviceRef.current = new (window as any).google.maps.places.AutocompleteService();
-      setReady(true);
-    });
-    return () => { cancelled = true; };
-  }, [apiKey]);
+    googleIfAvailable()
+      .then((loaded) => {
+        if (!cancelled && loaded) setGoogle(loaded);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer.current);
+    };
+  }, []);
 
   // Clicking away closes the list without touching what was typed.
   useEffect(() => {
@@ -101,28 +82,25 @@ export default function AddressAutocomplete({
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [open]);
 
-  const requestOptions = useMemo(
-    () => (country ? { componentRestrictions: { country } } : {}),
-    [country],
-  );
-
+  // A little after the last key, so a word typed is one request, not five.
   const search = (text: string) => {
-    if (!ready || !serviceRef.current || text.trim().length < 3) {
+    latest.current = text;
+    window.clearTimeout(timer.current);
+    if (!google || text.trim().length < 3) {
       setSuggestions([]);
       return;
     }
-    serviceRef.current.getPlacePredictions(
-      { input: text, ...requestOptions },
-      (predictions: any[] | null) => {
-        setSuggestions(
-          (predictions || []).slice(0, 5).map((prediction) => ({
-            id: prediction.place_id,
-            label: prediction.description,
-          })),
-        );
+    timer.current = window.setTimeout(async () => {
+      try {
+        const found = await googleSuggest(google, text, { country });
+        if (latest.current !== text) return;
+        setSuggestions(found.slice(0, 5).map((place) => ({ id: place.id, label: place.description })));
         setOpen(true);
-      },
-    );
+      } catch {
+        // Google said no (quota, API off): the field is a plain text box.
+        if (latest.current === text) setSuggestions([]);
+      }
+    }, 250);
   };
 
   return (

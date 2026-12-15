@@ -3885,8 +3885,9 @@ function VenueStep({ form, editingExperienceId }: { form: any; editingExperience
         excludeExperienceId={editingExperienceId}
       />
 
-      {/* Where? (Tim, 27 Nov, point 1; 66.32c): one place finder on
-          OpenStreetMap, search or drop a pin. The city comes from the place,
+      {/* Where? (Tim, 27 Nov, point 1; 66.32c): one place finder, the
+          same as the idea builder's (Google when the site has a key,
+          OpenStreetMap otherwise; Tim, 15 Dec), search or drop a pin. The city comes from the place,
           so it is no longer picked a second time; it can still be changed
           when the map has no city (a beach, a pin in a park). */}
       <FormField

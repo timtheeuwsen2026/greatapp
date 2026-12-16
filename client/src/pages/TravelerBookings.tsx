@@ -131,6 +131,9 @@ interface EnrichedBooking {
     startDate: string | null;
     endDate: string | null;
     location: string | null;
+    city?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
     venue: string | null;
     price: string | null;
     currency: string | null;
@@ -670,12 +673,18 @@ function BookingDetailView({ booking, open, onClose }: { booking: EnrichedBookin
                 <AddressLink
                   address={booking.experience.location}
                   name={booking.experience.venue}
+                  city={booking.experience.city}
+                  latitude={booking.experience.latitude}
+                  longitude={booking.experience.longitude}
                   className="min-w-0 text-gray-700 [&>span]:min-w-0"
                   data-testid="text-detail-location"
                 />
                 <LocationMap
                   address={booking.experience.location}
                   name={booking.experience.venue}
+                  city={booking.experience.city}
+                  latitude={booking.experience.latitude}
+                  longitude={booking.experience.longitude}
                   height={200}
                   className="min-w-0 sm:col-span-2"
                 />
@@ -1024,6 +1033,9 @@ export default function TravelerBookings() {
                               <AddressLink
                                 address={booking.experience.location}
                                 name={booking.experience.venue}
+                                city={booking.experience.city}
+                                latitude={booking.experience.latitude}
+                                longitude={booking.experience.longitude}
                                 className="min-w-0 [&>span]:min-w-0"
                                 data-testid={`text-booking-location-${booking.id}`}
                               />

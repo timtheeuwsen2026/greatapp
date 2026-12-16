@@ -1,5 +1,53 @@
 import { ExternalLink, MapPin } from "lucide-react";
 
+type Coordinate = number | string | null | undefined;
+
+/** A usable latitude or longitude, or null for blank, missing or out of range. */
+function toCoordinate(value: Coordinate, limit: number): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) && Math.abs(number) <= limit ? number : null;
+}
+
+const plain = (text: string) =>
+  text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/**
+ * What Google is asked for. With the event's coordinates, the coordinates:
+ * the exact place, whatever the words say. Without them, the words (venue,
+ * address) plus the city when the words do not already name it, so "Rooftop
+ * of Hotel Test" is looked for in Barcelona and not in the first city of that
+ * name Google knows.
+ */
+export function mapTarget({
+  name,
+  address,
+  city,
+  latitude,
+  longitude,
+}: {
+  name?: string | null;
+  address?: string | null;
+  city?: string | null;
+  latitude?: Coordinate;
+  longitude?: Coordinate;
+}): { query: string; term: string } | null {
+  const text = [name, address].filter(Boolean).join(", ").trim();
+  const lat = toCoordinate(latitude, 90);
+  const lng = toCoordinate(longitude, 180);
+  if (lat !== null && lng !== null) {
+    return { query: text || `${lat}, ${lng}`, term: `${lat},${lng}` };
+  }
+  if (!text) return null;
+  const town = String(city ?? "").trim();
+  const query = town && !plain(text).includes(plain(town)) ? `${text}, ${town}` : text;
+  return { query, term: query };
+}
+
+export function mapSearchUrl(target: { term: string }): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(target.term)}`;
+}
+
 /**
  * Where the event actually is, on a map.
  *
@@ -10,6 +58,9 @@ import { ExternalLink, MapPin } from "lucide-react";
 export function LocationMap({
   address,
   name,
+  city,
+  latitude,
+  longitude,
   className = "",
   height = 260,
 }: {
@@ -17,13 +68,17 @@ export function LocationMap({
   address?: string | null;
   /** Venue name, prepended so a well-known place resolves more precisely. */
   name?: string | null;
+  /** The event's city, added to the words when they do not name it. */
+  city?: string | null;
+  /** The event's pin, when it has one: used instead of the words. */
+  latitude?: Coordinate;
+  longitude?: Coordinate;
   className?: string;
   height?: number;
 }) {
-  const query = [name, address].filter(Boolean).join(", ").trim();
-  if (!query) return null;
-
-  const encoded = encodeURIComponent(query);
+  const target = mapTarget({ name, address, city, latitude, longitude });
+  if (!target) return null;
+  const { query } = target;
 
   return (
     <div className={className} data-testid="location-map">
@@ -33,7 +88,7 @@ export function LocationMap({
       >
         <iframe
           title={`Map of ${query}`}
-          src={`https://www.google.com/maps?q=${encoded}&output=embed`}
+          src={`https://www.google.com/maps?q=${encodeURIComponent(target.term)}&output=embed`}
           className="h-full w-full border-0"
           loading="lazy"
           referrerPolicy="no-referrer-when-downgrade"
@@ -42,7 +97,7 @@ export function LocationMap({
         />
       </div>
       <a
-        href={`https://www.google.com/maps/search/?api=1&query=${encoded}`}
+        href={mapSearchUrl(target)}
         target="_blank"
         rel="noopener noreferrer"
         className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
@@ -68,6 +123,9 @@ export default LocationMap;
 export function AddressLink({
   address,
   name,
+  city,
+  latitude,
+  longitude,
   className = "",
   showIcon = true,
   "data-testid": testId,
@@ -75,6 +133,10 @@ export function AddressLink({
   address?: string | null;
   /** Venue name, prepended so a well-known place resolves more precisely. */
   name?: string | null;
+  /** The same city and pin the map gets, so the link opens the same place. */
+  city?: string | null;
+  latitude?: Coordinate;
+  longitude?: Coordinate;
   className?: string;
   showIcon?: boolean;
   "data-testid"?: string;
@@ -82,11 +144,11 @@ export function AddressLink({
   const label = address || name;
   if (!label) return null;
 
-  const query = encodeURIComponent([name, address].filter(Boolean).join(", ").trim());
+  const target = mapTarget({ name, address, city, latitude, longitude });
 
   return (
     <a
-      href={`https://www.google.com/maps/search/?api=1&query=${query}`}
+      href={target ? mapSearchUrl(target) : undefined}
       target="_blank"
       rel="noopener noreferrer"
       // Stops the link from also triggering a card that wraps it.

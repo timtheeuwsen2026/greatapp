@@ -1263,6 +1263,9 @@ export default function ExperienceDetails() {
                     <AddressLink
                       address={experience.location}
                       name={(experience as any).venue || undefined}
+                      city={experience.city}
+                      latitude={experience.latitude}
+                      longitude={experience.longitude}
                       showIcon={false}
                       className={(experience as any).venue ? "text-sm text-gray-600" : "font-medium text-gray-900"}
                       data-testid="hero-address-link"
@@ -1382,11 +1385,17 @@ export default function ExperienceDetails() {
                 <AddressLink
                   address={experience.location}
                   name={(experience as any).venue || undefined}
+                  city={experience.city}
+                  latitude={experience.latitude}
+                  longitude={experience.longitude}
                   className="mb-3 text-gray-600"
                 />
                 <LocationMap
                   name={(experience as any).venue || undefined}
                   address={experience.location}
+                  city={experience.city}
+                  latitude={experience.latitude}
+                  longitude={experience.longitude}
                 />
               </div>
             )}

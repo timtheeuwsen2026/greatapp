@@ -8,6 +8,9 @@ interface VenueInfo {
   id: string;
   name: string;
   location?: string;
+  city?: string | null;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
   description?: string;
   photos?: string[];
   capacity?: number;
@@ -81,10 +84,13 @@ export function VenueInfoCard({
               <AddressLink
                 address={venue.location}
                 name={venue.name}
+                city={venue.city}
+                latitude={venue.latitude}
+                longitude={venue.longitude}
                 className="mb-4 text-base text-gray-600"
                 data-testid="venue-location"
               />
-              {showMap && <LocationMap name={venue.name} address={venue.location} className="mb-6" />}
+              {showMap && <LocationMap name={venue.name} address={venue.location} city={venue.city} latitude={venue.latitude} longitude={venue.longitude} className="mb-6" />}
             </>
           )}
           

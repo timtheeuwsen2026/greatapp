@@ -5158,6 +5158,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           slug: venue.slug,
           city: venue.city,
           location: venue.location,
+          latitude: venue.latitude,
+          longitude: venue.longitude,
           capacity: venue.capacity,
           description: venue.description,
           coverImageUrl: venue.coverImageUrl,
@@ -6876,6 +6878,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
             startTime: experience.startTime ?? null,
             endTime: experience.endTime ?? null,
             city: (experience as any).city ?? null,
+            // The event's pin, so the map opens the place and not a search.
+            latitude: (experience as any).latitude ?? null,
+            longitude: (experience as any).longitude ?? null,
             location: experience.location,
             venue: experience.venue,
             price: experience.price,

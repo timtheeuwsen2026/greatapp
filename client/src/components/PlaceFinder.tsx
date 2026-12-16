@@ -129,6 +129,10 @@ function createLeafletPinMap(L: any, box: HTMLElement, options: PinMapOptions): 
         marker.setLatLng([lat, lng]);
       }
     },
+    clearPin() {
+      marker?.remove();
+      marker = null;
+    },
     centreOn(lat, lng) {
       map.setView([lat, lng], Math.max(map.getZoom(), 15));
     },
@@ -339,7 +343,12 @@ export default function PlaceFinder({
   // A place picked from the list moves the pin and centres the map on it.
   useEffect(() => {
     const map = pinMap.current?.map;
-    if (!map || value?.lat == null || value?.lng == null) return;
+    if (!map) return;
+    // Cleared, or "as written": no coordinates, so no pin either.
+    if (value?.lat == null || value?.lng == null) {
+      map.clearPin();
+      return;
+    }
     map.setPin(value.lat, value.lng);
     map.centreOn(value.lat, value.lng);
   }, [value?.lat, value?.lng, mapReady]);

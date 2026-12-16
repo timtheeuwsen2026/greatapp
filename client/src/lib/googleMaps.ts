@@ -268,6 +268,8 @@ export type PinMapOptions = {
 /** What the place finder needs from a map, Google or Leaflet. */
 export type PinMap = {
   setPin: (lat: number, lng: number) => void;
+  /** Takes the pin off the map, when the place has no pin any more. */
+  clearPin: () => void;
   centreOn: (lat: number, lng: number) => void;
   /** After the map box was hidden and shown again. */
   refresh: () => void;
@@ -309,6 +311,10 @@ export function createGooglePinMap(google: any, box: HTMLElement, options: PinMa
       } else {
         marker.setPosition({ lat, lng });
       }
+    },
+    clearPin() {
+      marker?.setMap(null);
+      marker = null;
     },
     centreOn(lat, lng) {
       map.setCenter({ lat, lng });

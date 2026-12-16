@@ -44,6 +44,7 @@ function fakeLeaflet() {
         addTo: vi.fn(() => marker),
         on: vi.fn(),
         setLatLng: vi.fn((next: [number, number]) => { marker.at = next; }),
+        remove: vi.fn(() => { marker.removed = true; }),
         getLatLng: () => ({ lat: marker.at[0], lng: marker.at[1] }),
       };
       markers.push(marker);
@@ -168,5 +169,29 @@ describe('Place finder on OpenStreetMap', () => {
     await user.click(screen.getByTestId('idea-place-use-typed'));
     expect(onChange).toHaveBeenLastCalledWith({ label: 'Online', city: null, lat: null, lng: null });
     expect(leaflet.markers).toHaveLength(0);
+  });
+
+  it('takes the pin off the map when the place is cleared, and when "as written" replaces it', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByTestId('idea-place-toggle-map'));
+    await waitFor(() => expect(leaflet.maps).toHaveLength(1));
+    await user.type(screen.getByTestId('idea-place-search'), 'Honest Greens');
+    await user.click(await screen.findByTestId('idea-place-result-0'));
+    await waitFor(() => expect(leaflet.markers).toHaveLength(1));
+    expect(leaflet.markers[0].removed).toBeUndefined();
+
+    await user.click(screen.getByTestId('idea-place-clear'));
+    await waitFor(() => expect(leaflet.markers[0].removed).toBe(true));
+
+    // A new pick puts a new pin; "as written" takes it off again.
+    await user.type(screen.getByTestId('idea-place-search'), 'Honest Greens');
+    await user.click(await screen.findByTestId('idea-place-result-0'));
+    await waitFor(() => expect(leaflet.markers).toHaveLength(2));
+    expect(leaflet.markers[1].removed).toBeUndefined();
+    await user.click(screen.getByTestId('idea-place-clear'));
+    await user.type(screen.getByTestId('idea-place-search'), 'Rooftop of Hotel Test');
+    await user.click(screen.getByTestId('idea-place-use-typed'));
+    await waitFor(() => expect(leaflet.markers[1].removed).toBe(true));
   });
 });

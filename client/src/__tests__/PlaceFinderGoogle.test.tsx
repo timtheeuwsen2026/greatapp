@@ -165,6 +165,27 @@ describe('Place finder with Google', () => {
     expect(fake.maps[0].zoom).toBeGreaterThanOrEqual(15);
   });
 
+  it('takes the Google pin off the map when the place is cleared or typed as written', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.type(screen.getByTestId('idea-place-search'), 'Honest Greens');
+    await user.click(await screen.findByTestId('idea-place-result-0'));
+    await waitFor(() => expect(fake.markers).toHaveLength(1));
+    expect(fake.markers[0].map).toBe(fake.maps[0]);
+
+    await user.click(screen.getByTestId('idea-place-clear'));
+    await waitFor(() => expect(fake.markers[0].map).toBeNull());
+
+    await user.type(screen.getByTestId('idea-place-search'), 'Honest Greens');
+    await user.click(await screen.findByTestId('idea-place-result-0'));
+    await waitFor(() => expect(fake.markers).toHaveLength(2));
+    expect(fake.markers[1].map).toBe(fake.maps[0]);
+    await user.click(screen.getByTestId('idea-place-clear'));
+    await user.type(screen.getByTestId('idea-place-search'), 'Rooftop of Hotel Test');
+    await user.click(screen.getByTestId('idea-place-use-typed'));
+    await waitFor(() => expect(fake.markers[1].map).toBeNull());
+  });
+
   it('names a pin dropped on the map from Google', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

@@ -431,6 +431,9 @@ export default function VenueProfileSetup() {
   const [servicesAndAmenitiesData, setServicesAndAmenitiesData] = useState<GroupedOptionsData | null>(null);
 
   const editVenueId = urlParams.get('edit');
+  // An admin editing someone's venue from /admin goes back there after saving,
+  // not to their own (empty) venue dashboard (Tim, 14 Dec: admin can edit).
+  const fromAdmin = urlParams.get('from') === 'admin';
   // A place from "Places near you" being claimed by its owner (board ST4).
   const claim = editVenueId ? { name: '', address: '', city: '' } : readVenueClaim(window.location.search);
   const requestedVenueType = urlParams.get('venueType') || urlParams.get('type');
@@ -681,7 +684,8 @@ export default function VenueProfileSetup() {
       if (editVenueId) {
         // Saving an unfinished listing keeps you where you were. Leaving the
         // wizard mid-way made people think the rest was gone.
-        if (!isUnlistedDraft) setLocation('/venue-dashboard');
+        if (fromAdmin) setLocation('/admin');
+        else if (!isUnlistedDraft) setLocation('/venue-dashboard');
       } else {
         // Keep the user in the listing flow after the draft is created, on the
         // step they were already working on.

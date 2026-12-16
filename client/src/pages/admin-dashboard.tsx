@@ -2018,7 +2018,7 @@ export default function AdminDashboard() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={() => setLocation(`/venue/setup?edit=${venue.id}`)}
+                                onClick={() => setLocation(`/venue/setup?edit=${venue.id}&from=admin`)}
                                 data-testid={`button-edit-${venue.id}`}
                               >
                                 Edit

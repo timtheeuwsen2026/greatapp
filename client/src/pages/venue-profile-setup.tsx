@@ -30,6 +30,7 @@ import { QuietSlotGrid, PeriodListEditor } from "@/components/VenueOpenTime";
 import VenueAddonCatalogEditor from "@/components/VenueAddonCatalogEditor";
 import AddressAutocomplete from "@/components/AddressAutocomplete";
 import { readVenueClaim } from "@/lib/placeHandoff";
+import { useAuth } from "@/hooks/useAuth";
 import {
   PARTNER_CATEGORIES,
   TRIP_LENGTH_PREFERENCES,
@@ -397,7 +398,22 @@ const regions = [
   'Oceania', 'Central America', 'Caribbean', 'Middle East'
 ];
 
+/**
+ * After Publish venue: read the account again before opening the dashboard.
+ * The venue is what makes the account a venue, and the dashboard checks the
+ * roles the app loaded before it existed, so a first venue owner landed on
+ * "Access Denied" until they reloaded.
+ */
+export async function openVenueDashboardAfterPublish(
+  refreshUser: () => Promise<unknown>,
+  go: (path: string) => void,
+): Promise<void> {
+  await refreshUser().catch(() => null);
+  go('/venue-dashboard');
+}
+
 export default function VenueProfileSetup() {
+  const { refreshUser } = useAuth();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -696,11 +712,11 @@ export default function VenueProfileSetup() {
         ? { title: 'Your venue is live!', description: 'You can open slots for events straight away.' }
         : { title: 'Venue sent for review', description: 'Our team will look at it again. You\'ll be notified once it\'s approved.' });
 
-      setLocation('/venue-dashboard');
       refreshVenueCaches({
         id: editVenueId || existingVenue?.id,
         slug: existingVenue?.slug,
       });
+      return openVenueDashboardAfterPublish(refreshUser, setLocation);
     },
     onError: (error: Error) => {
       toast({

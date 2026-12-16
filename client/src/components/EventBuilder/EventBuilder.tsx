@@ -932,6 +932,11 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
   const autoSaveMutation = useMutation({
     mutationFn: async (data: Partial<EventBuilderData>) => {
       if (!user?.id) throw new Error("User not authenticated");
+      // A live event has no draft behind it (its id is not a draft id): it is
+      // saved with "Save changes" only. Moving between its steps or adding a
+      // photo used to send it to the drafts, which refused it and showed
+      // "Unsaved changes — use Save Draft", a button a live event does not have.
+      if (editingExperienceId) return null;
       const normalizedData = normalizeEventTripFields(data);
       
       // Map form field names to draft schema field names
@@ -974,9 +979,10 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
       }
     },
     onSuccess: async (response) => {
+      setIsSaving(false);
+      if (!response) return; // a live event: nothing was saved as a draft
       setLastSaved(new Date());
       setAutosaveRejected(false);
-      setIsSaving(false);
       
       // If this was a POST (new draft), capture the draft ID
       if (!currentDraftId && response.ok) {

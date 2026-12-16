@@ -51,6 +51,12 @@ describe("idea screen 1 — only the title is required", () => {
     expect(hasErrors(validateIdeaBasics(idea({ exactStart: "2026-10-31", startTime: "18:30" }), TODAY))).toBe(false);
   });
 
+  it("takes the default end of a late start, past midnight, but not another end before the start", () => {
+    expect(validateIdeaBasics(idea({ exactStart: "2026-10-31", startTime: "23:30", endTime: "01:30" }), TODAY).endTime).toBeUndefined();
+    expect(validateIdeaBasics(idea({ exactStart: "2026-10-31", startTime: "23:30", endTime: "01:00" }), TODAY).endTime).toBeTruthy();
+    expect(validateIdeaBasics(idea({ exactStart: "2026-10-31", startTime: "18:00", endTime: "17:00" }), TODAY).endTime).toBeTruthy();
+  });
+
   it("does not take a date in the past, but takes today", () => {
     expect(validateIdeaBasics(idea({ exactStart: "2026-10-13" }), TODAY).exactStart).toMatch(/past/);
     expect(validateIdeaBasics(idea({ exactStart: TODAY }), TODAY).exactStart).toBeUndefined();

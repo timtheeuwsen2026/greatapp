@@ -78,7 +78,7 @@ import {
 } from "@/components/ui/form";
 import { SharedPhotoUpload, PhotoPreview } from "@/components/SharedPhotoUpload";
 import { isSafeImageUrl, safeImageUrl } from "@shared/imageUrl";
-import { isPaidTicketWithoutPrice, paidTicketPriceProblems, PAID_TICKET_PRICE_MESSAGE } from "@shared/paidTicketPrice";
+import { isPaidTicketWithoutPrice, paidTicketPriceProblems, priceChecklistDone, PAID_TICKET_PRICE_MESSAGE } from "@shared/paidTicketPrice";
 import { getAccessToken } from "@/lib/authToken";
 import { experienceToBuilderFields, fetchJsonOrNull } from "@/lib/experienceEditing";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -2737,9 +2737,9 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
                   <ChecklistItem
                     label="Price Per Person"
                     completed={(() => {
-                      const pricePerPerson = form.watch('pricePerPerson');
-                      const parsed = parseFloat(String(pricePerPerson));
-                      return pricePerPerson !== undefined && pricePerPerson !== null && !Number.isNaN(parsed) && parsed >= 0;
+                      // A Paid ticket still at 0 is not done, the same rule as
+                      // Next and publish (shared/paidTicketPrice.ts).
+                      return priceChecklistDone(form.watch('pricePerPerson'), form.watch('ticketSkus'));
                     })()}
                   />
                   <ChecklistItem 

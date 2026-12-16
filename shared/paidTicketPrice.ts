@@ -37,3 +37,14 @@ export function paidTicketPriceProblems(skus: unknown): string[] {
   });
   return Array.from(new Set(messages));
 }
+
+/**
+ * The publish checklist's "Price Per Person" tick: the base price is set (0 is
+ * fine for a free event) and no Paid ticket is still at 0.
+ */
+export function priceChecklistDone(pricePerPerson: unknown, skus: unknown): boolean {
+  if (paidTicketPriceProblems(skus).length > 0) return false;
+  if (pricePerPerson === undefined || pricePerPerson === null) return false;
+  const parsed = parseFloat(String(pricePerPerson));
+  return !Number.isNaN(parsed) && parsed >= 0;
+}

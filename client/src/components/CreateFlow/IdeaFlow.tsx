@@ -23,7 +23,8 @@ import { canHostEvents } from "@shared/partnerAccess";
 import PlaceFinder from "@/components/PlaceFinder";
 import DayPickerField from "@/components/CreateFlow/DayPickerField";
 import { CollabDirectInvite } from "@/components/PostCollabIdeaModal";
-import { SharedPhotoUpload, PhotoPreview } from "@/components/SharedPhotoUpload";
+import { SharedPhotoUpload } from "@/components/SharedPhotoUpload";
+import { CoverImage } from "@/components/CoverImage";
 import { COLLAB_DEAL_PREFERENCES, REVENUE_SPLIT_CAVEAT } from "@shared/collabIdeaOptions";
 import { safeImageUrl } from "@shared/imageUrl";
 import {
@@ -1394,8 +1395,26 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
                       joinCount: 0,
                     }}
                     photoSlot={input.photoUrl ? (
-                      <div className="relative">
-                        <PhotoPreview src={input.photoUrl} alt="" onRemove={() => patch({ photoUrl: "" })} className="h-36 rounded-none" />
+                      // The full width of the card, as on Match; the remove
+                      // button sits inside it, so the card's rounded edge
+                      // does not cut it off on a phone.
+                      <div className="relative" data-testid="idea-review-photo">
+                        <CoverImage
+                          src={input.photoUrl}
+                          className="h-36 w-full object-cover"
+                          fallback={<div className="h-36 w-full bg-gray-100 dark:bg-gray-800" data-testid="photo-preview-placeholder" aria-hidden="true" />}
+                        />
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          className="absolute right-3 top-3 h-7 w-7 rounded-full p-1"
+                          aria-label="Remove photo"
+                          onClick={() => patch({ photoUrl: "" })}
+                          data-testid="button-remove-image"
+                        >
+                          <X className="h-4 w-4" />
+                        </Button>
                       </div>
                     ) : (
                       <SharedPhotoUpload

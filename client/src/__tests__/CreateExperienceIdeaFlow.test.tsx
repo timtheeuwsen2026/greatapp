@@ -685,6 +685,33 @@ describe('Create experience — reopening a draft', () => {
     expect(apiRequest.mock.calls.some(([m]) => m === 'PUT')).toBe(false);
   });
 
+  it('shows the cover across the whole review card, with its remove button inside the card', async () => {
+    const base = apiRequest.getMockImplementation()!;
+    apiRequest.mockImplementation(async (method: string, url: string, body?: any) => {
+      if (method === 'GET' && url === '/api/experience-drafts/photo-1') {
+        return json({
+          id: 'photo-1', title: 'Halloween coffee rave', description: '', startDate: null, endDate: null, location: '',
+          coverImageUrl: 'https://cdn.example.com/cover.jpg',
+          concept: { stage: 'concept', dateMode: 'open', interests: ['sport'], level: 'anyone', needs: ['nothing'], slots: {} },
+        });
+      }
+      return base(method, url, body);
+    });
+    const user = userEvent.setup();
+    renderWithDraft('photo-1');
+    await screen.findByRole('heading', { name: 'Check your idea' });
+    const photo = screen.getByTestId('idea-review-photo');
+    const img = photo.querySelector('img')!;
+    expect(img).toHaveAttribute('src', 'https://cdn.example.com/cover.jpg');
+    expect(img).toHaveClass('w-full', 'h-36');
+    // Not the 6rem thumbnail, and the button is not pushed out past the card's rounded corner.
+    expect(photo.querySelector('.w-24')).toBeNull();
+    const remove = screen.getByRole('button', { name: 'Remove photo' });
+    expect(remove.className).not.toMatch(/-top-|-right-/);
+    await user.click(remove);
+    expect(screen.queryByTestId('idea-review-photo')).toBeNull();
+  });
+
   it('starts a new draft rather than blanking one it could not read', async () => {
     const base = apiRequest.getMockImplementation()!;
     apiRequest.mockImplementation(async (method: string, url: string, body?: any) => {

@@ -131,6 +131,7 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { randomBytes } from "crypto";
+import { isUniqueViolation, referralCodeCandidates } from "./referralCodes";
 import { eq, desc, and, or, sql, count, inArray, asc, not, isNull, isNotNull } from "drizzle-orm";
 import { normalizeCurrency } from "./impactLedger";
 import { getDepositSchedule, isSingleDayExperience } from "@shared/depositRules";
@@ -688,15 +689,20 @@ export class DatabaseStorage implements IStorage {
     if (!user) throw new Error("User not found");
     if (user.promoterCode) return user.promoterCode;
 
-    const code = `P${userId.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
-
-    const [updatedUser] = await db
-      .update(users)
-      .set({ promoterCode: code, updatedAt: new Date() })
-      .where(and(eq(users.id, userId), sql`${users.promoterCode} IS NULL`))
-      .returning();
-
-    if (updatedUser?.promoterCode) return updatedUser.promoterCode;
+    // Another account may already hold the short code: try the next one.
+    for (const code of referralCodeCandidates(userId, () => randomBytes(2).toString("hex"))) {
+      try {
+        const [updatedUser] = await db
+          .update(users)
+          .set({ promoterCode: code, updatedAt: new Date() })
+          .where(and(eq(users.id, userId), sql`${users.promoterCode} IS NULL`))
+          .returning();
+        if (updatedUser?.promoterCode) return updatedUser.promoterCode;
+        break;
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+      }
+    }
 
     const freshUser = await this.getUser(userId);
     if (freshUser?.promoterCode) return freshUser.promoterCode;

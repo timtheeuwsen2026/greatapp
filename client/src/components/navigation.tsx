@@ -91,14 +91,16 @@ export default function Navigation() {
             {/* The homepage, in every mode (Tim, 14 Dec): no Home tab for participants. */}
             <Link href="/" className="flex items-center space-x-2" data-testid="nav-logo">
               <BrandLogo className="h-12 w-auto rounded-md" />
-              <span className="hidden sm:inline text-xl font-bold text-primary">experiences</span>
+              {/* Dropped between lg and xl, where the full bar needs the room
+                  (the page scrolled sideways around 1016px wide). */}
+              <span className="hidden sm:inline lg:hidden xl:inline text-xl font-bold text-primary">experiences</span>
             </Link>
             {/* The city the site is showing (66.24), next to the logo on every page. */}
             <CityMenu />
           </div>
 
           {/* Desktop nav */}
-          <div className="hidden lg:flex items-center space-x-6">
+          <div className="hidden lg:flex items-center space-x-4">
             {businessMode ? (
               modeTabs.map((tab) => (
                 <Link
@@ -147,7 +149,7 @@ export default function Navigation() {
                 an account. */}
             <Button
               variant="outline"
-              className="border-primary/30 bg-primary/5 text-primary hover:bg-primary hover:text-white font-semibold px-5 py-2 h-auto"
+              className="border-primary/30 bg-primary/5 text-primary hover:bg-primary hover:text-white font-semibold px-3 xl:px-5 py-2 h-auto"
               onClick={() => {
                 if (!isAuthenticated) {
                   window.location.href = "/login?returnTo=/profile-setup";
@@ -155,10 +157,13 @@ export default function Navigation() {
                 }
                 navigate("/create-experience");
               }}
+              aria-label="Create experience"
+              title="Create experience"
               data-testid="nav-create-experience"
             >
-              <Plus className="mr-1.5 h-4 w-4" />
-              Create experience
+              <Plus className="h-4 w-4 xl:mr-1.5" />
+              {/* A plus on its own between lg and xl, the words from xl. */}
+              <span className="hidden xl:inline">Create experience</span>
             </Button>
 
             {/* Auth section */}

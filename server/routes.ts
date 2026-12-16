@@ -40,7 +40,7 @@ import { EVENT_DESCRIPTION_MIN, EVENT_TITLE_MIN, descriptionProblem, titleProble
 import { followIdeaInviteOnEvent, ideaInvitesForPartnerHome, isIdeaInviteToken, registerIdeaPartnerRoutes } from "./ideaPartners";
 import { slotEvents } from "./slotCheckout";
 import { removeVenue, venueRemovalMessage } from "./venueRemoval";
-import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
+import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, partnerAccessRole, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { registerPushRoutes } from "./pushRoutes";
 import { BLOCKED_MESSAGE, blockedUserIds, isBlockedEitherWay, registerReportRoutes, withoutBlocked } from "./reportRoutes";
 import { registerSuspensionRoutes } from "./userSuspension";
@@ -15400,7 +15400,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!userId) return res.status(401).json({ message: "Not authenticated" });
 
       const user = await storage.getUser(userId);
-      const role = user?.role ?? "participant";
+      const isAdmin = await checkIsAdmin(req);
+      // A brand or promoter profile counts, not only the role column.
+      const role = user
+        ? partnerAccessRole(user.role, await rolesForUser(user, isAdmin))
+        : "participant";
 
       // Only fetch what the role's rule actually reads.
       const [creatorProfile, venues] = await Promise.all([
@@ -15410,7 +15414,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(resolvePartnerAccess({
         role,
-        isAdmin: await checkIsAdmin(req),
+        isAdmin,
         creatorProfile: creatorProfile
           ? { completed: creatorProfile.completed, approved: creatorProfile.approved }
           : null,

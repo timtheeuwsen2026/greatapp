@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { canHostEvents, hasPaidTickets, resolvePartnerAccess, shouldAutoApproveCreator } from "./partnerAccess";
+import { canHostEvents, hasPaidTickets, partnerAccessRole, resolvePartnerAccess, shouldAutoApproveCreator } from "./partnerAccess";
 
 /**
  * The gap Tim flagged: switching an account's role was the whole check, so a
@@ -138,5 +138,29 @@ describe("hasPaidTickets", () => {
     expect(hasPaidTickets({ pricePerPerson: "12.50" })).toBe(true);
     expect(hasPaidTickets({})).toBe(false);
     expect(hasPaidTickets(null)).toBe(false);
+  });
+});
+
+describe("partnerAccessRole — brands and promoters on Match", () => {
+  it("lets a brand through: a sponsor profile never changes the role column", () => {
+    const role = partnerAccessRole("participant", ["participant", "sponsor"]);
+    expect(role).toBe("sponsor");
+    expect(resolvePartnerAccess({ role }).canUseTooling).toBe(true);
+  });
+
+  it("lets a promoter profile through on a participant account", () => {
+    const role = partnerAccessRole("participant", ["participant", "promoter"]);
+    expect(resolvePartnerAccess({ role }).canUseTooling).toBe(true);
+  });
+
+  it("keeps judging the role column when it is a partner role", () => {
+    expect(partnerAccessRole("venue_provider", ["participant", "creator", "venue_provider"])).toBe("venue_provider");
+    const role = partnerAccessRole("creator", ["participant", "creator", "sponsor"]);
+    expect(resolvePartnerAccess({ role, creatorProfile: { completed: true, approved: false } }).canUseTooling).toBe(false);
+  });
+
+  it("still refuses a participant with no business role", () => {
+    const role = partnerAccessRole("participant", ["participant"]);
+    expect(resolvePartnerAccess({ role }).state).toBe("not_partner");
   });
 });

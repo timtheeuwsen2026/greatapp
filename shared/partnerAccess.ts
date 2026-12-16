@@ -51,6 +51,24 @@ export function isPartnerRole(role: unknown): boolean {
   return (PARTNER_ROLES as readonly string[]).includes(String(role ?? ""));
 }
 
+/**
+ * The role the gate judges. The role column when it is a partner role; else
+ * the first business role the account holds (`roles` from
+ * server/accountRoles.ts). A brand is a sponsor profile and never changes the
+ * role column, and a promoter profile does not either, so judging the column
+ * alone shut brands and those promoters out of Match although the profile
+ * menu offers them the role (Tim, 14 Dec).
+ */
+export function partnerAccessRole(role: string | null | undefined, roles: readonly string[] | null | undefined): string {
+  const current = String(role ?? "");
+  if (isPartnerRole(current)) return current;
+  const held = roles ?? [];
+  for (const candidate of [...PARTNER_ROLES, "sponsor"]) {
+    if (held.includes(candidate)) return candidate;
+  }
+  return current || "participant";
+}
+
 const OPEN: Omit<PartnerAccess, "state"> = {
   canUseTooling: true,
   onboardingHref: null,
@@ -65,7 +83,7 @@ export function resolvePartnerAccess(input: PartnerAccessInput): PartnerAccess {
   // approving, so the gate never closes in front of them.
   if (input.isAdmin) return { ...OPEN, state: "approved" };
 
-  if (!isPartnerRole(role)) {
+  if (!isPartnerRole(role) && role !== "sponsor") {
     return {
       state: "not_partner",
       canUseTooling: false,
@@ -131,8 +149,8 @@ export function resolvePartnerAccess(input: PartnerAccessInput): PartnerAccess {
     };
   }
 
-  // Promoters and service providers have no admin review of their own yet, so
-  // the role is the check. Named explicitly rather than falling through, so
+  // Promoters, service providers and brands have no admin review of their own
+  // yet, so the role is the check. Named explicitly rather than falling through, so
   // adding a review step for them is a change in one place.
   return { ...OPEN, state: "approved" };
 }

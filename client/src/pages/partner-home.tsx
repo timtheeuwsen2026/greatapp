@@ -195,8 +195,8 @@ export default function PartnerHome() {
               </p>
               {showCollabBoard && (
                 <div className="mt-6 flex justify-center gap-2">
-                  <Link href="/collab-opportunities">
-                    <Button variant="outline">Browse Collab Opportunities</Button>
+                  <Link href="/match">
+                    <Button variant="outline">Open Match</Button>
                   </Link>
                 </div>
               )}

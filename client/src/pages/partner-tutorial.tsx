@@ -121,9 +121,9 @@ export default function PartnerTutorial() {
             goes, and where the negotiation happens.
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
-            <Link href="/collab-opportunities">
+            <Link href="/match">
               <Button size="lg" className="bg-primary hover:bg-primary/90 text-white font-semibold px-8 py-5 h-auto">
-                See Collab Opportunities
+                Open Match
                 <ArrowRight className="ml-2 h-5 w-5" />
               </Button>
             </Link>
@@ -196,7 +196,7 @@ export default function PartnerTutorial() {
             <h2 className="text-2xl font-bold text-gray-900 dark:text-white">How matching works</h2>
           </div>
           <p className="text-gray-600 dark:text-gray-400 mb-8 max-w-3xl">
-            Two different things sit under Collab Opportunities, and they are kept
+            Two different things sit under Match, and they are kept
             apart on purpose.
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -375,9 +375,9 @@ export default function PartnerTutorial() {
           <p className="text-gray-500 dark:text-gray-400 mb-8 text-lg">
             See what's open right now, or post what you're looking for.
           </p>
-          <Link href="/collab-opportunities">
+          <Link href="/match">
             <Button size="lg" className="bg-primary hover:bg-primary/90 text-white font-semibold px-10 py-5 h-auto text-base">
-              Open Collab Opportunities
+              Open Match
               <ArrowRight className="ml-2 h-5 w-5" />
             </Button>
           </Link>

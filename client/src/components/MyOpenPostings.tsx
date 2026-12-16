@@ -40,7 +40,7 @@ export default function MyOpenPostings() {
       return res.json();
     },
     onSuccess: () => {
-      toast({ title: "Posting withdrawn", description: "It no longer appears in Collab Opportunities." });
+      toast({ title: "Posting withdrawn", description: "It no longer appears in Match." });
       queryClient.invalidateQueries({ queryKey: ["/api/collab/ideas/mine"] });
       queryClient.invalidateQueries({ queryKey: ["/api/collab/opportunities"] });
     },
@@ -64,8 +64,8 @@ export default function MyOpenPostings() {
           <p className="font-medium">Nothing posted yet</p>
           <p className="text-sm mt-1">
             Post a rough idea in{" "}
-            <Link href="/collab-opportunities" className="underline">
-              Collab Opportunities
+            <Link href="/match" className="underline">
+              Match
             </Link>{" "}
             and anyone who fits gets notified.
           </p>
@@ -78,7 +78,7 @@ export default function MyOpenPostings() {
     <div className="space-y-3">
       <p className="text-sm text-gray-500">
         Postings you have made that are still open — the same record people see in
-        Collab Opportunities.
+        Match.
       </p>
 
       {postings.map((posting) => (
@@ -90,7 +90,7 @@ export default function MyOpenPostings() {
                   {posting.status === "open" ? "my collab idea · open" : posting.status}
                 </Badge>
                 {posting.status === "open" && (
-                  <span className="text-xs text-gray-400">Visible in Collab Opportunities</span>
+                  <span className="text-xs text-gray-400">Visible in Match</span>
                 )}
               </div>
               <p className="font-semibold text-gray-900 truncate">{posting.title}</p>

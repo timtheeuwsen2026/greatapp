@@ -24,7 +24,7 @@ export function usePromoterAttribution() {
     const shareToken = urlParams.get('share');
     
     if (refCode) {
-      storeAttribution(refCode, shareToken);
+      void recordLinkVisitOnce(refCode, shareToken);
     }
   }, [location]);
 
@@ -40,6 +40,19 @@ export function usePromoterAttribution() {
     clearAttribution,
     storeAttribution,
   };
+}
+
+// Links already handled on this page load. A link that redirects inside the
+// app (/experience/… to /e/…) keeps its ?ref=, and each counted as a second
+// click on the promoter's link before.
+const handledLinks = new Set<string>();
+
+/** Store a referral link and record its click, once per link per page load. */
+export function recordLinkVisitOnce(refCode: string, shareToken?: string | null): Promise<void> {
+  const key = `${refCode}|${shareToken ?? ''}`;
+  if (handledLinks.has(key)) return Promise.resolve();
+  handledLinks.add(key);
+  return storeAttribution(refCode, shareToken);
 }
 
 export async function storeAttribution(refCode: string, shareToken?: string | null): Promise<void> {

@@ -117,6 +117,7 @@ import {
   dealTierLabel,
   deriveLegacyPromotionFields,
   partnerBringsLine,
+  partnerCardSummary,
   partnerDealLabel,
   partnerDealTier,
   partnerTermSummary,
@@ -5882,8 +5883,10 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
                   className="rounded-xl border p-4"
                   data-testid={`partner-row-${partner.id}`}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
+                  {/* On a phone the text gets the full width and the status and
+                      the two buttons sit under it, inside the card. */}
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
                       <span
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-base dark:bg-indigo-950/50"
                         aria-hidden="true"
@@ -5895,21 +5898,20 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
                           "15%", "€100" and "product for exposure" read as three
                           comparable numbers otherwise, and they are not
                           comparable at all. */}
-                      <div>
-                        <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words text-sm font-semibold text-gray-900 dark:text-white">
                           {partnerTypeLabel(partner.partnerType)} — {partner.name}{' '}
                           <span className="text-xs font-normal text-gray-400">
                             {dealTierGlyph(partnerDealTier(partner))}{' '}
                             {dealTierLabel(partnerDealTier(partner)).toLowerCase()}
                           </span>
                         </p>
-                        <p className="text-xs text-gray-600 dark:text-gray-400">
-                          Brings: {partnerBringsLine(partner)} ·{' '}
-                          {partnerTermSummary(partner, currencySymbol)}
+                        <p className="break-words text-xs text-gray-600 dark:text-gray-400" data-testid={`partner-brings-${partner.id}`}>
+                          {partnerCardSummary(partner, currencySymbol)}
                         </p>
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
                       <Badge
                         variant={partner.status === 'confirmed' ? 'default' : 'secondary'}
                         className={cn(

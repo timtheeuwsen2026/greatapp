@@ -295,6 +295,25 @@ export function partnerBringsLine(
   }
 }
 
+/**
+ * The partner card's second line: what they bring and what they get. A goods
+ * deal is described once, in the partner's own words, because that sentence is
+ * both what they bring and what the deal says. Every other deal is the two
+ * parts joined, so "Brings: its members · 10% off tickets through their member
+ * link".
+ */
+export function partnerCardSummary(
+  partner: { partnerType?: unknown; dealType?: unknown; terms?: PartnerTerms | null },
+  currencySymbol = "€",
+): string {
+  const terms = partnerTermSummary(partner, currencySymbol);
+  const brings = partnerBringsLine(partner);
+  if (partner?.dealType === "brand_barter" && String(partner?.terms?.productDescription || "").trim()) {
+    return `Brings: ${terms}`;
+  }
+  return [brings && `Brings: ${brings}`, terms].filter(Boolean).join(" · ");
+}
+
 /** How a partner was found. Drives whether an invite email or a link is sent. */
 export type PartnerSourceId = "platform" | "invite_link";
 

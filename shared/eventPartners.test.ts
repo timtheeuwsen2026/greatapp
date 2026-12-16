@@ -6,6 +6,7 @@ import {
   generatePartnerToken,
   milestoneRewardAt,
   partnerBringsLine,
+  partnerCardSummary,
   partnerDealTier,
   partnerTermSummary,
   refCodeFromName,
@@ -282,6 +283,22 @@ describe("deal tiers and brings-lines", () => {
       dealType: "brand_barter",
       terms: { productDescription: "50 cans of cold brew" },
     })).toBe("50 cans of cold brew");
+  });
+});
+
+describe("partnerCardSummary — the partner card's second line", () => {
+  it("says a goods deal once, in full, not as the brings line and again as the terms", () => {
+    const text = "Twenty T-shirts for the first twenty guests, plus recovery drinks and a branded stand at the finish line";
+    const line = partnerCardSummary({ partnerType: "sponsor_brand", dealType: "brand_barter", terms: { productDescription: text } });
+    expect(line).toBe(`Brings: ${text}`);
+    expect(line.split("recovery drinks")).toHaveLength(2);
+  });
+
+  it("joins what they bring and what they get for the other deals", () => {
+    expect(partnerCardSummary({ partnerType: "community", dealType: "member_discount", terms: { discountPct: 10 } }))
+      .toBe("Brings: its members · 10% off tickets through their member link");
+    expect(partnerCardSummary({ partnerType: "sponsor_brand", dealType: "brand_barter", terms: {} }))
+      .toBe("Brings: products, for exposure · Product for exposure");
   });
 });
 

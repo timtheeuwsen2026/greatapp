@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkInWaitingLine, checkInWaitsForGroup, participantStatus } from "./participantStatus";
+import { TEST_BOOKING_SHORT, checkInWaitingLine, checkInWaitsForGroup, isUncountedTestBooking, participantStatus, testBookingNote } from "./participantStatus";
 import { readableCode } from "./readableCode";
 
 const NOW = new Date("2026-12-05T12:00:00Z");
@@ -63,5 +63,39 @@ describe("codes in plain words", () => {
     expect(readableCode("free-parking")).toBe("Free parking");
     expect(readableCode("Sea view terrace")).toBe("Sea view terrace");
     expect(readableCode({ name: "full_kitchen" })).toBe("Full kitchen");
+  });
+});
+
+describe("a test booking says why it is not counted (Tim, 18 Dec)", () => {
+  const forming = { requireMinimumParticipants: true, minimumParticipants: 10, currentParticipants: 0, mvgStatus: "pending" };
+  const testBooking = { status: "fully_paid", cancelledAt: null, testPayment: true };
+
+  it("tells the person their own test booking is not in the 0 of 10", () => {
+    expect(isUncountedTestBooking(testBooking)).toBe(true);
+    expect(testBookingNote(testBooking, forming))
+      .toBe("Test booking: your account is a test account, so this booking isn't counted in the 0 of 10.");
+    // The status above it stays as it was.
+    expect(participantStatus(testBooking, { ...forming, startDate: "2026-12-20" }, NOW).label)
+      .toBe("Going, waiting for 10 people (0 of 10)");
+  });
+
+  it("names the joined count once the minimum is reached, or there is none", () => {
+    expect(testBookingNote(testBooking, { ...forming, currentParticipants: 12, mvgStatus: "met" }))
+      .toBe("Test booking: your account is a test account, so this booking isn't counted in the 12 joined.");
+    expect(testBookingNote(testBooking, { requireMinimumParticipants: false, currentParticipants: 0 }))
+      .toBe("Test booking: your account is a test account, so this booking isn't counted in the people who joined.");
+  });
+
+  it("says nothing for a normal, cancelled or refunded booking, or a cancelled event", () => {
+    expect(testBookingNote({ status: "fully_paid", testPayment: false }, forming)).toBeNull();
+    expect(testBookingNote({ status: "fully_paid" }, forming)).toBeNull();
+    expect(testBookingNote({ ...testBooking, cancelledAt: "2026-12-17" }, forming)).toBeNull();
+    expect(testBookingNote({ ...testBooking, status: "refunded" }, forming)).toBeNull();
+    expect(testBookingNote(testBooking, { ...forming, status: "cancelled" })).toBeNull();
+    expect(isUncountedTestBooking({ ...testBooking, cancelledAt: "2026-12-17" })).toBe(false);
+  });
+
+  it("has a short form for the cards", () => {
+    expect(TEST_BOOKING_SHORT).toBe("You're in · test booking, not counted");
   });
 });

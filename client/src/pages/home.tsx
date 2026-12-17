@@ -71,7 +71,7 @@ export default function Home() {
   const showCityBanner = !pathCity && !cityChosen && !!suggestedCity && !cityBannerClosed;
   const { isAuthenticated, user } = useAuth();
   // "Going" on the cards of events you booked (Tim, 7 Dec).
-  const { isGoing } = useMyBookings();
+  const { isGoing, myBookingIsTest } = useMyBookings();
   const [activeFilter, setActiveFilter] = useState<string>("all");
   const [boostExperience, setBoostExperience] = useState<any | null>(null);
   const { toast } = useToast();
@@ -282,7 +282,7 @@ export default function Home() {
 
 
   const renderDiscoveryCard = (experience: any) => (
-    <DiscoveryExperienceCard key={experience.id} experience={experience} layout="swimlane" going={isGoing(experience.id)} />
+    <DiscoveryExperienceCard key={experience.id} experience={experience} layout="swimlane" going={isGoing(experience.id)} goingNotCounted={myBookingIsTest(experience.id)} />
   );
 
   return (
@@ -309,6 +309,7 @@ export default function Home() {
         cityName={cityName}
         events={happeningNowExps}
         isGoing={isGoing}
+        myBookingIsTest={myBookingIsTest}
         onJoin={() => document.getElementById("happening-now-section")?.scrollIntoView({ behavior: "smooth", block: "start" })}
       />
 

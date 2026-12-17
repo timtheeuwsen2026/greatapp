@@ -1,5 +1,6 @@
 import { Plus, User } from "lucide-react";
 import { RealParticipantAvatars, isAnonymousParticipant } from "@/components/RealParticipantAvatars";
+import { TEST_BOOKING_SHORT } from "@shared/participantStatus";
 
 export interface ExperienceParticipantPreview {
   userId?: string;
@@ -13,6 +14,10 @@ interface ExperienceParticipantSocialProofProps {
   joinedCount?: number | null;
   maxDisplay?: number;
   className?: string;
+  /** The signed-in person booked it: never "Be the first to join" to them (Tim, 18 Dec). */
+  viewerGoing?: boolean;
+  /** Their booking is a test booking, so it is not in joinedCount. */
+  viewerNotCounted?: boolean;
 }
 
 export function ExperienceParticipantSocialProof({
@@ -20,6 +25,8 @@ export function ExperienceParticipantSocialProof({
   joinedCount = 0,
   maxDisplay = 3,
   className = "",
+  viewerGoing = false,
+  viewerNotCounted = false,
 }: ExperienceParticipantSocialProofProps) {
   const safeParticipants = Array.isArray(participants) ? participants : [];
   const safeJoinedCount = Math.max(0, Number(joinedCount || 0));
@@ -92,11 +99,21 @@ export function ExperienceParticipantSocialProof({
         </div>
       )}
 
-      <p className="text-xs font-semibold text-gray-600 dark:text-gray-400">
-        {safeJoinedCount > 0
-          ? `${safeJoinedCount} joined`
-          : "Be the first to join · spots open"}
+      <p className="text-xs font-semibold text-gray-600 dark:text-gray-400" data-testid="experience-participant-social-proof-text">
+        {joinedLine(safeJoinedCount, viewerGoing, viewerNotCounted)}
       </p>
     </div>
   );
+}
+
+/**
+ * The words next to the faces. Someone going is never told "Be the first to
+ * join"; a test booking, which the count leaves out, says so (Tim, 18 Dec).
+ */
+export function joinedLine(joinedCount: number, viewerGoing = false, viewerNotCounted = false): string {
+  if (viewerGoing && viewerNotCounted) {
+    return joinedCount > 0 ? `${joinedCount} joined · ${TEST_BOOKING_SHORT}` : TEST_BOOKING_SHORT;
+  }
+  if (joinedCount > 0) return `${joinedCount} joined`;
+  return viewerGoing ? "You're in · spots open" : "Be the first to join · spots open";
 }

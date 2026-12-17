@@ -6859,6 +6859,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const mvgProgress = await storage.getMVGProgress(booking.experienceId);
         return {
           ...booking,
+          // The person's own booking only: a test account's booking holds a
+          // place but is left out of the event's counts, and My bookings, the
+          // event page and the cards say so (Tim, 18 Dec). Never sent for
+          // anyone else's booking.
+          testPayment: booking.testPayment === true,
           // A preview from stored fields only — no Stripe call per row. The
           // cancel endpoint decides the money from the live payment.
           cancellation: assessBookingCancellation({

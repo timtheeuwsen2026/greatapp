@@ -7,7 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { formatEventWhen } from "@shared/eventTime";
 import { eventCategoryLabel } from "@shared/eventCategories";
 import { isConceptDraft } from "@shared/conceptIdea";
-import { isBookingStanding, participantStatus } from "@shared/participantStatus";
+import { isBookingStanding, isUncountedTestBooking, participantStatus } from "@shared/participantStatus";
 import { MySlotBookings } from "@/components/events/MySlotBookings";
 import { attentionItems, type AttentionItem } from "@/lib/planAttention";
 
@@ -251,7 +251,8 @@ export default function PlanPage() {
                     title={event.title}
                     sub={[formatEventWhen(event as any, { weekday: true }), event.city || event.location, count > 1 ? `${count} tickets` : null].filter(Boolean).join(" · ")}
                     // The one status wording, as on My bookings and the event page.
-                    tag={participantStatus(booking, event).label}
+                    // A test booking is not in the count beside it (Tim, 18 Dec).
+                    tag={`${participantStatus(booking, event).label}${isUncountedTestBooking(booking) ? " · test booking, not counted" : ""}`}
                     testId={`plan-ticket-${booking.id}`}
                   />
                 );

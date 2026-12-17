@@ -42,6 +42,7 @@ export function HomeHero({
   events,
   onJoin,
   isGoing,
+  myBookingIsTest,
 }: {
   isAuthenticated: boolean;
   cityName: string | null;
@@ -51,6 +52,8 @@ export function HomeHero({
   onJoin: () => void;
   /** Events the signed-in person booked: their card says Going (Tim, 7 Dec). */
   isGoing?: (eventId: string) => boolean;
+  /** Going on a test booking, which the count leaves out (Tim, 18 Dec). */
+  myBookingIsTest?: (eventId: string) => boolean;
 }) {
   const [, setLocation] = useLocation();
   const [query, setQuery] = useState("");
@@ -133,6 +136,9 @@ export function HomeHero({
                     <p className="mt-1 text-xs text-gray-500">{formatEventWhen(event as any, { weekday: true })}</p>
                     <p className="mt-3 text-sm font-semibold">
                       {minimum > 0 ? `${joined} of ${minimum} in` : `${joined} going`}
+                      {isGoing?.(event.id) && myBookingIsTest?.(event.id) && (
+                        <span className="block text-xs font-normal text-amber-800">Test booking, not counted</span>
+                      )}
                     </p>
                   </Link>
                 );

@@ -46,7 +46,8 @@ import { CoverImage } from "@/components/CoverImage";
  */
 export type DeckItem =
   // `going`: the signed-in person booked it, so the card says Going (Tim, 7 Dec).
-  | { kind: "event"; id: string; event: any; going?: boolean }
+  // `testBooking`: on a test booking, which the count leaves out (Tim, 18 Dec).
+  | { kind: "event"; id: string; event: any; going?: boolean; testBooking?: boolean }
   // Ideas are cards too (Tim, 30 Nov; board SW2): I'm in, no price.
   | { kind: "idea"; id: string; idea: IdeaForCard & { id: string; joinedByMe?: boolean; mine?: boolean } }
   // A venue's open slot on one day (Tim, 7 Dec; board SW1b).
@@ -90,7 +91,7 @@ type Face = {
   aside: string | null;
 };
 
-function eventFace(event: any, going = false): Face {
+function eventFace(event: any, going = false, testBooking = false): Face {
   const left = spotsLeft(event);
   const taken = Number(event?.currentParticipants ?? event?.participantCount ?? 0);
   return {
@@ -106,7 +107,8 @@ function eventFace(event: any, going = false): Face {
     ticket: TICKET_TYPE_LABEL[eventTicketType(event)],
     going,
     count: `${taken} in${left !== null ? ` · ${left} ${left === 1 ? "spot" : "spots"}` : ""}`,
-    aside: null,
+    // "0 in" next to Going reads as a mistake: say why (Tim, 18 Dec).
+    aside: going && testBooking ? "Test booking, not counted" : null,
   };
 }
 
@@ -153,7 +155,7 @@ function ideaFace(idea: IdeaForCard & { id: string }): Face {
 }
 
 function faceOf(item: DeckItem): Face {
-  if (item.kind === "event") return eventFace(item.event, item.going);
+  if (item.kind === "event") return eventFace(item.event, item.going, item.testBooking);
   if (item.kind === "slot") return slotFace(item.slot, item.day);
   return ideaFace(item.idea);
 }

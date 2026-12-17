@@ -46,7 +46,7 @@ import { VenueInfoCard } from "@/components/VenueInfoCard";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useMyBookings } from "@/hooks/useMyBookings";
-import { checkInWaitsForGroup, participantStatus } from "@shared/participantStatus";
+import { checkInWaitsForGroup, participantStatus, testBookingNote } from "@shared/participantStatus";
 import { readableCode } from "@shared/readableCode";
 import { 
   ExperienceWithStats, 
@@ -638,6 +638,12 @@ export default function ExperienceDetails() {
   // ── Booking ──────────────────────────────────────────────────────────────
   const myBooking = myBookings.bookingFor(experience.id);
   const myStatus = myBooking ? participantStatus(myBooking, experience as any) : null;
+  // Going on a test booking only (a test account): the "0 of 10" leaves it out
+  // by design, so say why next to the count (Tim, 18 Dec).
+  const myBookingIsTest = myBookings.myBookingIsTest(experience.id);
+  const myTestNote = myBookingIsTest && myBooking
+    ? testBookingNote(myBooking, { ...(experience as any), currentParticipants: liveParticipantCount })
+    : null;
   // The check-in code waits until the group is confirmed (Tim, 8 Dec).
   const checkInWaits = checkInWaitsForGroup(experience as any);
   // The one count above the people list: "3 of 10 joined" while the group
@@ -1049,6 +1055,9 @@ export default function ExperienceDetails() {
         <div>
           <p className="font-bold text-emerald-900" data-testid="text-you-are-going">You're going</p>
           <p className="text-sm text-emerald-800" data-testid="text-booking-status">{myStatus?.label}</p>
+          {myBookingIsTest && (
+            <p className="mt-1 text-xs text-amber-800" data-testid="text-booking-test-short">Test booking, not counted</p>
+          )}
         </div>
       </div>
       {mainAction("card")}
@@ -1277,13 +1286,18 @@ export default function ExperienceDetails() {
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-gray-50">
                     <Users className="h-5 w-5 text-gray-700" />
                   </div>
-                  <p className="font-medium text-gray-900" data-testid="hero-participant-count">
-                    {eventIsOver
-                      ? `${liveParticipantCount} ${liveParticipantCount === 1 ? "person" : "people"} joined`
-                      : isMvgForming
-                      ? formatMvgParticipantCount(liveParticipantCount, experience.minimumParticipants || experience.mvgMin || 0, false)
-                      : formatCapacityParticipantCount(liveParticipantCount, experience.maxParticipants)}
-                  </p>
+                  <div>
+                    <p className="font-medium text-gray-900" data-testid="hero-participant-count">
+                      {eventIsOver
+                        ? `${liveParticipantCount} ${liveParticipantCount === 1 ? "person" : "people"} joined`
+                        : isMvgForming
+                        ? formatMvgParticipantCount(liveParticipantCount, experience.minimumParticipants || experience.mvgMin || 0, false)
+                        : formatCapacityParticipantCount(liveParticipantCount, experience.maxParticipants)}
+                    </p>
+                    {myTestNote && (
+                      <p className="mt-0.5 text-sm text-amber-800" data-testid="hero-test-booking-note">{myTestNote}</p>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1410,7 +1424,14 @@ export default function ExperienceDetails() {
               namesPrivate={!canViewParticipants}
               chatLabel={myBooking || isCreator ? "Open the chat" : !eventHasPassed ? "Join community chat" : undefined}
               onChat={() => document.getElementById("event-chat")?.scrollIntoView({ behavior: "smooth" })}
-              emptyText={eventIsOver ? "Nobody joined this event." : "Nobody has joined yet. Be the first."}
+              // Never "Be the first" to someone who is going (Tim, 18 Dec).
+              emptyText={eventIsOver
+                ? "Nobody joined this event."
+                : myBookingIsTest
+                ? "Nobody counted yet. Your test booking isn't counted."
+                : myBooking
+                ? "Nobody else has joined yet."
+                : "Nobody has joined yet. Be the first."}
             />
             {isCreator && experience.ticketRegistrations && (
               <div className="-mt-4 mb-8">
@@ -1949,7 +1970,9 @@ export default function ExperienceDetails() {
             {myBooking ? (
               <>
                 <p className="text-sm font-bold text-emerald-800">You're going</p>
-                <p className="truncate text-xs text-gray-600">{myStatus?.label}</p>
+                <p className="truncate text-xs text-gray-600" data-testid="bar-booking-status">
+                  {myBookingIsTest ? "Test booking, not counted" : myStatus?.label}
+                </p>
               </>
             ) : (
               <>

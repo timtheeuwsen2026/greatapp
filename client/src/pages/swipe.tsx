@@ -90,7 +90,7 @@ export default function SwipePage() {
   const search = useSearch();
   const { toast } = useToast();
   const { isAuthenticated } = useAuth();
-  const { isGoing } = useMyBookings();
+  const { isGoing, myBookingIsTest } = useMyBookings();
   const join = useIdeaJoin();
   const deckRef = useRef<EventDeckHandle>(null);
   const askRef = useRef<HTMLInputElement>(null);
@@ -152,7 +152,7 @@ export default function SwipePage() {
       .filter((entry) => inCity(cityOfEvent({ city: entry.slot.venueCity }), city));
     const far = Number.MAX_SAFE_INTEGER;
     return [
-      ...upcoming.map((event) => ({ kind: "event" as const, id: event.id, event, going: isGoing(event.id), at: eventStartsAt(event)?.getTime() ?? far })),
+      ...upcoming.map((event) => ({ kind: "event" as const, id: event.id, event, going: isGoing(event.id), testBooking: myBookingIsTest(event.id), at: eventStartsAt(event)?.getTime() ?? far })),
       ...ideaList.map((idea) => {
         const first = firstDateOf(idea.dateOptions) ?? idea.estimatedStart?.slice(0, 10);
         return { kind: "idea" as const, id: idea.id, idea, at: first ? new Date(`${first}T12:00:00Z`).getTime() : far };
@@ -167,7 +167,7 @@ export default function SwipePage() {
     ]
       .sort((a, b) => a.at - b.at)
       .map(({ at: _at, ...item }) => item as DeckItem);
-  }, [experiences, ideas, openSlots, city, isGoing]);
+  }, [experiences, ideas, openSlots, city, isGoing, myBookingIsTest]);
 
   const asking = ask.trim().length > 0;
   const shown = useMemo(

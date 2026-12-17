@@ -15,7 +15,12 @@ export type ParticipantStatusTone = "going" | "waiting" | "confirmed" | "ended" 
 
 export type ParticipantStatus = { label: string; short: string; tone: ParticipantStatusTone };
 
-type BookingLike = { status?: string | null; cancelledAt?: string | Date | null } | null | undefined;
+type BookingLike = {
+  status?: string | null;
+  cancelledAt?: string | Date | null;
+  /** Only ever read from the signed-in person's own booking (My bookings). */
+  testPayment?: boolean | null;
+} | null | undefined;
 
 type EventLike = {
   status?: string | null;
@@ -76,6 +81,40 @@ export function participantStatus(booking: BookingLike, event: EventLike, now: D
     short: "Going",
     tone: "waiting",
   };
+}
+
+/**
+ * A booking that holds a place but is left out of every count, because it was
+ * made by a test account (Tim, 18 Dec: "it has zero bookings, whilst I'm also
+ * marked as going and having booked"). Test bookings stay out of the minimum
+ * and the "N of M" numbers (Tim, 29 Nov); this is only for telling the person
+ * who made it why their own booking isn't in them.
+ */
+export function isUncountedTestBooking(booking: BookingLike): boolean {
+  return isBookingStanding(booking) && booking?.testPayment === true;
+}
+
+/** Short, for a card next to "Going" (Tim, 18 Dec). */
+export const TEST_BOOKING_SHORT = "You're in · test booking, not counted";
+
+/**
+ * The line under the status for the person whose own booking is a test
+ * booking (Tim, 18 Dec): "Test booking: your account is a test account, so
+ * this booking isn't counted in the 0 of 10." Null for any other booking.
+ */
+export function testBookingNote(booking: BookingLike, event: EventLike): string | null {
+  if (!isUncountedTestBooking(booking)) return null;
+  if (event?.status === "cancelled" || event?.lifecycleStatus === "cancelled") return null;
+  const minimum = Number(event?.minimumParticipants || event?.mvgMin || 0);
+  const count = Math.max(0, Number(event?.currentParticipants ?? event?.participantCount ?? 0));
+  // "the 0 of 10" while the group forms, as the event shows it; after that
+  // "the 12 joined".
+  const inWhat = event?.requireMinimumParticipants && minimum > 0 && count < minimum
+    ? `the ${count} of ${minimum}`
+    : count > 0
+    ? `the ${count} joined`
+    : "the people who joined";
+  return `Test booking: your account is a test account, so this booking isn't counted in ${inWhat}.`;
 }
 
 /**

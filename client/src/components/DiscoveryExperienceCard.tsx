@@ -16,6 +16,8 @@ interface DiscoveryExperienceCardProps {
   layout?: "swimlane" | "grid";
   /** The signed-in person booked it: a Going badge, and Going instead of Reserve (Tim, 7 Dec). */
   going?: boolean;
+  /** Going on a test booking, which the counts leave out (Tim, 18 Dec). */
+  goingNotCounted?: boolean;
 }
 
 function formatLabel(value: string) {
@@ -77,6 +79,7 @@ export function DiscoveryExperienceCard({
   experience,
   layout = "grid",
   going = false,
+  goingNotCounted = false,
 }: DiscoveryExperienceCardProps) {
   const [, setLocation] = useLocation();
   const currentParticipants = Math.max(0, Number(experience.currentParticipants ?? experience.participantCount ?? 0));
@@ -181,6 +184,8 @@ export function DiscoveryExperienceCard({
         <ExperienceParticipantSocialProof
           participants={participants}
           joinedCount={currentParticipants}
+          viewerGoing={going}
+          viewerNotCounted={going && goingNotCounted}
           className="mb-3"
         />
 

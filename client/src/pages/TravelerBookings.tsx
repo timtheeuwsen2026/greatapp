@@ -1,7 +1,7 @@
 import { formatEventWhen } from "@shared/eventTime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { checkInWaitsForGroup, participantStatus } from "@shared/participantStatus";
+import { checkInWaitsForGroup, participantStatus, testBookingNote } from "@shared/participantStatus";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import TicketQr from "@/components/TicketQr";
 import AddToCalendarButton from "@/components/AddToCalendarButton";
@@ -114,6 +114,8 @@ interface EnrichedBooking {
   bookingDate?: string;
   stripePaymentIntentId?: string | null;
   cancelledAt?: string | null;
+  /** Made by a test account: holds the place, left out of the counts (Tim, 18 Dec). */
+  testPayment?: boolean | null;
   depositStatus?: string | null;
   depositCapturedAt?: string | null;
   addonTotal?: string | null;
@@ -571,6 +573,8 @@ function BookingDetailView({ booking, open, onClose }: { booking: EnrichedBookin
   if (!booking) return null;
 
   const statusInfo = bookingStatusInfo(booking);
+  // Tim, 18 Dec: why this person's own booking is not in the "0 of 10".
+  const testNote = testBookingNote(booking, booking.experience);
   const currency = booking.experience?.currency;
   const depositAmount = parseFloat(booking.depositAmount || "0");
   const totalPrice = parseFloat(booking.totalPrice || booking.experience?.price || "0");
@@ -639,6 +643,9 @@ function BookingDetailView({ booking, open, onClose }: { booking: EnrichedBookin
                 {statusInfo.description}
               </span>
             </div>
+            {testNote && (
+              <p className="mt-2 text-sm text-amber-800" data-testid="text-detail-test-booking">{testNote}</p>
+            )}
           </div>
 
           {/* One ticket on screen, opened on purpose (from the list or from
@@ -950,6 +957,7 @@ export default function TravelerBookings() {
             <div className="space-y-4">
               {bookings.map((booking) => {
                 const statusInfo = bookingStatusInfo(booking);
+                const testNote = testBookingNote(booking, booking.experience);
                 const isDepositBooking = booking.isDepositOnly === true && parseFloat(booking.depositAmount || "0") > 0;
                 // The list said "Paid: €25.00" on a cancelled or refunded
                 // booking, as if the money were still spent on a live place.
@@ -1007,6 +1015,11 @@ export default function TravelerBookings() {
                               >
                                 {statusInfo.label}
                               </Badge>
+                              {testNote && (
+                                <p className="mt-1 text-sm text-amber-800" data-testid={`text-booking-test-${booking.id}`}>
+                                  {testNote}
+                                </p>
+                              )}
                             </div>
                             <div className="shrink-0 sm:text-right">
                               <div

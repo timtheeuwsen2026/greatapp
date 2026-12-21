@@ -122,6 +122,17 @@ describe('the checkout of a venue slot (122.4)', () => {
     vi.restoreAllMocks();
   });
 
+  it('shows the total for everyone booked before the box is ticked, not the price of one', async () => {
+    window.history.replaceState({}, '', '/checkout/exp-slot?ticketSkuId=slot&quantity=3&paymentMode=full');
+    renderCheckout();
+    await screen.findByTestId('slot-checkout-policy');
+    expect(intentBodies).toHaveLength(0);
+    // Three people at €16: €48, though no payment (with the server's price) exists yet.
+    const summary = screen.getByText('Total').parentElement!;
+    expect(summary).toHaveTextContent('€48.00');
+    expect(screen.getByText('Full Price').parentElement!).toHaveTextContent('€48.00');
+  });
+
   it('shows the price, the policy and the house rules, and keeps Pay off until the box is ticked', async () => {
     renderCheckout();
 

@@ -1,7 +1,7 @@
 import AddonChoicePicker from "@/components/AddonChoicePicker";
 import { groupPaymentPromise } from "@shared/groupCount";
 import { slotHoldLine } from "@shared/venueOpenSlots";
-import { getTicketAddons, parseAddonSelections, type AddonSelection, type BookingAddonItem } from "@shared/addonChoices";
+import { getTicketAddons, parseAddonSelections, quoteAddonChoices, type AddonSelection, type BookingAddonItem } from "@shared/addonChoices";
 import { useStripe, Elements, PaymentElement, useElements } from '@stripe/react-stripe-js';
 import { loadStripe } from '@stripe/stripe-js';
 import { getStripePublishableKey } from '@/lib/stripeKey';
@@ -1133,9 +1133,30 @@ export default function Checkout() {
   const depositAvailable = paymentInfo?.hasDeposit && paymentInfo.depositAmount > 0;
   const isDepositMode = paymentMode === 'deposit' && depositAvailable;
   const summaryQuantity = paymentInfo?.ticketQuantity || ticketQuantity;
+  // A venue slot sets up its payment, and with it the server's price, only
+  // once the box is ticked (122.4). Until then the summary works the total
+  // out the same way: the great price for each person and the add-ons chosen,
+  // so two people never read as the price of one.
+  const slotEstimate = (() => {
+    if (paymentInfo || !slotTerms || slotTerms.pricingMode !== "fixed") return null;
+    const sku = ((experience.ticketSkus as any[]) || []).find((entry: any) => entry?.id === (ticketSkuId || "slot")) ?? null;
+    let addonItems: BookingAddonItem[] = [];
+    try {
+      addonItems = quoteAddonChoices(sku, addonSelections, summaryQuantity);
+    } catch {
+      addonItems = [];
+    }
+    const addons = addonItems.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
+    return {
+      ticketName: (sku?.ticketName as string | undefined) ?? null,
+      addonItems,
+      fullPrice: Math.round((slotTerms.price * summaryQuantity + addons) * 100) / 100,
+    };
+  })();
+  const summaryInfo = paymentInfo ?? slotEstimate;
   // One ticket with no add-on, discount or deposit: the summary is one line.
   const oneLineTicket = summaryQuantity === 1
-    && !paymentInfo?.addonItems?.length
+    && !summaryInfo?.addonItems?.length
     && !((paymentInfo?.addonQuantity ?? 0) > 0)
     && discountTotal <= 0
     && !depositAvailable;
@@ -1218,14 +1239,14 @@ export default function Checkout() {
                       and Total saying the same price four ways. */}
                   {oneLineTicket ? (
                     <p className="text-lg font-semibold text-gray-900" data-testid="summary-one-ticket">
-                      1 × {paymentInfo?.ticketName || "Ticket"} · {formatCurrency(paymentInfo?.fullPrice || experience.pricePerPerson || experience.price, experience.currency)}
+                      1 × {summaryInfo?.ticketName || "Ticket"} · {formatCurrency(summaryInfo?.fullPrice || experience.pricePerPerson || experience.price, experience.currency)}
                     </p>
                   ) : (
                   <>
-                  {paymentInfo?.ticketName && (
+                  {summaryInfo?.ticketName && (
                     <div className="flex justify-between items-center">
                       <span className="text-sm text-gray-600">Ticket</span>
-                      <span className="font-medium text-gray-900">{paymentInfo.ticketName}</span>
+                      <span className="font-medium text-gray-900">{summaryInfo.ticketName}</span>
                     </div>
                   )}
                   <div className="flex justify-between items-center">
@@ -1239,7 +1260,7 @@ export default function Checkout() {
 
                   {/* The add-on shows on its own line: a €0 RSVP with a €5.50
                       coffee must not read as a €5.50 ticket. */}
-                  {!!paymentInfo?.addonItems?.length && paymentInfo.addonItems.map(item => (
+                  {!!summaryInfo?.addonItems?.length && summaryInfo.addonItems.map(item => (
                     <div className="flex justify-between text-sm" key={item.id} data-testid={`checkout-addon-line-${item.id}`}>
                       <span>{item.name} × {item.quantity}</span><span>{formatCurrency(item.total, experience.currency)}</span>
                     </div>
@@ -1285,7 +1306,7 @@ export default function Checkout() {
                   {!oneLineTicket && (
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-gray-600">Full Price</span>
-                    <span className="font-medium">{formatCurrency(paymentInfo?.fullPrice || experience.price, experience.currency)}</span>
+                    <span className="font-medium">{formatCurrency(summaryInfo?.fullPrice || experience.price, experience.currency)}</span>
                   </div>
                   )}
 
@@ -1351,7 +1372,7 @@ export default function Checkout() {
                   <div className="flex justify-between items-center text-lg font-semibold border-t pt-3">
                     <span>{isDepositMode ? 'Due Today' : 'Total'}</span>
                     <span>{formatCurrency(
-                      isDepositMode ? paymentInfo!.depositAmount : (paymentInfo?.fullPrice || experience.pricePerPerson || experience.price),
+                      isDepositMode ? paymentInfo!.depositAmount : (summaryInfo?.fullPrice || experience.pricePerPerson || experience.price),
                       experience.currency
                     )}</span>
                   </div>

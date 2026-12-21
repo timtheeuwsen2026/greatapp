@@ -53,6 +53,14 @@ const ROLE_DASHBOARD: Record<string, string> = {
   admin: "/admin",
 };
 
+/** What each role's dashboard holds, in its own words: a provider has no events or orders. */
+const ROLE_DASHBOARD_DESCRIPTION: Record<string, string> = {
+  creator: "Events, orders and money",
+  venue_provider: "Schedule, sales and payouts",
+  service_provider: "Your services and bookings",
+  admin: "Events, people and payouts",
+};
+
 /** Where the Tutorials item goes: partners read the partner guide. */
 export function tutorialsHrefForRole(role: string | null | undefined): string {
   return isPartnerRole(role) ? "/tutorials/partners" : "/how-it-works";
@@ -100,7 +108,7 @@ export function buildProfileMenu(input: {
       roleItems.push({
         key: "dashboard",
         label: role === "admin" ? "Admin dashboard" : "Dashboard",
-        description: role === "admin" ? "Events, people and payouts" : "Events, orders and money",
+        description: ROLE_DASHBOARD_DESCRIPTION[role] ?? "Events, orders and money",
         href: dashboardHref,
         icon: role === "admin" ? Shield : LayoutDashboard,
       });

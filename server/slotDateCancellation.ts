@@ -656,6 +656,14 @@ export function registerSlotDateCancellationRoutes(app: Express) {
           paid: person.paid,
           amountLabel: formatCancellationAmount(person.amount, owned.slot.currency || "eur"),
         })),
+        // Cancelled earlier without a refund: cancelling the date refunds them too.
+        kept: people.filter((person) => person.status === "kept").map((person) => ({
+          name: person.name,
+          people: person.people,
+          startTime: person.startTime,
+          paid: person.paid,
+          amountLabel: formatCancellationAmount(person.amount, owned.slot.currency || "eur"),
+        })),
       });
     } catch (error) {
       console.error("Error loading a slot date:", error);

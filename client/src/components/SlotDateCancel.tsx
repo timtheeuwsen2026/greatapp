@@ -39,6 +39,8 @@ type SlotDateInfo = {
   started?: boolean;
   booked: number;
   people: DatePerson[];
+  /** Cancelled earlier without a refund: cancelling the date refunds them too. */
+  kept?: DatePerson[];
 };
 
 /** A date with bookings that taking a slot down or blocking a day would cancel. */
@@ -97,6 +99,7 @@ export function SlotDateCancel({ slotId, slotTitle, day, inline = false }: { slo
   // Only a real answer for this date (another query may share the cache shape).
   if (!data || typeof data !== "object" || !data.when) return null;
   const people = Array.isArray(data.people) ? data.people : [];
+  const kept = Array.isArray(data.kept) ? data.kept : [];
   const booked = Number(data.booked) || 0;
 
   if (data.status === "cancelled") {
@@ -119,15 +122,23 @@ export function SlotDateCancel({ slotId, slotTitle, day, inline = false }: { slo
       Cancel this date
     </button>
   );
-  const list = people.length > 0 && (
+  const list = (people.length > 0 || kept.length > 0) && (
     <ul className={`space-y-0.5 text-gray-600${inline ? " basis-full" : ""}`} data-testid="slot-date-people">
       {people.map((person, index) => (
         <li key={`${person.name}-${index}`}>
           {person.startTime} · {person.name}{person.people > 1 ? ` (${person.people})` : ""}{person.paid ? ` · paid ${person.amountLabel}` : ""}
         </li>
       ))}
+      {kept.map((person, index) => (
+        <li key={`kept-${person.name}-${index}`} className="text-gray-500" data-testid="slot-date-kept">
+          {person.startTime} · {person.name}{person.people > 1 ? ` (${person.people})` : ""} · cancelled without a refund, {person.amountLabel} kept
+        </li>
+      ))}
     </ul>
   );
+  const keptLine = kept.length > 0
+    ? ` ${kept.length === 1 ? "1 person who cancelled" : `${kept.length} people who cancelled`} earlier without a refund ${kept.length === 1 ? "gets" : "get"} their money back too.`
+    : "";
   const dialog = (
     <AlertDialog open={confirmOpen} onOpenChange={(next) => { if (!cancelDate.isPending) setConfirmOpen(next); }}>
       <AlertDialogContent className="w-[calc(100%-2rem)] rounded-lg" data-testid="dialog-cancel-slot-date">
@@ -135,8 +146,10 @@ export function SlotDateCancel({ slotId, slotTitle, day, inline = false }: { slo
           <AlertDialogTitle>Cancel {slotTitle} on {data.when}?</AlertDialogTitle>
           <AlertDialogDescription data-testid="text-cancel-slot-date">
             {booked > 0
-              ? `${peopleLabel(booked)} ${booked === 1 ? "is booked and gets" : "are booked. All of them get"} a full refund, whatever the refund policy, and we tell ${booked === 1 ? "them" : "everyone"} by email. Nothing is paid out to you for this date.`
-              : "Nobody has booked this date yet. It will no longer show in Events."}
+              ? `${peopleLabel(booked)} ${booked === 1 ? "is booked and gets" : "are booked. All of them get"} a full refund, whatever the refund policy, and we tell ${booked === 1 ? "them" : "everyone"} by email.${keptLine} Nothing is paid out to you for this date.`
+              : kept.length > 0
+                ? `Nobody is booked any more.${keptLine} Nothing is paid out to you for this date.`
+                : "Nobody has booked this date yet. It will no longer show in Events."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <Textarea

@@ -176,6 +176,22 @@ describe('Schedule: paid venue slots (point 122)', () => {
     expect(panels[0].textContent).not.toContain('This date:');
   });
 
+  it('says that people who cancelled without a refund get their money back when the date is cancelled', async () => {
+    const dateInfo = {
+      slotId: 's1', day: first, when: 'the date', status: 'open', cancelledAt: null, reason: null, past: false, started: false,
+      booked: 1, people: [{ name: 'Koper One', people: 1, startTime: '18:00', paid: true, amountLabel: '€20.00' }],
+      kept: [{ name: 'Koper Two', people: 1, startTime: '18:00', paid: true, amountLabel: '€20.00' }],
+    };
+    renderSchedule([series], { [`/api/venue-open-slots/s1/dates/${first}`]: dateInfo });
+    await screen.findAllByText('Hyrox class');
+    goToWeekOf(first);
+    tap(screen.getAllByTestId('schedule-block')[0]);
+    expect((await screen.findByTestId('slot-date-kept')).textContent).toContain('Koper Two · cancelled without a refund, €20.00 kept');
+    fireEvent.click(screen.getByTestId('slot-date-cancel'));
+    expect((await screen.findByTestId('text-cancel-slot-date')).textContent)
+      .toContain('1 person who cancelled earlier without a refund gets their money back too.');
+  });
+
   it('does not offer Cancel this date once the class has begun', async () => {
     const dateInfo = {
       slotId: 's1', day: first, when: 'the date', status: 'open', cancelledAt: null, reason: null, past: false, started: true,

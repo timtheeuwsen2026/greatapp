@@ -270,6 +270,8 @@ function slotEventsOf(slot: any) {
     holdsCard: vi.fn(() => false),
     afterBooking: vi.fn(async () => ({ groupMet: true, justMet: false, count: 0, minimum: null, deadline: null })),
     bookingMessage: vi.fn(() => null),
+    // The cut-off and cancelled-date gate at payment (122.3); open here.
+    closedMessage: vi.fn(async () => null),
   };
 }
 

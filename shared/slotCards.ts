@@ -4,6 +4,7 @@ import {
   formatSlotPrice,
   formatSlotPriceWithUnit,
   liveSlotOccurrences,
+  SLOT_SOLD_OUT,
   slotStartsAt,
   slotTicketType,
   type OpenSlot,
@@ -237,5 +238,5 @@ export function slotCutoffLine(slot: SlotExtras): string | null {
   return `Bookings close ${hours} ${hours === 1 ? "hour" : "hours"} before the start.`;
 }
 
-/** What a full time says (122.3). */
-export const SOLD_OUT = "Sold out";
+/** What a full time says (122.3); one wording with the series helpers. */
+export const SOLD_OUT = SLOT_SOLD_OUT;

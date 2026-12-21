@@ -1,4 +1,5 @@
 import TicketAddonChoicesEditor from "./TicketAddonChoicesEditor";
+import { planDayDate, countedPlanDay, isShowableDate } from "@/lib/planDays";
 import { EVENT_REPEATS, repeatDays, type EventRepeat } from "@shared/eventRepeat";
 import { eventFeeRates } from "@shared/platformFees";
 import { CityField } from "@/components/CityField";
@@ -1319,10 +1320,10 @@ export default function EventBuilder({ draftId, editingLive = false, initialExpe
     if (data.endDate) data.endDate = new Date(data.endDate);
     if (data.mvgDeadline) data.mvgDeadline = new Date(data.mvgDeadline);
     data.repeatUntil = data.repeatUntil ? new Date(data.repeatUntil) : null;
-    if (data.itinerary) {
-      data.itinerary = data.itinerary.map((day: any) => ({
+    if (Array.isArray(data.itinerary)) {
+      data.itinerary = data.itinerary.map((day: any, index: number) => ({
         ...day,
-        date: new Date(day.date)
+        date: planDayDate(day?.date, data.startDate, index),
       }));
     }
     
@@ -4913,14 +4914,13 @@ function ItineraryStep({ form }: { form: any }) {
     if (!startDate || !endDate) return [];
     
     const totalDays = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-    const existingDays = itinerary.length;
     
-    if (totalDays === existingDays) return itinerary;
-    
+    // Every day is dated from the start again, also when the number of days
+    // stays the same: a moved start moves the plan, and a day saved without a
+    // date gets one.
     const newItinerary = [];
     for (let i = 0; i < totalDays; i++) {
-      const dayDate = new Date(startDate);
-      dayDate.setDate(startDate.getDate() + i);
+      const dayDate = countedPlanDay(startDate, i);
       
       // Keep existing day data if it exists
       const existingDay = itinerary[i];
@@ -5084,7 +5084,7 @@ function ItineraryStep({ form }: { form: any }) {
                     />
                   </div>
                   <div className="ml-4 text-sm text-gray-600 dark:text-gray-400">
-                    {format(new Date(day.date), "MMM d, yyyy")}
+                    {isShowableDate(day.date) ? format(new Date(day.date), "MMM d, yyyy") : null}
                   </div>
                 </div>
 

@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "./db";
-import { users, venueOpenSlots, venueSlotEvents, venues } from "@shared/schema";
+import { experiences, users, venueOpenSlots, venueSlotEvents, venues } from "@shared/schema";
 import { formatSlotDay, slotTimes } from "@shared/venueOpenSlots";
 import { getConfiguredPublicAppBaseUrl } from "./publicUrl";
 import { renderBaseEmail, sendEmailOnce, type EmailSendResult } from "./notifications";
@@ -56,16 +56,20 @@ async function venueRecipient(venue: { contactEmail?: string | null; createdBy?:
 /** The slot, date, time and venue behind a slot's hidden event, or null for any other event. */
 export async function slotWhenForExperience(experienceId: string): Promise<SlotWhen | null> {
   const [row] = await db
-    .select({ link: venueSlotEvents, slot: venueOpenSlots, venue: venues })
+    .select({ link: venueSlotEvents, slot: venueOpenSlots, venue: venues, eventEnd: experiences.endTime })
     .from(venueSlotEvents)
     .innerJoin(venueOpenSlots, eq(venueSlotEvents.slotId, venueOpenSlots.id))
     .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))
+    .leftJoin(experiences, eq(experiences.id, venueSlotEvents.experienceId))
     .where(eq(venueSlotEvents.experienceId, experienceId))
     .limit(1);
   if (!row) return null;
   const day = String(row.link.day).slice(0, 10);
+  // The hidden event keeps the time's own end in step with its date
+  // (syncSlotEvent), so a date moved with "Edit this date" ends when it now
+  // ends; the series' times are only the fallback.
   const time = slotTimes(row.slot).find((entry) => entry.start === row.link.startTime);
-  const endTime = time?.end ?? row.slot.endTime;
+  const endTime = row.eventEnd || time?.end || row.slot.endTime;
   const recipient = await venueRecipient(row.venue);
   return {
     slotId: row.slot.id,

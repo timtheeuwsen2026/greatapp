@@ -245,6 +245,13 @@ describe("the venue cancels one date", () => {
     expect(rows(schema.venueOpenSlotDates)[0]).toMatchObject({ status: "cancelled", cancelledAt: first, cancelledBy: "venue-owner" });
   });
 
+  it("tells the venue the time the date had, when the venue had moved it", async () => {
+    // Edit this date moved the 24th to 19:00–20:00 before it was cancelled.
+    rows(schema.venueOpenSlotDates).push({ id: "d-24", slotId: "slot-1", day: "2026-12-24", status: "changed", startTime: "19:00", endTime: "20:00", cancelledAt: null, cancelledBy: null, reason: null });
+    await cancelSlotDate({ slotId: "slot-1", day: "2026-12-24", actorId: "venue-owner", why: "venue" });
+    expect(emails.venue[0].when).toBe("2026-12-24, 19:00 to 20:00");
+  });
+
   it("turns a date the venue had changed into a cancelled one", async () => {
     rows(schema.venueOpenSlotDates).push({ id: "d-24", slotId: "slot-1", day: "2026-12-24", status: "changed", startTime: "19:00", cancelledAt: null, cancelledBy: null, reason: null });
     await cancelSlotDate({ slotId: "slot-1", day: "2026-12-24", actorId: "venue-owner", why: "venue" });
@@ -265,6 +272,13 @@ describe("taking a slot down with people booked", () => {
     ]));
     expect(refunds.calls).toEqual([]);
     expect(rows(schema.venueOpenSlotDates)).toEqual([]);
+  });
+
+  it("lists a date the venue moved with its own time", async () => {
+    rows(schema.venueOpenSlotDates).push({ id: "d-24", slotId: "slot-1", day: "2026-12-24", status: "changed", startTime: "19:00", endTime: "20:00", cancelledAt: null, cancelledBy: null, reason: null });
+    const answer = await withdrawSlotGuard("slot-1", "venue-owner", false);
+    const affected = (answer?.body as any).affected;
+    expect(affected.map((date: any) => date.when)).toEqual(["2026-12-24, 19:00 to 20:00", "2026-12-31, 18:00 to 19:00"]);
   });
 
   it("once confirmed, cancels and refunds every coming date, and leaves the past alone", async () => {

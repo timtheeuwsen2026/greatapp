@@ -11,6 +11,7 @@ import {
   overlappingSlots,
   slotCutoffLine,
   slotDateOverrides,
+  slotDateTimes,
   slotDatesBetween,
   slotIsCurrent,
   slotIsExpired,
@@ -258,5 +259,15 @@ describe("Edit this date (122.2)", () => {
     const hours = { startTime: "17:00", endTime: "20:00", slotMinutes: 60 };
     expect(moveSlotTime(hours, { ...hours, startTime: "18:00", endTime: "21:00" }, "19:00")).toEqual({ start: "20:00", end: "21:00" });
     expect(moveSlotTime(hours, { ...hours, endTime: "19:00" }, "19:00")).toBeNull();
+  });
+});
+
+describe("the time of one date (122.2)", () => {
+  it("is the date's own time when the venue changed it, also once the date is cancelled", () => {
+    const series = { startTime: "18:00", endTime: "19:00" };
+    expect(slotDateTimes(series, null)).toEqual({ startTime: "18:00", endTime: "19:00" });
+    expect(slotDateTimes(series, { startTime: "19:00", endTime: "20:00" })).toEqual({ startTime: "19:00", endTime: "20:00" });
+    // A cancelled date that was never changed has no times of its own.
+    expect(slotDateTimes(series, { startTime: null, endTime: null })).toEqual({ startTime: "18:00", endTime: "19:00" });
   });
 });

@@ -14,7 +14,7 @@ import {
 } from "@shared/schema";
 import { countsTowardsGroup } from "@shared/groupCount";
 import { formatCancellationAmount } from "@shared/bookingCancellation";
-import { slotOccurrences, slotStartsAt } from "@shared/venueOpenSlots";
+import { slotDateTimes, slotOccurrences, slotStartsAt } from "@shared/venueOpenSlots";
 import { isAuthenticated } from "./supabaseAuth";
 import { storage } from "./storage";
 import { cancelEventAndRefund } from "./eventCancellation";
@@ -191,7 +191,8 @@ export async function cancelSlotDate(input: {
   // Under the slot's lock, the same one a first paid booking takes to make its
   // time's event (ensureSlotEvent): a booking either made its event before
   // this, and is cancelled below, or finds the date cancelled and stops.
-  await db.transaction(async (tx) => {
+  // The date's own times, when the venue changed them, are kept on its row.
+  const dateTimes = await db.transaction(async (tx) => {
     await tx.select({ id: venueOpenSlots.id }).from(venueOpenSlots).where(eq(venueOpenSlots.id, slot.id)).for("update");
     const [existing] = await tx
       .select()
@@ -219,6 +220,7 @@ export async function cancelSlotDate(input: {
         cancelledBy: input.actorId,
       });
     }
+    return slotDateTimes(slot, existing);
   });
 
   const inScope = (startTime: string) => !input.onlyNotStarted || !hasStarted(input.day, startTime, now);
@@ -317,7 +319,7 @@ export async function cancelSlotDate(input: {
   }
 
   // The venue's confirmation: its email and a bell notice.
-  const dayLine = slotWhenLine(input.day, slot.startTime, slot.endTime);
+  const dayLine = slotWhenLine(input.day, dateTimes.startTime, dateTimes.endTime);
   const active = people.filter((person) => person.status === "booked");
   await Promise.allSettled([
     contact.email
@@ -398,11 +400,12 @@ export async function affectedDates(
     const slot = slots.find((entry) => entry.id === slotId)!;
     const people = (await slotDatePeople(slotId, day)).filter((person) => !hasStarted(day, person.startTime, now));
     if (!people.length) continue;
+    const times = slotDateTimes(slot, await slotDateRow(slotId, day));
     out.push({
       slotId,
       title: slot.title,
       day,
-      when: slotWhenLine(day, slot.startTime, slot.endTime),
+      when: slotWhenLine(day, times.startTime, times.endTime),
       people: people.map((person) => ({
         name: person.name,
         people: person.people,
@@ -570,10 +573,12 @@ export function registerSlotDateCancellationRoutes(app: Express) {
       if (!DAY.test(day)) return res.status(400).json({ message: "Pick a date" });
       const [row, people] = await Promise.all([slotDateRow(owned.slot.id, day), slotDatePeople(owned.slot.id, day)]);
       const active = people.filter((person) => person.status === "booked");
+      // The date's own times when the venue changed them (Edit this date).
+      const times = slotDateTimes(owned.slot, row);
       res.json({
         slotId: owned.slot.id,
         day,
-        when: slotWhenLine(day, owned.slot.startTime, owned.slot.endTime),
+        when: slotWhenLine(day, times.startTime, times.endTime),
         status: row?.status === "cancelled" ? "cancelled" : "open",
         cancelledAt: row?.status === "cancelled" ? row.cancelledAt : null,
         reason: row?.status === "cancelled" ? row.reason : null,

@@ -499,6 +499,20 @@ export function applySlotDate<S extends SlotSeries>(slot: S, exception: SlotDate
 }
 
 /**
+ * The from and to of one date of a slot: the date's own times when the venue
+ * changed them ("Edit this date", point 122.2), else the series'. `row` is the
+ * date's row in venue_open_slot_dates; a changed date that was then cancelled
+ * keeps its own times there (applySlotDate leaves a cancelled date as the
+ * series, so it can't tell).
+ */
+export function slotDateTimes(
+  slot: { startTime: string; endTime: string },
+  row: { startTime?: string | null; endTime?: string | null } | null | undefined,
+): { startTime: string; endTime: string } {
+  return { startTime: row?.startTime || slot.startTime, endTime: row?.endTime || slot.endTime };
+}
+
+/**
  * THE dates of a slot between two calendar days, both included (point 122.2).
  * Every list and every booking check goes through this:
  *

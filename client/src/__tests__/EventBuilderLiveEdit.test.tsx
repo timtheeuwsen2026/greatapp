@@ -80,4 +80,21 @@ describe('editing a live event', () => {
     expect(asked).toContain('/api/experiences/exp-1');
     expect(asked.filter((url) => url.startsWith('/api/experience-drafts'))).toEqual([]);
   });
+
+  it('opens a live event without a short description with no React warning about a null input', async () => {
+    fetchJsonOrNull.mockImplementation(async (url: string) => (url === '/api/experiences/exp-1' ? { ...LIVE, shortDescription: null } : null));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async () => [] } } });
+    render(
+      <QueryClientProvider client={client}>
+        <EventBuilder draftId="exp-1" editingLive />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Edit Experience')).toBeInTheDocument();
+    expect((screen.getByTestId('input-short-description') as HTMLInputElement).value).toBe('');
+    const warnings = errors.mock.calls.map((args) => String(args[0]));
+    errors.mockRestore();
+    expect(warnings.filter((text) => /should not be null|controlled input to be uncontrolled/.test(text))).toEqual([]);
+  });
 });
+

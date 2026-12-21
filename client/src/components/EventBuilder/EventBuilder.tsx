@@ -1341,6 +1341,9 @@ export default function EventBuilder({ draftId, editingLive = false, initialExpe
     return {
       ...data,
       endTime: loadedEndTime,
+      // A live event without one stores null; the field's input needs "" or
+      // React warns and treats it as an uncontrolled input.
+      shortDescription: data.shortDescription ?? '',
       requireMinimumParticipants: data.mvgEnabled !== undefined ? data.mvgEnabled : true,
       minimumParticipants: data.mvgMinimumSize || data.minimumParticipants || 6,
       mvgDeadlineDays: data.mvgDeadlineDays ?? 7,

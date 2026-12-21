@@ -31,7 +31,8 @@ import { slotStartsAt } from "@shared/venueOpenSlots";
  */
 
 export type SlotVenueBookingEmailInput = {
-  slot: Pick<SlotOfBookingEmail, "slotId" | "day" | "startTime" | "endTime" | "title" | "venueName" | "city">;
+  slot: Pick<SlotOfBookingEmail, "slotId" | "day" | "startTime" | "endTime" | "title" | "venueName" | "city"> &
+    Partial<Pick<SlotOfBookingEmail, "houseRules">>;
   guest: { firstName?: string | null; lastName?: string | null; email?: string | null };
   people: number;
   addons: string[];
@@ -71,6 +72,8 @@ export function buildSlotVenueBookingEmail(input: SlotVenueBookingEmailInput): {
     { label: "Date", value: dayText },
     { label: "Time", value: time },
     { label: "Slot", value: slot.title },
+    // What the guest accepted at checkout: the slot's own rules, else the venue's.
+    ...(slot.houseRules?.trim() ? [{ label: "House rules", value: slot.houseRules.trim() }] : []),
     {
       label: input.heldForGroup ? "Card held" : "Paid",
       value: input.test ? `${euro(input.amount)} (test, not paid out)` : euro(input.amount),
@@ -121,7 +124,7 @@ export async function sendSlotVenueBookingEmail(bookingId: string): Promise<bool
       noticeKey: `slot-new-booking:${booking.id}`,
       kind: "slot_new_booking",
       title: email.subject,
-      body: email.rows.filter((row) => row.label !== "Booking").map((row) => `${row.label}: ${row.value}`).join("\n"),
+      body: email.rows.filter((row) => row.label !== "Booking" && row.label !== "House rules").map((row) => `${row.label}: ${row.value}`).join("\n"),
       link: email.cta.path,
       experienceId: booking.experienceId,
     }).catch((error: any) => console.error("[Slot venue mail] notice failed:", error?.message || error));

@@ -73,11 +73,17 @@ function formProblem(type: SlotFeeType, percent: string, fixed: string, rows: Ba
   return null;
 }
 
-/** The example line: "A €20 slot: fee €4, venue gets €16", or why there is none yet. */
+/**
+ * The example line: "A €20 slot: fee €4, venue gets €16", and for two people
+ * in one booking, so per spot and per booking read differently. Or why there
+ * is no example yet.
+ */
 function exampleLine(settings: SlotFeeSettings | null, price = 20): string {
   if (!settings) return "Fill in the fee to see an example.";
-  const fee = slotFeeFor(price, 1, settings);
-  return `A ${euro(price)} slot: fee ${euro(fee.fee)}, venue gets ${euro(fee.venueAmount)}`;
+  const one = slotFeeFor(price, 1, settings);
+  const two = slotFeeFor(price, 2, settings);
+  return `A ${euro(price)} slot: fee ${euro(one.fee)}, venue gets ${euro(one.venueAmount)}. `
+    + `Two people in one booking: fee ${euro(two.fee)}, venue gets ${euro(two.venueAmount)}.`;
 }
 
 function BandsEditor({ rows, onChange, idPrefix }: { rows: BandRow[]; onChange: (rows: BandRow[]) => void; idPrefix: string }) {

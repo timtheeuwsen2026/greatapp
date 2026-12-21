@@ -238,7 +238,7 @@ export default function AdminPayoutOverview() {
                           {/* Venue slots: a fee in money per spot or booking, out of the great price (122.1). */}
                           {event.slotFeeRules && event.slotFeeRules.length > 0 && (
                             <span data-testid={`payout-slot-fee-${event.payoutId}`}>
-                              . Slot fee: {event.slotFeeRules.map(slotFeeRuleLabel).join(", ")}, paid by the venue out of the great price
+                              . Slot fee: {event.slotFeeRules.map(slotFeeRuleLabel).join(", ")}; the venue pays it, the participant pays nothing on top
                               {(event.addonGrossCents || 0) > 0 ? ", no fee on the venue's add-ons" : ""}
                             </span>
                           )}

@@ -136,7 +136,7 @@ vi.mock("../supabaseAuth", () => ({ isAuthenticated: () => undefined }));
 
 const { getTableColumns } = await import("drizzle-orm");
 const schema = await import("@shared/schema");
-const { cancelSlotDate, withdrawSlotGuard, blockDaysGuard, slotDateStarted } = await import("../slotDateCancellation");
+const { cancelSlotDate, withdrawSlotGuard, blockDaysGuard, slotDateStarted, slotDateCancelledSummary } = await import("../slotDateCancellation");
 
 for (const table of [schema.bookings, schema.users, schema.venueOpenSlots, schema.venueOpenSlotDates, schema.venueSlotBookings, schema.venueSlotEvents, schema.experiences]) {
   for (const [key, column] of Object.entries(getTableColumns(table))) memory.keys.set(column, key);
@@ -223,8 +223,17 @@ describe("the venue cancels one date", () => {
       ["koper2@example.test", "refunded"],
     ]);
     expect(emails.participant[0]).toMatchObject({ title: "Hyrox class", venueName: "Reboot Bruc", when: "2026-12-24, 18:00", reason: "Coach is ill" });
-    // The venue's confirmation lists who was booked.
-    expect(emails.venue).toEqual([expect.objectContaining({ to: "hola@reboot.test", why: "venue", failed: 0, people: [{ name: "Koper Two", people: 1, outcome: "refunded" }] })]);
+    // The venue's confirmation lists who was booked, and who is refunded after cancelling without a refund.
+    expect(emails.venue).toEqual([expect.objectContaining({
+      to: "hola@reboot.test", why: "venue", failed: 0,
+      people: [{ name: "Koper Two", people: 1, outcome: "refunded" }],
+      kept: [{ name: "Koper One", people: 1 }],
+    })]);
+    const { storage } = await import("../storage");
+    expect(storage.addUserNotice).toHaveBeenCalledWith(expect.objectContaining({
+      userId: "venue-owner",
+      body: "2026-12-24, 18:00 to 19:00. 1 booked, all refunded in full and told. 1 who cancelled earlier without a refund is refunded too.",
+    }));
   });
 
   it("marks a date nobody booked as cancelled, refunding nothing", async () => {
@@ -390,5 +399,19 @@ describe("a date that has started can't be cancelled any more (122.4, 122.7)", (
     expect(slotDateStarted(hourly, null, "2026-12-21", [], at("19:00"))).toBe(true);
     // Someone booked on a time the series no longer has, later that day.
     expect(slotDateStarted(series, null, "2026-12-21", ["21:00"], at("19:30"))).toBe(false);
+  });
+});
+
+describe("the venue's bell line after a date was cancelled", () => {
+  it("counts the people booked", () => {
+    expect(slotDateCancelledSummary([{ people: 2 }], [])).toBe("2 booked, all refunded in full and told.");
+  });
+  it("counts people who cancelled without a refund, also when nobody else was booked", () => {
+    expect(slotDateCancelledSummary([], [{ people: 1 }])).toBe("1 who cancelled earlier without a refund is refunded too.");
+    expect(slotDateCancelledSummary([{ people: 2 }], [{ people: 1 }, { people: 2 }]))
+      .toBe("2 booked, all refunded in full and told. 3 who cancelled earlier without a refund are refunded too.");
+  });
+  it("says nobody had booked it when nobody had", () => {
+    expect(slotDateCancelledSummary([], [])).toBe("Nobody had booked it.");
   });
 });

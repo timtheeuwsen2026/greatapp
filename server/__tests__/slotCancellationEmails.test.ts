@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * hidden event keeps the time in step, the series does not know it.
  */
 
-const state = vi.hoisted(() => ({ row: null as any }));
+const state = vi.hoisted(() => ({ row: null as any, rendered: null as any }));
 
 vi.mock("../db", () => {
   const chain: any = {};
@@ -14,11 +14,14 @@ vi.mock("../db", () => {
   chain.limit = async () => (state.row ? [state.row] : []);
   return { db: chain };
 });
-vi.mock("../notifications", () => ({ renderBaseEmail: () => ({}), sendEmailOnce: async () => ({ success: true }) }));
+vi.mock("../notifications", () => ({
+  renderBaseEmail: (opts: any) => { state.rendered = opts; return {}; },
+  sendEmailOnce: async () => ({ success: true }),
+}));
 vi.mock("../publicUrl", () => ({ getConfiguredPublicAppBaseUrl: () => "https://great.test" }));
 vi.mock("../storage", () => ({ storage: { getUser: async () => ({ email: "rosa@reboot.test", firstName: "Rosa" }) } }));
 
-const { slotWhenForExperience, venueKeptLabel } = await import("../slotCancellationEmails");
+const { slotWhenForExperience, venueKeptLabel, sendSlotDateCancelledVenueEmail } = await import("../slotCancellationEmails");
 
 const SLOT = { id: "slot-1", title: "Hyrox class", startTime: "18:00", endTime: "19:00", slotMinutes: null };
 const VENUE = { id: "reboot", name: "Reboot Bruc", createdBy: "venue-owner", contactEmail: null };
@@ -55,5 +58,28 @@ describe("what the venue is told it is still paid for a booking cancelled withou
 
   it("is nothing for a test booking, which is never paid out", () => {
     expect(venueKeptLabel({ status: "cancelled", amount: "20.00", platformFeeAmount: "4.00", testPayment: true }, "eur")).toBeNull();
+  });
+});
+
+describe("the venue's email after it cancelled a date", () => {
+  const base = { to: "rosa@reboot.test", firstName: "Rosa", title: "Hyrox class", when: "2027-01-05, 18:00", failed: 0, why: "venue" as const, key: "slot-1:2027-01-05" };
+
+  it("counts people who cancelled without a refund among the refunded", async () => {
+    await sendSlotDateCancelledVenueEmail({ ...base, people: [{ name: "Koper Two", people: 2, outcome: "refunded" }], kept: [{ name: "Koper One", people: 1 }] });
+    expect(state.rendered.bodyText).toContain("Everyone booked (2 people) is refunded in full and has been told: Koper Two. 1 person who cancelled earlier without a refund gets their money back too: Koper One.");
+    expect(state.rendered.receiptRows).toContainEqual({ label: "Refunded", value: "3 people" });
+  });
+
+  it("does not say nobody had booked when the only booking was cancelled without a refund", async () => {
+    await sendSlotDateCancelledVenueEmail({ ...base, people: [], kept: [{ name: "Koper One", people: 1 }] });
+    expect(state.rendered.bodyText).not.toContain("Nobody had booked it");
+    expect(state.rendered.bodyText).toContain("Nobody was booked any more. 1 person who cancelled earlier without a refund gets their money back too: Koper One.");
+    expect(state.rendered.receiptRows).toContainEqual({ label: "Refunded", value: "1 person" });
+  });
+
+  it("says nobody had booked a date nobody booked", async () => {
+    await sendSlotDateCancelledVenueEmail({ ...base, people: [] });
+    expect(state.rendered.bodyText).toContain("Nobody had booked it.");
+    expect(state.rendered.receiptRows).toContainEqual({ label: "Refunded", value: "0 people" });
   });
 });

@@ -337,6 +337,8 @@ export async function sendSlotDateCancelledVenueEmail(opts: {
   title: string;
   when: string;
   people: Array<{ name: string; people: number; outcome: string }>;
+  /** People who had cancelled without a refund: they get their money back too. */
+  kept?: Array<{ name: string; people: number }>;
   failed: number;
   why: "venue" | "withdrawn" | "blocked";
   key: string;
@@ -347,9 +349,17 @@ export async function sendSlotDateCancelledVenueEmail(opts: {
       ? `you blocked the day, so ${opts.title} on ${opts.when} is cancelled.`
       : `you cancelled ${opts.title} on ${opts.when}.`;
   const count = opts.people.reduce((sum, entry) => sum + entry.people, 0);
+  const kept = opts.kept ?? [];
+  const keptCount = kept.reduce((sum, entry) => sum + entry.people, 0);
+  const keptLine = keptCount
+    ? ` ${keptCount === 1 ? "1 person" : `${keptCount} people`} who cancelled earlier without a refund ${keptCount === 1 ? "gets" : "get"} their money back too: ${kept.map((entry) => entry.name).join(", ")}.`
+    : "";
   const peopleLine = opts.people.length
-    ? ` Everyone booked (${count === 1 ? "1 person" : `${count} people`}) is refunded in full and has been told: ${opts.people.map((entry) => entry.name).join(", ")}. If you added them to your own schedule, please take them out.`
-    : " Nobody had booked it.";
+    ? ` Everyone booked (${count === 1 ? "1 person" : `${count} people`}) is refunded in full and has been told: ${opts.people.map((entry) => entry.name).join(", ")}.${keptLine} If you added them to your own schedule, please take them out.`
+    : keptCount
+      ? ` Nobody was booked any more.${keptLine}`
+      : " Nobody had booked it.";
+  const refundedCount = count + keptCount;
   const failedLine = opts.failed
     ? ` ${opts.failed === 1 ? "One refund" : `${opts.failed} refunds`} could not go through yet. Our team has been told and will finish it.`
     : "";
@@ -358,7 +368,7 @@ export async function sendSlotDateCancelledVenueEmail(opts: {
     bodyText: `Hi ${opts.firstName || "there"}, ${lead}${peopleLine}${failedLine} Nothing is paid out to you for this date.`,
     receiptRows: [
       { label: "Cancelled", value: `${opts.title}, ${opts.when}` },
-      { label: "Refunded", value: count === 1 ? "1 person" : `${count} people` },
+      { label: "Refunded", value: refundedCount === 1 ? "1 person" : `${refundedCount} people` },
     ],
     cta: { label: "Open your schedule", href: `${APP_BASE_URL}/venue-dashboard?tab=schedule` },
     preheader: `${opts.title} on ${opts.when} is cancelled.`,

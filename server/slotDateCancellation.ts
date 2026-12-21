@@ -340,6 +340,8 @@ export async function cancelSlotDate(input: {
   // The venue's confirmation: its email and a bell notice.
   const dayLine = slotWhenLine(input.day, dateTimes.startTime, dateTimes.endTime);
   const active = people.filter((person) => person.status === "booked");
+  // Cancelled earlier without a refund: refunded now too, and the venue is told.
+  const kept = people.filter((person) => person.status === "kept");
   await Promise.allSettled([
     contact.email
       ? sendSlotDateCancelledVenueEmail({
@@ -348,6 +350,7 @@ export async function cancelSlotDate(input: {
           title: slot.title,
           when: dayLine,
           people: active.map((person) => ({ name: person.name, people: person.people, outcome: person.paid ? "refunded" : "cancelled" })),
+          kept: kept.map((person) => ({ name: person.name, people: person.people })),
           failed: result.failed.length,
           why: input.why,
           key: `${slot.id}:${input.day}`,
@@ -359,7 +362,7 @@ export async function cancelSlotDate(input: {
           noticeKey: `slot-date-cancelled:${slot.id}:${input.day}:venue`,
           kind: "slot_booking",
           title: `Date cancelled: ${slot.title}`,
-          body: `${dayLine}. ${active.length ? `${active.reduce((sum, person) => sum + person.people, 0)} booked, all refunded in full and told.` : "Nobody had booked it."}`,
+          body: `${dayLine}. ${slotDateCancelledSummary(active, kept)}`,
           link: "/venue-dashboard?tab=schedule",
         })
       : Promise.resolve(),
@@ -370,6 +373,20 @@ export async function cancelSlotDate(input: {
   }
   console.log(`[Slot date cancel] ${slot.id} ${input.day} (${input.why}): ${result.refunded} refunded, ${result.freeCancelled} free cancelled`);
   return result;
+}
+
+/** The venue's bell line after a date was cancelled: who was refunded. */
+export function slotDateCancelledSummary(
+  booked: Array<{ people: number }>,
+  kept: Array<{ people: number }>,
+): string {
+  const bookedCount = booked.reduce((sum, person) => sum + person.people, 0);
+  const keptCount = kept.reduce((sum, person) => sum + person.people, 0);
+  const parts = [
+    bookedCount ? `${bookedCount} booked, all refunded in full and told.` : "",
+    keptCount ? `${keptCount} who cancelled earlier without a refund ${keptCount === 1 ? "is" : "are"} refunded too.` : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join(" ") : "Nobody had booked it.";
 }
 
 // ── Taking a slot down, or blocking a day, with people booked ──────────────
@@ -705,6 +722,10 @@ export function registerSlotDateCancellationRoutes(app: Express) {
       });
       const booked = result.people.filter((person) => person.status === "booked");
       const people = booked.reduce((sum, person) => sum + person.people, 0);
+      const keptPeople = result.people.filter((person) => person.status === "kept").reduce((sum, person) => sum + person.people, 0);
+      const keptLine = keptPeople
+        ? ` ${keptPeople === 1 ? "1 person" : `${keptPeople} people`} who cancelled earlier without a refund ${keptPeople === 1 ? "gets" : "get"} their money back too.`
+        : "";
       const status = result.failed.length ? 502 : 200;
       res.status(status).json({
         day,
@@ -716,8 +737,10 @@ export function registerSlotDateCancellationRoutes(app: Express) {
         message: result.failed.length
           ? `The date is cancelled, but ${result.failed.length === 1 ? "one refund" : `${result.failed.length} refunds`} could not go through yet. Press Cancel this date again in a few minutes to retry.`
           : people
-            ? `Cancelled. ${people === 1 ? "The 1 person" : `All ${people} people`} booked ${people === 1 ? "is" : "are"} refunded in full and told by email.`
-            : "Cancelled. Nobody had booked it.",
+            ? `Cancelled. ${people === 1 ? "The 1 person" : `All ${people} people`} booked ${people === 1 ? "is" : "are"} refunded in full and told by email.${keptLine}`
+            : keptPeople
+              ? `Cancelled. Nobody was booked any more.${keptLine}`
+              : "Cancelled. Nobody had booked it.",
       });
     } catch (error) {
       console.error("Error cancelling a slot date:", error);

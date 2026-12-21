@@ -14,7 +14,7 @@ import {
 } from "@shared/schema";
 import { countsTowardsGroup } from "@shared/groupCount";
 import { formatCancellationAmount } from "@shared/bookingCancellation";
-import { slotDateTimes, slotOccurrences, slotStartsAt } from "@shared/venueOpenSlots";
+import { slotDateTimes, slotOccurrences, slotStartsAt, slotTimes } from "@shared/venueOpenSlots";
 import { isAuthenticated } from "./supabaseAuth";
 import { storage } from "./storage";
 import { cancelEventAndRefund } from "./eventCancellation";
@@ -155,6 +155,24 @@ export async function isSlotDateCancelled(slotId: string, day: string): Promise<
 /** Has this time of the slot started? */
 function hasStarted(day: string, startTime: string, now: Date): boolean {
   return /^\d{2}:\d{2}$/.test(startTime) && slotStartsAt(day, startTime).getTime() <= now.getTime();
+}
+
+/**
+ * Has every time of this date started? Then the date can't be cancelled any
+ * more: the class happened (or is happening), and its participants and
+ * no-shows are paid for. The times are the date's own (Edit this date), and
+ * any time someone is booked on.
+ */
+export function slotDateStarted(
+  slot: { startTime: string; endTime: string; slotMinutes?: number | null },
+  row: { startTime?: string | null; endTime?: string | null } | null | undefined,
+  day: string,
+  bookedStarts: string[],
+  now: Date = new Date(),
+): boolean {
+  const times = slotTimes({ ...slot, ...slotDateTimes(slot, row) }).map((time) => time.start);
+  const starts = Array.from(new Set([...times, ...bookedStarts.filter(Boolean)]));
+  return starts.length > 0 && starts.every((start) => hasStarted(day, start, now));
 }
 
 export type CancelSlotDateResult = {
@@ -583,6 +601,8 @@ export function registerSlotDateCancellationRoutes(app: Express) {
         cancelledAt: row?.status === "cancelled" ? row.cancelledAt : null,
         reason: row?.status === "cancelled" ? row.reason : null,
         past: day < cityNow().day,
+        // Every time of the date has begun: it can no longer be cancelled.
+        started: day < cityNow().day || slotDateStarted(owned.slot, row, day, people.map((person) => person.startTime)),
         booked: active.reduce((sum, person) => sum + person.people, 0),
         people: active.map((person) => ({
           name: person.name,
@@ -609,8 +629,16 @@ export function registerSlotDateCancellationRoutes(app: Express) {
       if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "Check the reason" });
       if (day < cityNow().day) return res.status(400).json({ message: "This date has passed, so it can't be cancelled" });
       const runs = slotOccurrences(owned.slot as any, day, 1).includes(day);
-      if (!runs && !(await slotDatePeople(owned.slot.id, day)).length) {
+      const onDate = await slotDatePeople(owned.slot.id, day);
+      if (!runs && !onDate.length) {
         return res.status(400).json({ message: "This slot doesn't run on that date" });
+      }
+      // A class that has begun (or ended) is not called off afterwards: its
+      // participants and no-shows are paid for (122.7). Times of today still
+      // to come can be cancelled; the ones that began are left as they are.
+      const row = await slotDateRow(owned.slot.id, day);
+      if (row?.status !== "cancelled" && slotDateStarted(owned.slot, row, day, onDate.map((person) => person.startTime))) {
+        return res.status(409).json({ message: "This date has started, so it can't be cancelled any more.", code: "slot_date_started" });
       }
       const result = await cancelSlotDate({
         slotId: owned.slot.id,
@@ -618,6 +646,9 @@ export function registerSlotDateCancellationRoutes(app: Express) {
         actorId: owned.userId,
         reason: parsed.data.reason ?? null,
         why: "venue",
+        // Pressed again to retry a refund of a date cancelled earlier: every
+        // time of it, started since or not.
+        onlyNotStarted: row?.status !== "cancelled",
       });
       const booked = result.people.filter((person) => person.status === "booked");
       const people = booked.reduce((sum, person) => sum + person.people, 0);

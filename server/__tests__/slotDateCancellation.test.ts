@@ -129,7 +129,7 @@ vi.mock("../supabaseAuth", () => ({ isAuthenticated: () => undefined }));
 
 const { getTableColumns } = await import("drizzle-orm");
 const schema = await import("@shared/schema");
-const { cancelSlotDate, withdrawSlotGuard, blockDaysGuard } = await import("../slotDateCancellation");
+const { cancelSlotDate, withdrawSlotGuard, blockDaysGuard, slotDateStarted } = await import("../slotDateCancellation");
 
 for (const table of [schema.bookings, schema.users, schema.venueOpenSlots, schema.venueOpenSlotDates, schema.venueSlotBookings, schema.venueSlotEvents, schema.experiences]) {
   for (const [key, column] of Object.entries(getTableColumns(table))) memory.keys.set(column, key);
@@ -317,5 +317,30 @@ describe("blocking a day with people booked", () => {
 
   it("goes ahead at once on a day nobody booked", async () => {
     expect(await blockDaysGuard("reboot", new Date("2026-12-25T00:00:00Z"), new Date("2026-12-26T00:00:00Z"), "venue-owner", false)).toBeNull();
+  });
+});
+
+describe("a date that has started can't be cancelled any more (122.4, 122.7)", () => {
+  const series = { startTime: "18:00", endTime: "19:00", slotMinutes: null };
+  // Barcelona is UTC+1 in December.
+  const at = (clock: string) => new Date(`2026-12-21T${String(Number(clock.slice(0, 2)) - 1).padStart(2, "0")}:${clock.slice(3)}:00Z`);
+
+  it("is open until the class begins, and closed once it has", () => {
+    expect(slotDateStarted(series, null, "2026-12-21", [], at("17:59"))).toBe(false);
+    expect(slotDateStarted(series, null, "2026-12-21", [], at("18:00"))).toBe(true);
+    expect(slotDateStarted(series, null, "2026-12-21", [], at("21:00"))).toBe(true);
+    expect(slotDateStarted(series, null, "2026-12-22", [], at("21:00"))).toBe(false);
+  });
+
+  it("goes by the date's own time when the venue moved it", () => {
+    expect(slotDateStarted(series, { startTime: "19:00", endTime: "20:00" }, "2026-12-21", [], at("18:30"))).toBe(false);
+  });
+
+  it("stays open while a later time of the day is still to come", () => {
+    const hourly = { startTime: "18:00", endTime: "20:00", slotMinutes: 60 };
+    expect(slotDateStarted(hourly, null, "2026-12-21", [], at("18:30"))).toBe(false);
+    expect(slotDateStarted(hourly, null, "2026-12-21", [], at("19:00"))).toBe(true);
+    // Someone booked on a time the series no longer has, later that day.
+    expect(slotDateStarted(series, null, "2026-12-21", ["21:00"], at("19:30"))).toBe(false);
   });
 });

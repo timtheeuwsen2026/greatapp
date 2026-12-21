@@ -2911,6 +2911,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!validPromoterId) {
         return res.status(400).json({ message: "Invalid promoter" });
       }
+
+      // Opening your own share link does not make you your own referrer.
+      if (validPromoterId === userId) {
+        res.clearCookie('promoter_ref');
+        return res.json({ success: false, message: "Your own link does not refer you" });
+      }
       
       // Persist referrer to user record
       const updatedUser = await storage.setUserReferrer(userId, validPromoterId);
@@ -6140,6 +6146,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const referrer = await storage.getUser(user.referredByPromoterId);
           referralCode = referrer?.promoterCode || null;
         }
+      }
+
+      // Nobody earns a commission on their own booking: opening your own
+      // share link must not make you your own promoter.
+      if (promoterId && promoterId === userId) {
+        promoterId = null;
+        referralCode = null;
+        promoterExperienceId = null;
+        trackedPromotion = null;
+        referralAudience = 'participant';
       }
 
       if (promoterId && !promoterExperienceId) {

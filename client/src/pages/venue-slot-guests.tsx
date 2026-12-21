@@ -33,7 +33,13 @@ type GuestTime = {
   checkInPath: string | null;
   counts: SlotGuestCounts;
   guests: Guest[];
+  /** From when its guests can be checked in (an hour before the start), and marked no-show (the start). */
+  checkInFrom?: string;
+  noShowFrom?: string;
 };
+
+/** Has this moment come? A time without one is open. */
+const reached = (at: string | undefined, now: number) => !at || Date.parse(at) <= now;
 
 type GuestList = {
   slot: { id: string; title: string; startTime: string; endTime: string; spots: number; refundPolicy: string; refundHours: number | null; houseRules: string | null };
@@ -167,77 +173,87 @@ function VenueSlotGuestsContent() {
           </CardContent>
         </Card>
       ) : (
-        data.times.map((time) => (
-          <section key={time.startTime} id={`guests-${time.startTime.replace(":", "")}`} className="space-y-2" data-testid={`guests-time-${time.startTime}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold">
-                {time.startTime} to {time.endTime}
-                <span className="ml-2 text-sm font-normal text-gray-500">
-                  {time.counts.booked} booked · {time.counts.checkedIn} checked in · {time.counts.noShow} no-show
-                </span>
-              </h2>
-              {time.checkInPath && (
-                <Link href={`${time.checkInPath}?back=${encodeURIComponent(slotGuestListPath(data.slot.id, data.day, time.startTime))}`}>
-                  <Button variant="outline" size="sm" data-testid={`guests-scan-${time.startTime}`}>
-                    <QrCode className="mr-1 h-4 w-4" /> Scan tickets
-                  </Button>
-                </Link>
+        data.times.map((time) => {
+          const now = Date.now();
+          const checkInOpen = reached(time.checkInFrom, now);
+          const noShowOpen = reached(time.noShowFrom, now);
+          return (
+            <section key={time.startTime} id={`guests-${time.startTime.replace(":", "")}`} className="space-y-2" data-testid={`guests-time-${time.startTime}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold">
+                  {time.startTime} to {time.endTime}
+                  <span className="ml-2 text-sm font-normal text-gray-500">
+                    {time.counts.booked} booked · {time.counts.checkedIn} checked in · {time.counts.noShow} no-show
+                  </span>
+                </h2>
+                {time.checkInPath && (
+                  <Link href={`${time.checkInPath}?back=${encodeURIComponent(slotGuestListPath(data.slot.id, data.day, time.startTime))}`}>
+                    <Button variant="outline" size="sm" data-testid={`guests-scan-${time.startTime}`}>
+                      <QrCode className="mr-1 h-4 w-4" /> Scan tickets
+                    </Button>
+                  </Link>
+                )}
+              </div>
+              {!noShowOpen && time.guests.some((guest) => guest.status === "booked" && guest.bookingId) && (
+                <p className="text-xs text-gray-500" data-testid={`guests-not-yet-${time.startTime}`}>
+                  Check-in opens 1 hour before {time.startTime}; a no-show can be marked once it has started.
+                </p>
               )}
-            </div>
-            <div className="divide-y rounded-lg border bg-white dark:bg-gray-900">
-              {time.guests.map((guest) => {
-                const live = guest.status === "booked";
-                return (
-                  <div key={guest.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-3" data-testid={`guest-row-${guest.id}`}>
-                    <div className={`min-w-0 flex-1 basis-56 ${live ? "" : "text-gray-400"}`}>
-                      <div className="font-semibold">
-                        {guest.name}
-                        {guest.people > 1 && <span className="ml-1 text-sm font-normal text-gray-500">× {guest.people}</span>}
-                        {guest.test && <Badge variant="outline" className="ml-2 text-[10px]">Test, not paid out</Badge>}
+              <div className="divide-y rounded-lg border bg-white dark:bg-gray-900">
+                {time.guests.map((guest) => {
+                  const live = guest.status === "booked";
+                  return (
+                    <div key={guest.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-3" data-testid={`guest-row-${guest.id}`}>
+                      <div className={`min-w-0 flex-1 basis-56 ${live ? "" : "text-gray-400"}`}>
+                        <div className="font-semibold">
+                          {guest.name}
+                          {guest.people > 1 && <span className="ml-1 text-sm font-normal text-gray-500">× {guest.people}</span>}
+                          {guest.test && <Badge variant="outline" className="ml-2 text-[10px]">Test, not paid out</Badge>}
+                        </div>
+                        {guest.email && (
+                          <a href={`mailto:${guest.email}`} className="flex items-center gap-1 truncate text-sm text-[#4326E6] hover:underline" data-testid={`guest-email-${guest.id}`}>
+                            <Mail className="h-3.5 w-3.5 shrink-0" /> {guest.email}
+                          </a>
+                        )}
+                        <p className="text-xs text-gray-500">
+                          {[guest.addons ? `Add-ons: ${guest.addons}` : "", guest.bookingId ? `Paid ${euro(guest.amount)}` : "Free spot"].filter(Boolean).join(" · ")}
+                        </p>
                       </div>
-                      {guest.email && (
-                        <a href={`mailto:${guest.email}`} className="flex items-center gap-1 truncate text-sm text-[#4326E6] hover:underline" data-testid={`guest-email-${guest.id}`}>
-                          <Mail className="h-3.5 w-3.5 shrink-0" /> {guest.email}
-                        </a>
-                      )}
-                      <p className="text-xs text-gray-500">
-                        {[guest.addons ? `Add-ons: ${guest.addons}` : "", guest.bookingId ? `Paid ${euro(guest.amount)}` : "Free spot"].filter(Boolean).join(" · ")}
-                      </p>
+                      <Badge className={STATUS_CLASS[guest.status]} data-testid={`guest-status-${guest.id}`}>{guest.statusLabel}</Badge>
+                      {live && guest.bookingId && guest.attendance ? (
+                        <div className="flex gap-1">
+                          <Button
+                            size="sm"
+                            variant={guest.attendance === "attended" ? "default" : "outline"}
+                            className={guest.attendance === "attended" ? "bg-emerald-600 hover:bg-emerald-700" : ""}
+                            disabled={mark.isPending || (guest.attendance !== "attended" && !checkInOpen)}
+                            onClick={() => mark.mutate({ bookingId: guest.bookingId!, status: guest.attendance === "attended" ? "unknown" : "attended" })}
+                            aria-pressed={guest.attendance === "attended"}
+                            data-testid={`guest-checked-in-${guest.id}`}
+                          >
+                            <Check className="mr-1 h-4 w-4" /> Checked in
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={guest.attendance === "no_show" ? "destructive" : "outline"}
+                            disabled={mark.isPending || (guest.attendance !== "no_show" && !noShowOpen)}
+                            onClick={() => mark.mutate({ bookingId: guest.bookingId!, status: guest.attendance === "no_show" ? "unknown" : "no_show" })}
+                            aria-pressed={guest.attendance === "no_show"}
+                            data-testid={`guest-no-show-${guest.id}`}
+                          >
+                            <UserX className="mr-1 h-4 w-4" /> No-show
+                          </Button>
+                        </div>
+                      ) : live ? (
+                        <span className="text-xs text-gray-400">No check-in for free spots</span>
+                      ) : null}
                     </div>
-                    <Badge className={STATUS_CLASS[guest.status]} data-testid={`guest-status-${guest.id}`}>{guest.statusLabel}</Badge>
-                    {live && guest.bookingId && guest.attendance ? (
-                      <div className="flex gap-1">
-                        <Button
-                          size="sm"
-                          variant={guest.attendance === "attended" ? "default" : "outline"}
-                          className={guest.attendance === "attended" ? "bg-emerald-600 hover:bg-emerald-700" : ""}
-                          disabled={mark.isPending}
-                          onClick={() => mark.mutate({ bookingId: guest.bookingId!, status: guest.attendance === "attended" ? "unknown" : "attended" })}
-                          aria-pressed={guest.attendance === "attended"}
-                          data-testid={`guest-checked-in-${guest.id}`}
-                        >
-                          <Check className="mr-1 h-4 w-4" /> Checked in
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant={guest.attendance === "no_show" ? "destructive" : "outline"}
-                          disabled={mark.isPending}
-                          onClick={() => mark.mutate({ bookingId: guest.bookingId!, status: guest.attendance === "no_show" ? "unknown" : "no_show" })}
-                          aria-pressed={guest.attendance === "no_show"}
-                          data-testid={`guest-no-show-${guest.id}`}
-                        >
-                          <UserX className="mr-1 h-4 w-4" /> No-show
-                        </Button>
-                      </div>
-                    ) : live ? (
-                      <span className="text-xs text-gray-400">No check-in for free spots</span>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        ))
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })
       )}
 
       {data.slot.houseRules && (

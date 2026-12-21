@@ -6,6 +6,8 @@ import {
   guestFullName,
   guestShortName,
   paidGuestStatus,
+  slotAttendanceRefusal,
+  slotAttendanceWindow,
   slotGuestCounts,
   slotGuestListPath,
   slotHouseRules,
@@ -113,5 +115,24 @@ describe("guests as the venue sees them", () => {
 
   it("links the guest list of a date inside Schedule", () => {
     expect(slotGuestListPath("slot-1", "2027-01-08", "18:00")).toBe("/venue-dashboard/slots/slot-1/guests?tab=schedule&day=2027-01-08&time=18%3A00");
+  });
+});
+
+describe("when a slot guest can be checked in or marked no-show (122.7)", () => {
+  // Wed 23 Dec 2026, 18:00 in Barcelona is 17:00 UTC.
+  const window = slotAttendanceWindow("2026-12-23", "18:00", "Europe/Madrid");
+
+  it("checks in from an hour before the start, and marks a no-show only once it has started", () => {
+    expect(window).toEqual({ checkInFrom: new Date("2026-12-23T16:00:00Z"), noShowFrom: new Date("2026-12-23T17:00:00Z") });
+    // Two days early, as the tester did.
+    expect(slotAttendanceRefusal("no_show", window, new Date("2026-12-21T17:00:00Z"))).toBe("A no-show can be marked once the class has started.");
+    expect(slotAttendanceRefusal("attended", window, new Date("2026-12-21T17:00:00Z"))).toBe("Check-in opens 1 hour before the start.");
+    expect(slotAttendanceRefusal("attended", window, new Date("2026-12-23T16:00:00Z"))).toBeNull();
+    expect(slotAttendanceRefusal("no_show", window, new Date("2026-12-23T16:59:00Z"))).not.toBeNull();
+    expect(slotAttendanceRefusal("no_show", window, new Date("2026-12-23T17:00:00Z"))).toBeNull();
+  });
+
+  it("always lets a mark be undone", () => {
+    expect(slotAttendanceRefusal("unknown", window, new Date("2026-12-01T10:00:00Z"))).toBeNull();
   });
 });

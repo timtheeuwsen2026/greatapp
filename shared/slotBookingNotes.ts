@@ -147,6 +147,35 @@ export const SLOT_GUEST_STATUS_LABEL: Record<SlotGuestStatus, string> = {
 /** Attendance as stored on a booking: unknown, attended (checked in) or no_show. */
 export type SlotAttendance = "unknown" | "attended" | "no_show";
 
+/** Check-in opens this long before a slot time starts: people arrive a little early. */
+export const SLOT_CHECK_IN_EARLY_MINUTES = 60;
+
+/**
+ * From when a guest of one slot time can be checked in, and marked a no-show
+ * (122.7): check-in an hour before the start, a no-show only once it has
+ * started. The day and start are the time's own, so a date the venue moved
+ * goes by its new time.
+ */
+export function slotAttendanceWindow(day: string, startTime: string, timeZone: string = DEFAULT_TIME_ZONE): { checkInFrom: Date; noShowFrom: Date } {
+  const start = slotStartsAt(day, startTime, timeZone);
+  return { checkInFrom: new Date(start.getTime() - SLOT_CHECK_IN_EARLY_MINUTES * 60 * 1000), noShowFrom: start };
+}
+
+/** Why a guest can't be marked like this yet, or null. Undoing a mark is always allowed. */
+export function slotAttendanceRefusal(
+  status: string,
+  window: { checkInFrom: Date; noShowFrom: Date },
+  now: Date = new Date(),
+): string | null {
+  if (status === "attended" && now.getTime() < window.checkInFrom.getTime()) {
+    return "Check-in opens 1 hour before the start.";
+  }
+  if (status === "no_show" && now.getTime() < window.noShowFrom.getTime()) {
+    return "A no-show can be marked once the class has started.";
+  }
+  return null;
+}
+
 export type SlotGuestCounts = { booked: number; checkedIn: number; noShow: number };
 
 /** People booked, checked in and no-show over the guests that still hold a spot. */

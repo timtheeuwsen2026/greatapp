@@ -14,7 +14,7 @@ import { normalizeTicketQuantity } from "@shared/ticketDeduction";
 const database = vi.hoisted(() => ({ update: vi.fn(), select: vi.fn() }));
 vi.mock("../db", () => ({ db: database }));
 const { DatabaseStorage } = await import("../storage");
-const { slotGuestTimes, venueOwnsSlotEvent } = await import("../slotGuests");
+const { slotAttendanceRefusalFor, slotGuestTimes, venueOwnsSlotEvent } = await import("../slotGuests");
 
 const SLOT_EVENT = { id: "exp-slot", creatorId: "someone-else", linkedVenueId: "bruc", title: "Strength class" };
 const OTHER_EVENT = { id: "exp-event", creatorId: "organiser", linkedVenueId: "bruc", title: "Sunday run" };
@@ -36,6 +36,8 @@ function deps(userId: string) {
       checkIsAdmin: async () => false,
       // Rosa owns the venue of the slot behind exp-slot, and nothing else.
       venueOwnsSlotEvent: async (user: string, experienceId: string) => user === "rosa" && experienceId === "exp-slot",
+      // The class has started, unless a test says otherwise.
+      slotAttendanceRefusalFor: async () => null,
       storage: {
         getBooking: async (id: string) => BOOKINGS[id],
         getExperience: async (id: string) => (id === "exp-slot" ? SLOT_EVENT : id === "exp-event" ? OTHER_EVENT : undefined),
@@ -90,6 +92,34 @@ describe("the venue marks its slot guests", () => {
     await handler({ params: { id: "b-event" }, body: { status: "attended" } }, res);
     expect(res.statusCode).toBe(200);
     expect(markBookingAttendance).toHaveBeenCalledWith("b-event", "attended", "organiser");
+  });
+});
+
+describe("marking a slot guest before the class", () => {
+  it("is refused, and nothing is written", async () => {
+    const { deps: d, markBookingAttendance } = deps("rosa");
+    const refusal = vi.fn(async (_id: string, status: string) => (status === "no_show" ? "A no-show can be marked once the class has started." : null));
+    const handler = routeFunction("/api/bookings/:id/attendance", { ...d, slotAttendanceRefusalFor: refusal }, "patch");
+    const res = routeResponse();
+    await handler({ params: { id: "b-slot" }, body: { status: "no_show" } }, res);
+    expect(res.statusCode).toBe(409);
+    expect(res.body).toEqual({ message: "A no-show can be marked once the class has started." });
+    expect(refusal).toHaveBeenCalledWith("exp-slot", "no_show");
+    expect(markBookingAttendance).not.toHaveBeenCalled();
+  });
+
+  it("goes by the time's own day and start in the venue's city", async () => {
+    const step: any = { from: () => step, innerJoin: () => step, where: () => step, limit: async () => [{ day: "2026-12-23", startTime: "19:00", city: "Barcelona" }] };
+    database.select.mockReturnValue(step);
+    // 19:00 in Barcelona is 18:00 UTC: check-in from 17:00 UTC, no-show from 18:00 UTC.
+    expect(await slotAttendanceRefusalFor("exp-slot", "no_show", new Date("2026-12-21T18:00:00Z"))).not.toBeNull();
+    expect(await slotAttendanceRefusalFor("exp-slot", "attended", new Date("2026-12-23T16:59:00Z"))).not.toBeNull();
+    expect(await slotAttendanceRefusalFor("exp-slot", "attended", new Date("2026-12-23T17:00:00Z"))).toBeNull();
+    expect(await slotAttendanceRefusalFor("exp-slot", "no_show", new Date("2026-12-23T18:00:00Z"))).toBeNull();
+    expect(await slotAttendanceRefusalFor("exp-slot", "unknown", new Date("2026-12-01T10:00:00Z"))).toBeNull();
+    // Any other event: no slot time, no limit here.
+    step.limit = async () => [];
+    expect(await slotAttendanceRefusalFor("exp-event", "no_show", new Date("2026-12-01T10:00:00Z"))).toBeNull();
   });
 });
 

@@ -40,7 +40,7 @@ import { EVENT_DESCRIPTION_MIN, EVENT_TITLE_MIN, descriptionProblem, titleProble
 import { followIdeaInviteOnEvent, ideaInvitesForPartnerHome, isIdeaInviteToken, registerIdeaPartnerRoutes } from "./ideaPartners";
 import { slotEvents } from "./slotCheckout";
 import { registerSlotFeeAdminRoutes, slotBookingFee, slotFeeForBooking, slotFeeMetadata } from "./slotFeeSettings";
-import { registerSlotGuestRoutes, venueOwnsSlotEvent, venueSlotIcalEvents } from "./slotGuests";
+import { registerSlotGuestRoutes, slotAttendanceRefusalFor, venueOwnsSlotEvent, venueSlotIcalEvents } from "./slotGuests";
 import { removeVenue, venueRemovalMessage } from "./venueRemoval";
 import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, partnerAccessRole, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { registerPushRoutes } from "./pushRoutes";
@@ -15996,6 +15996,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!experience || (experience.creatorId !== userId && !isAdmin && !(await venueOwnsSlotEvent(userId, experience.id)))) {
         return res.status(403).json({ message: "Only the organiser can mark attendance" });
       }
+      // A slot time: check-in from an hour before its start, a no-show only
+      // once it has started (122.7).
+      const tooEarly = await slotAttendanceRefusalFor(experience.id, status);
+      if (tooEarly) return res.status(409).json({ message: tooEarly });
 
       const updated = await storage.markBookingAttendance(booking.id, status, "organiser");
       res.json({
@@ -16051,6 +16055,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const alreadyCheckedIn = booking.attendanceStatus === "attended";
+      // A slot time's ticket checks in from an hour before its start (122.7).
+      const tooEarly = alreadyCheckedIn ? null : await slotAttendanceRefusalFor(experience.id, "attended");
+      if (tooEarly) return res.status(409).json({ message: tooEarly, attendanceStatus: booking.attendanceStatus });
       const updated = alreadyCheckedIn
         ? booking
         : await storage.markBookingAttendance(booking.id, "attended", "qr");

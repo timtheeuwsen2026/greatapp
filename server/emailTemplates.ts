@@ -19,6 +19,15 @@ export interface EmailReceiptRow {
   value: string;
 }
 
+/**
+ * A titled block of free text under the receipt, kept as the writer wrote it
+ * (line breaks included): a venue's house rules, a refund policy.
+ */
+export interface EmailInfoBlock {
+  title: string;
+  body: string;
+}
+
 export interface GrowthFooterData {
   b2cPerk?: string | null;
   participantRefLink?: string | null;
@@ -33,6 +42,7 @@ export interface MasterEmailTemplateOptions {
   preheader?: string;
   bodyText: string;
   receiptRows?: EmailReceiptRow[];
+  infoBlocks?: EmailInfoBlock[];
   cta?: EmailCta;
   growthFooterContext?: GrowthFooterContext;
   growthFooterData?: GrowthFooterData;
@@ -129,6 +139,8 @@ export function renderMasterEmailTemplate(opts: MasterEmailTemplateOptions): Ren
   const bodyHtml = renderBodyText(opts.bodyText);
   const receiptHtml = renderReceiptRows(opts.receiptRows);
   const receiptText = renderReceiptText(opts.receiptRows);
+  const infoHtml = renderInfoBlocks(opts.infoBlocks);
+  const infoText = renderInfoText(opts.infoBlocks);
   const ctaHtml = opts.cta
     ? `<div class="cta-wrap"><a class="button" href="${escapeHtml(opts.cta.href)}">${escapeHtml(opts.cta.label)}</a></div>`
     : "";
@@ -155,6 +167,9 @@ export function renderMasterEmailTemplate(opts: MasterEmailTemplateOptions): Ren
       .receipt-label, .receipt-value { display: table-cell; padding: 13px 16px; font-size: 14px; line-height: 1.45; vertical-align: top; }
       .receipt-label { width: 44%; color: #667085; font-weight: 700; }
       .receipt-value { color: #1f2933; font-weight: 700; text-align: right; }
+      .info-block { margin: 0 32px 20px; padding: 16px 18px; border-radius: 8px; background: #f6f4fe; border: 1px solid #e4defc; color: #29323d; font-size: 14px; line-height: 1.55; }
+      .info-block p { margin: 0 0 6px; }
+      .info-title { color: #111827; font-weight: 700; }
       .cta-wrap { padding: 8px 32px 30px; text-align: center; }
       .button { display: inline-block; padding: 13px 22px; border-radius: 6px; background: #111827; color: #ffffff !important; font-weight: 700; font-size: 15px; text-decoration: none; }
       .growth-footer { margin: 4px 32px 30px; padding: 18px; border-radius: 8px; background: #f8faf7; border: 1px solid #e4eadf; color: #364152; font-size: 14px; line-height: 1.55; }
@@ -166,7 +181,7 @@ export function renderMasterEmailTemplate(opts: MasterEmailTemplateOptions): Ren
       @media screen and (max-width: 480px) {
         .shell { padding: 16px 8px; }
         .content, .cta-wrap, .footer { padding-left: 22px; padding-right: 22px; }
-        .receipt { margin-left: 22px; margin-right: 22px; }
+        .receipt, .info-block { margin-left: 22px; margin-right: 22px; }
         .receipt-label, .receipt-value { display: block; width: auto; text-align: left; }
         .receipt-value { padding-top: 0; }
         .growth-footer { margin-left: 22px; margin-right: 22px; }
@@ -184,6 +199,7 @@ export function renderMasterEmailTemplate(opts: MasterEmailTemplateOptions): Ren
           ${bodyHtml}
         </div>
         ${receiptHtml}
+        ${infoHtml}
         ${ctaHtml}
         ${growthFooter.html}
         <div class="footer">
@@ -198,6 +214,7 @@ export function renderMasterEmailTemplate(opts: MasterEmailTemplateOptions): Ren
   const textParts = [
     opts.bodyText.trim(),
     receiptText,
+    infoText,
     opts.cta ? `${opts.cta.label}: ${opts.cta.href}` : "",
     growthFooter.text,
     `Manage email preferences: ${preferencesUrl}`,
@@ -226,6 +243,20 @@ function renderReceiptRows(rows?: EmailReceiptRow[]): string {
 function renderReceiptText(rows?: EmailReceiptRow[]): string {
   if (!rows?.length) return "";
   return rows.map((row) => `${row.label}: ${row.value}`).join("\n");
+}
+
+function renderInfoBlocks(blocks?: EmailInfoBlock[]): string {
+  const shown = (blocks || []).filter((block) => block.body.trim());
+  return shown
+    .map((block) => `<div class="info-block"><p class="info-title">${escapeHtml(block.title)}</p><p>${escapeHtml(block.body.trim()).replace(/\r?\n/g, "<br>")}</p></div>`)
+    .join("\n");
+}
+
+function renderInfoText(blocks?: EmailInfoBlock[]): string {
+  return (blocks || [])
+    .filter((block) => block.body.trim())
+    .map((block) => `${block.title}\n${block.body.trim()}`)
+    .join("\n\n");
 }
 
 function renderGrowthFooter(context: GrowthFooterContext, appBaseUrl: string, data: GrowthFooterData): { html: string; text: string } {

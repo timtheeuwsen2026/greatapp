@@ -4,9 +4,13 @@ import { db } from "./db";
 import { bookings, experiences, reviews } from "@shared/schema";
 import { storage } from "./storage";
 import { notificationService } from "./notifications";
+import { isSlotEventSlug } from "@shared/venueOpenSlots";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+
+/** A booking of a venue slot time that still holds its spot: paid in full at checkout, so "fully_paid". */
+const SLOT_REMINDED = new Set(["confirmed", "fully_paid", "deposit_paid"]);
 
 /** How long after an event finishes we ask what they thought. */
 const REVIEW_REQUEST_DELAY_MS = 2 * HOUR_MS;
@@ -83,7 +87,13 @@ export async function sendDueEvent24HourReminders(now = new Date()): Promise<{ s
   const result = { sent: 0, skipped: 0, errors: 0 };
 
   for (const experience of dueExperiences) {
-    const confirmedBookings = await storage.getConfirmedBookings(experience.id);
+    // A venue slot time (122.5): its bookings are paid in full at checkout
+    // ("fully_paid"), which the confirmed-only list leaves out, and the
+    // reminder carries the house rules. Events keep their list as it was.
+    const confirmedBookings = isSlotEventSlug((experience as any).slug)
+      ? (await storage.getBookingsByExperience(experience.id))
+        .filter((booking) => !booking.cancelledAt && SLOT_REMINDED.has(String(booking.status)))
+      : await storage.getConfirmedBookings(experience.id);
     for (const booking of confirmedBookings) {
       try {
         const user = await storage.getUser(booking.userId);
@@ -99,6 +109,7 @@ export async function sendDueEvent24HourReminders(now = new Date()): Promise<{ s
           experienceTitle: experience.title,
           experienceSlugOrId: (experience as any).slug || experience.id,
           experience,
+          booking,
           startTime: experience.startDate,
           eventKey: `event_24h_reminder:${experience.id}:${booking.id}`,
         });

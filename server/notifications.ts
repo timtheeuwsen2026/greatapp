@@ -11,7 +11,8 @@ import { db } from './db';
 import { bookingEmailEvents } from '@shared/schema';
 import { eq, and } from 'drizzle-orm';
 import type { Booking, Experience } from '@shared/schema';
-import { renderMasterEmailTemplate, type EmailReceiptRow, type GrowthFooterContext, type GrowthFooterData } from './emailTemplates';
+import { renderMasterEmailTemplate, type EmailInfoBlock, type EmailReceiptRow, type GrowthFooterContext, type GrowthFooterData } from './emailTemplates';
+import { loadSlotOfEvent, slotBookingNotes, slotNoteBlocks, type SlotBookingNotes } from './slotBookingNotes';
 import { createEmailPreferenceToken, getConfiguredEmailPreferenceSecret } from './emailPreferenceTokens';
 import { isEmailCategoryEnabled, type EmailCategory } from './emailPreferences';
 import { claimImmediateEmailEvent, completeEmailEvent, getEmailJobAttempts, retryOrFailEmailJob } from './emailDeliveryLedger';
@@ -302,6 +303,7 @@ function renderBaseEmail(opts: {
   to: string;
   bodyText: string;
   receiptRows?: EmailReceiptRow[];
+  infoBlocks?: EmailInfoBlock[];
   cta?: { label: string; href: string };
   preheader?: string;
   growthFooterContext?: GrowthFooterContext;
@@ -312,6 +314,7 @@ function renderBaseEmail(opts: {
     preferencesToken: createEmailPreferenceToken(opts.to),
     bodyText: opts.bodyText,
     receiptRows: opts.receiptRows,
+    infoBlocks: opts.infoBlocks,
     cta: opts.cta,
     preheader: opts.preheader,
     growthFooterContext: opts.growthFooterContext,
@@ -959,7 +962,10 @@ class NotificationService {
     experience: Experience;
     booking: Booking;
     growthFooterData?: GrowthFooterData;
+    /** A venue slot time: its house rules and refund policy (122.5, 122.4). */
+    slotNotes?: SlotBookingNotes | null;
   }): { subject: string; text: string; html: string } {
+    if (opts.slotNotes) return this.renderSlotBookingConfirmedEmail({ ...opts, slotNotes: opts.slotNotes });
     const eventName = opts.experience.title;
     const subject = `It's Happening! You're confirmed for ${eventName} 🔥`;
     const bodyText = `Hey ${opts.userFirstName || 'there'}, pack your bags! ${eventName} is officially confirmed and your spot is locked in. The system just announced your arrival in the Community Hub. Jump in, say hi, and introduce yourself to the squad!`;
@@ -978,6 +984,40 @@ class NotificationService {
       growthFooterData: opts.growthFooterData,
     });
 
+    return { subject, text: email.text, html: email.html };
+  }
+
+  /**
+   * A venue slot booking is confirmed (Tim, 122.5): where and when in the
+   * venue's city, what was paid, the house rules and the refund policy.
+   */
+  private renderSlotBookingConfirmedEmail(opts: {
+    to: string;
+    userFirstName?: string | null;
+    experience: Experience;
+    booking: Booking;
+    growthFooterData?: GrowthFooterData;
+    slotNotes: SlotBookingNotes;
+  }): { subject: string; text: string; html: string } {
+    const notes = opts.slotNotes;
+    const zone = notes.zoneLabel ? ` (${notes.zoneLabel})` : '';
+    const subject = `You're booked: ${notes.title} at ${notes.venueName}`;
+    const bodyText = `Hey ${opts.userFirstName || 'there'}, you're booked for ${notes.title} at ${notes.venueName} on ${notes.when}${zone}. Your spot is paid and held for you.${notes.houseRules ? ' Please read the venue\'s house rules below before you go.' : ''}`;
+    const email = renderBaseEmail({
+      to: opts.to,
+      bodyText,
+      receiptRows: [
+        ...bookingWhenWhereRows(opts.experience),
+        { label: 'People', value: String(Math.max(1, Number(opts.booking.ticketQuantity) || 1)) },
+        ...bookingAddonRows(opts.experience, opts.booking),
+        { label: 'Total Paid', value: formatCurrency(bookingTotalPaid(opts.booking)) },
+      ],
+      infoBlocks: slotNoteBlocks(notes),
+      cta: { label: 'See your booking', href: `${APP_BASE_URL}/my-bookings` },
+      preheader: `${notes.title} at ${notes.venueName}, ${notes.when}.`,
+      growthFooterContext: 'confirmed_participant',
+      growthFooterData: opts.growthFooterData,
+    });
     return { subject, text: email.text, html: email.html };
   }
 
@@ -1019,16 +1059,32 @@ class NotificationService {
     experienceTitle: string;
     experienceSlugOrId: string;
     experience?: Experience;
+    /** The booking reminded of: a venue slot shows the refund policy it was sold under. */
+    booking?: Booking | null;
     startTime: Date | string;
     eventKey?: string;
   }): Promise<EmailSendResult> {
-    const subject = `Get ready! ${opts.experienceTitle} starts tomorrow ⏳`;
-    const bodyText = `Hey ${opts.userFirstName || 'there'}, your experience is almost here! ${opts.experienceTitle} kicks off tomorrow at ${formatTime(opts.startTime)}. Double-check the location details and jump into the Community Hub if you need to coordinate with the squad.`;
+    // A venue slot time (122.5): its own day and time in the venue's city,
+    // the house rules and the refund policy.
+    const slotNotes = slotBookingNotes(await loadSlotOfEvent(opts.experience as any), opts.booking as any);
+    const zone = slotNotes?.zoneLabel ? ` (${slotNotes.zoneLabel})` : '';
+    const subject = slotNotes
+      ? `Get ready! ${slotNotes.title} at ${slotNotes.venueName}, ${slotNotes.whenShort} ⏳`
+      : `Get ready! ${opts.experienceTitle} starts tomorrow ⏳`;
+    const bodyText = slotNotes
+      ? `Hey ${opts.userFirstName || 'there'}, see you soon! ${slotNotes.title} at ${slotNotes.venueName} is on ${slotNotes.when}${zone}.${slotNotes.houseRules ? ' Here are the venue\'s house rules again, so nothing stops you at the door.' : ''}`
+      : `Hey ${opts.userFirstName || 'there'}, your experience is almost here! ${opts.experienceTitle} kicks off tomorrow at ${formatTime(opts.startTime)}. Double-check the location details and jump into the Community Hub if you need to coordinate with the squad.`;
     const email = renderBaseEmail({
       to: opts.to,
       bodyText,
-      cta: { label: 'View Event Details', href: experienceDetailsUrl(opts.experienceSlugOrId) },
-      preheader: `${opts.experienceTitle} starts tomorrow at ${formatTime(opts.startTime)}.`,
+      receiptRows: slotNotes && opts.experience ? bookingWhenWhereRows(opts.experience) : undefined,
+      infoBlocks: slotNoteBlocks(slotNotes),
+      cta: slotNotes
+        ? { label: 'See your booking', href: `${APP_BASE_URL}/my-bookings` }
+        : { label: 'View Event Details', href: experienceDetailsUrl(opts.experienceSlugOrId) },
+      preheader: slotNotes
+        ? `${slotNotes.title} at ${slotNotes.venueName}, ${slotNotes.when}.`
+        : `${opts.experienceTitle} starts tomorrow at ${formatTime(opts.startTime)}.`,
       growthFooterContext: 'confirmed_participant',
       growthFooterData: opts.userId
         ? await participantGrowthFooterData(opts.userId, opts.experience || {
@@ -1126,6 +1182,8 @@ class NotificationService {
       }
       const remainingMvgSpots = bookingDecision.remainingMvgSpots;
       const growthFooterData = await participantGrowthFooterData(userId, experience);
+      // A venue slot time: house rules and the refund policy go in (122.5).
+      const slotNotes = slotBookingNotes(await loadSlotOfEvent(experience as any), booking as any);
 
       let subject = `Your deposit is secured - ${experience.title}`;
       let textContent = `
@@ -1173,6 +1231,7 @@ The Great. Team
               ]
               : [{ label: 'Paid Today', value: formatCurrency(booking.amount) }]),
           ],
+          infoBlocks: slotNoteBlocks(slotNotes),
           cta: { label: 'Introduce Yourself in the Hub', href: communityHubUrl() },
           preheader: `Your spot is reserved for ${experience.title}. Help unlock the group.`,
           growthFooterContext: 'pre_mvg_participant',
@@ -1187,6 +1246,7 @@ The Great. Team
           experience,
           booking,
           growthFooterData,
+          slotNotes,
         });
         subject = email.subject;
         textContent = email.text;
@@ -1242,6 +1302,8 @@ The Great. Team
 
     let emailsSent = 0;
     let emailsSkipped = 0;
+    // A venue slot time: house rules and each booking's refund policy (122.5).
+    const slotOfEvent = await loadSlotOfEvent(experience as any);
 
     for (const booking of bookings) {
       try {
@@ -1263,6 +1325,7 @@ The Great. Team
           experience,
           booking,
           growthFooterData: await participantGrowthFooterData(booking.userId, experience),
+          slotNotes: slotBookingNotes(slotOfEvent, booking as any),
         });
 
         const result = await sendEmailOnce({

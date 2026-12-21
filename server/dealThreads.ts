@@ -1,5 +1,5 @@
 import type { Express } from "express";
-import { and, asc, desc, eq, inArray, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import { db } from "./db";
 import { storage } from "./storage";
 import {
@@ -641,10 +641,22 @@ export function registerDealThreadRoutes(app: Express, deps: {
 
 /**
  * One bell notice per room until the person opens it again, so a chat of ten
- * messages is one notice, not ten.
+ * messages is one notice, not ten. A notice about the room that is still
+ * unread (the "New offer: …" that opened it, say) already leads there, so a
+ * message adds no second one.
  */
 export async function noticeNewDealRoomMessage(room: DealRoom, senderId: string, kind: "message" | "proposal") {
   const recipientId = room.initiatorId === senderId ? room.counterpartId : room.initiatorId;
+  const [unread] = await db
+    .select({ id: userNotices.id })
+    .from(userNotices)
+    .where(and(
+      eq(userNotices.userId, recipientId),
+      eq(userNotices.link, dealRoomHref(room.id)),
+      isNull(userNotices.readAt),
+    ))
+    .limit(1);
+  if (unread) return;
   const [read] = await db
     .select({ lastReadAt: dealRoomReads.lastReadAt })
     .from(dealRoomReads)

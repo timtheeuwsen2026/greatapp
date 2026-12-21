@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SLOT_FEE_SETTINGS,
   bandFeeFor,
+  platformSlotFeeInputSchema,
   platformSlotFeeSettings,
   resolveSlotFeeSettings,
   slotFeeFor,
@@ -57,6 +58,19 @@ describe("never more than paid", () => {
   it("pay what you want €1: the €2 band fee is capped at €1", () => {
     expect(slotFeeFor(1, 1, bands)).toMatchObject({ fee: 1, venueAmount: 0 });
   });
+  it("a capped fee says so in its rule; a fee within the price does not", () => {
+    expect(slotFeeFor(1, 1, bands).rule).toBe("bands 2.00/spot capped");
+    expect(slotFeeFor(1 / 3, 3, { ...bands, unit: "booking" }).rule).toBe("bands 2.00/booking capped");
+    expect(slotFeeFor(3, 2, { ...bands, type: "fixed", fixed: 5 }).rule).toBe("fixed 5.00/spot capped");
+    expect(slotFeeFor(2, 1, bands).rule).toBe("bands 2.00/spot");
+  });
+  it("pay what you want, three people pay €1.00 together, €2 per booking: the fee is the whole €1.00", () => {
+    expect(slotFeeFor(1 / 3, 3, { ...bands, unit: "booking" })).toMatchObject({ gross: 1, fee: 1, venueAmount: 0 });
+    expect(slotFeeFor(0.3333, 3, { ...bands, unit: "booking" })).toMatchObject({ gross: 1, fee: 1, venueAmount: 0 });
+  });
+  it("a percentage of €1.00 shared by three is of the €1.00", () => {
+    expect(slotFeeFor(1 / 3, 3, { ...bands, type: "percent", percent: 50 })).toMatchObject({ gross: 1, fee: 0.5, venueAmount: 0.5 });
+  });
   it("fixed fee higher than the price is capped", () => {
     expect(slotFeeFor(3, 2, { ...bands, type: "fixed", fixed: 5 })).toMatchObject({ gross: 6, fee: 6, venueAmount: 0 });
   });
@@ -83,5 +97,28 @@ describe("settings", () => {
     expect(venueSlotFeeInputSchema.safeParse({ type: "percent", percent: 20 }).success).toBe(true);
     expect(venueSlotFeeInputSchema.safeParse({ type: "bands", bands: [{ maxPrice: null, fee: 2 }, { maxPrice: null, fee: 3 }] }).success).toBe(false);
     expect(venueSlotFeeInputSchema.safeParse({ type: null }).success).toBe(true);
+  });
+  it("admin input: an empty field is refused, not taken as 0", () => {
+    const refused = (input: unknown) => {
+      const parsed = venueSlotFeeInputSchema.safeParse(input);
+      return parsed.success ? null : parsed.error.issues[0].message;
+    };
+    expect(refused({ type: "percent", percent: "" })).toBe("Fill in the percentage.");
+    expect(refused({ type: "fixed", fixed: " " })).toBe("Fill in the amount per spot.");
+    expect(refused({ type: "bands", bands: [{ maxPrice: "", fee: 2 }, { maxPrice: null, fee: 6 }] })).toBe("Fill in the price each band goes up to.");
+    expect(refused({ type: "bands", bands: [{ maxPrice: 15, fee: "" }, { maxPrice: null, fee: 6 }] })).toBe("Fill in the fee of every band.");
+    expect(platformSlotFeeInputSchema.safeParse({ ...DEFAULT_SLOT_FEE_SETTINGS, percent: "" }).success).toBe(false);
+    // Numbers typed as text still count.
+    expect(venueSlotFeeInputSchema.safeParse({ type: "percent", percent: "12.5" })).toMatchObject({ success: true, data: { percent: 12.5 } });
+  });
+  it("admin input: each band goes up to a higher price than the one before", () => {
+    const twice = [{ maxPrice: 15, fee: 2 }, { maxPrice: 15, fee: 4 }, { maxPrice: null, fee: 6 }];
+    const venue = venueSlotFeeInputSchema.safeParse({ type: "bands", bands: twice });
+    expect(venue.success).toBe(false);
+    expect(venue.error?.issues[0].message).toBe("Each band must go up to a higher price than the one before.");
+    expect(platformSlotFeeInputSchema.safeParse({ ...DEFAULT_SLOT_FEE_SETTINGS, bands: twice }).success).toBe(false);
+    expect(platformSlotFeeInputSchema.safeParse({ ...DEFAULT_SLOT_FEE_SETTINGS, bands: [] }).success).toBe(false);
+    // Out of order is fine: the bands are sorted when saved.
+    expect(venueSlotFeeInputSchema.safeParse({ type: "bands", bands: [{ maxPrice: null, fee: 6 }, { maxPrice: 30, fee: 4 }, { maxPrice: 15, fee: 2 }] }).success).toBe(true);
   });
 });

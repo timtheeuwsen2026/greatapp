@@ -74,6 +74,17 @@ function formProblem(type: SlotFeeType, percent: string, fixed: string, rows: Ba
 }
 
 /**
+ * What the form sends: the chosen type with its own amount or bands only. The
+ * fields of the other types are hidden, so they keep what was saved: an
+ * emptied or mistyped hidden field is never saved as 0 nor refused.
+ */
+function feeBody(type: SlotFeeType, percent: string, fixed: string, rows: BandRow[]) {
+  if (type === "percent") return { type, percent: Number(percent) };
+  if (type === "fixed") return { type, fixed: Number(fixed) };
+  return { type, bands: bandsFromRows(rows) };
+}
+
+/**
  * The example line: "A €20 slot: fee €4, venue gets €16", and for two people
  * in one booking, so per spot and per booking read differently. Or why there
  * is no example yet.
@@ -203,7 +214,9 @@ export function AdminSlotFeeDefaults() {
   const save = useMutation({
     mutationFn: async () => {
       if (problem || !settings) throw new Error(problem || "Check the fee.");
-      const response = await apiRequest("PUT", "/api/admin/slot-fees", settings);
+      // The unit is hidden for a percentage, so it keeps what was saved too.
+      const body = { ...feeBody(type, percent, fixed, rows), ...(type === "percent" ? {} : { unit }) };
+      const response = await apiRequest("PUT", "/api/admin/slot-fees", body);
       return response.json();
     },
     onSuccess: async () => {
@@ -343,9 +356,7 @@ function VenueSlotFeeDialog({ venueId, venueName, onClose }: { venueId: string; 
   const save = useMutation({
     mutationFn: async () => {
       if (problem) throw new Error(problem);
-      const body = type === "default"
-        ? { type: null }
-        : { type, percent: Number(percent), fixed: Number(fixed), bands: type === "bands" ? bandsFromRows(rows) : null };
+      const body = type === "default" ? { type: null } : feeBody(type, percent, fixed, rows);
       const response = await apiRequest("PUT", `/api/admin/venues/${venueId}/slot-fee`, body);
       return response.json();
     },

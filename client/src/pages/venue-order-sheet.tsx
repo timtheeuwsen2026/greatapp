@@ -34,6 +34,7 @@ type OrderSheet = {
 function moneyNote(row: OrderRow): string | null {
   if (!row.money) return null;
   if (row.test) return "Test booking, not paid out";
+  if (row.disputed) return "Disputed with the bank, not paid out";
   if (row.status === "cancelled" && row.money.counts) return "Cancelled without refund: still paid to you";
   if (row.status === "reserved") return "Card held, not charged yet";
   if (!row.money.counts) return "Not paid out";

@@ -3,11 +3,13 @@ import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { platformSettings, venues } from "@shared/schema";
 import {
+  cappedSlotFeeRule,
   normaliseBands,
   platformSlotFeeInputSchema,
   platformSlotFeeSettings,
   resolveSlotFeeSettings,
   slotFeeFor,
+  slotGrossCents,
   venueSlotFeeInputSchema,
   type SlotFee,
   type SlotFeeBand,
@@ -133,10 +135,12 @@ export async function slotFeeForBooking(
   settingsOf: (venueId: string) => Promise<SlotFeeSettings> = venueSlotFees,
 ): Promise<{ platformFeeAmount: string; platformFeeRule: string }> {
   const stamped = slotFeeFromMetadata(input.metadata);
-  const grossCents = Math.max(0, Math.round(Number(input.pricePerSpot) * 100)) * Math.max(0, Math.floor(Number(input.spots) || 0));
+  const grossCents = slotGrossCents(input.pricePerSpot, input.spots);
   if (stamped) {
-    const feeCents = Math.min(Math.round(stamped.fee * 100), grossCents);
-    return { platformFeeAmount: (feeCents / 100).toFixed(2), platformFeeRule: stamped.rule };
+    const stampedCents = Math.round(stamped.fee * 100);
+    const feeCents = Math.min(stampedCents, grossCents);
+    const rule = feeCents < stampedCents ? cappedSlotFeeRule(stamped.rule) : stamped.rule;
+    return { platformFeeAmount: (feeCents / 100).toFixed(2), platformFeeRule: rule };
   }
   const fee = slotFeeFor(input.pricePerSpot, input.spots, await settingsOf(input.venueId));
   return { platformFeeAmount: fee.fee.toFixed(2), platformFeeRule: fee.rule };
@@ -174,14 +178,16 @@ export function registerSlotFeeAdminRoutes(
       const parsed = platformSlotFeeInputSchema.safeParse(req.body ?? {});
       if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "Check the fee" });
       const input = parsed.data;
-      const bands = normaliseBands(input.bands);
+      // The form sends only the chosen type's amount: the others keep what was saved.
+      const saved = await platformSlotFees();
+      const bands = input.bands ? normaliseBands(input.bands) : saved.bands;
       if (!bands.length) return res.status(400).json({ message: "Add at least one price band." });
       const values = {
         slotFeeType: input.type,
-        slotFeePercent: input.percent.toFixed(2),
-        slotFeeFixed: input.fixed.toFixed(2),
+        slotFeePercent: (input.percent ?? saved.percent).toFixed(2),
+        slotFeeFixed: (input.fixed ?? saved.fixed).toFixed(2),
         slotFeeBands: bands,
-        slotFeeUnit: input.unit,
+        slotFeeUnit: input.unit ?? saved.unit,
         updatedAt: new Date(),
       };
       const [existing] = await db.select({ id: platformSettings.id }).from(platformSettings).limit(1);

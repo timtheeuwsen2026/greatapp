@@ -181,6 +181,13 @@ describe("the venue is paid the great price minus Great's fee (122.8)", () => {
     expect(result).toMatchObject({ transfers: [], feeCents: 100, grossCents: 100 });
   });
 
+  it("pay what you want, three people pay €1.00 together with €2 per booking: fee €1.00, the venue €0", async () => {
+    const together = await slotBooking(1 / 3, {}, { ...DEFAULT_SLOT_FEE_SETTINGS, unit: "booking" }, 3);
+    expect(together).toMatchObject({ amount: "1.00", platformFeeAmount: "1.00" });
+    const result = await payout(SLOT_EVENT, [together]).run();
+    expect(result).toEqual({ transfers: [], feeCents: 100, grossCents: 100 });
+  });
+
   it("takes no fee from the venue's add-ons: €20 spot plus a €3 coffee pays the venue €3 and €16", async () => {
     const withCoffee = await slotBooking(20, {
       amount: "23.00", totalPrice: "23.00", addonTotal: "3.00",
@@ -206,6 +213,12 @@ describe("the venue is paid the great price minus Great's fee (122.8)", () => {
     expect(plan.lines).toEqual([expect.objectContaining({ recipientType: "venue", amountCents: 2400, accountReady: true })]);
     expect(plan.ticketFeePct).toBeUndefined();
     expect(plan.slotFeeRules).toEqual(["bands 4.00/spot", "bands 2.00/spot"]);
+  });
+
+  it("tells admin a pay-what-you-want fee was capped at what was paid, not the band's €2", async () => {
+    const plan: any = await payout(SLOT_EVENT, [await slotBooking(1)]).plan();
+    expect(plan).toMatchObject({ grossCents: 100, platformFeeCents: 100 });
+    expect(plan.slotFeeRules).toEqual(["bands 2.00/spot capped"]);
   });
 });
 
@@ -350,6 +363,17 @@ describe("the checkout of a slot writes Great's fee (122.1)", () => {
     expect(create.mock.calls[0][0]).toMatchObject({ amount: 4000, metadata: { slotFeeAmount: "8.00", slotFeeRule: "percent 20%" } });
   });
 
+  it("pay what you want, €1.00 for three people with €2 per booking: the fee is the €1.00 paid, not 3 × 33 cents", async () => {
+    const perBooking = { ...DEFAULT_SLOT_FEE_SETTINGS, unit: "booking" as const };
+    expect(await feeOf(1 / 3, 3, perBooking)).toMatchObject({ platformFeeAmount: "1.00" });
+    // The fee stamped on the payment is capped at the booking's real total too.
+    const stamped = await slotFees.slotFeeForBooking({
+      venueId: "reboot", pricePerSpot: 0.3333, spots: 3, metadata: { slotFeeAmount: "2.00", slotFeeRule: "bands 2.00/booking" },
+    }, async () => perBooking);
+    expect(stamped.platformFeeAmount).toBe("1.00");
+    expect(stamped.platformFeeRule).toBe("bands 2.00/booking capped");
+  });
+
   it("pay what you want: €1 a spot gives a fee of €1, never more than was paid", async () => {
     const { route, create } = intentRoute(checkoutEvent(PWYW_TICKET), found);
     await route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "slot-event", ticketSkuId: "slot", ticketQuantity: 1, userPrice: 1 } }, routeResponse());
@@ -421,6 +445,38 @@ describe("admin sets a venue's fee", () => {
     expect(response.statusCode).toBe(400);
   });
 
+  it("refuses an empty percentage instead of saving 0%", async () => {
+    const { route, writes } = venueFeeRoute(true);
+    const response = routeResponse();
+    await route({ params: { id: "reboot" }, body: { type: "percent", percent: "" } }, response);
+    expect(response.statusCode).toBe(400);
+    expect(response.body.message).toBe("Fill in the percentage.");
+    expect(writes).toEqual([]);
+  });
+
+  it("refuses empty band prices and fees, and two bands up to the same price", async () => {
+    for (const bands of [
+      [{ maxPrice: "", fee: 2 }, { maxPrice: null, fee: 6 }],
+      [{ maxPrice: 15, fee: "" }, { maxPrice: null, fee: 6 }],
+      [{ maxPrice: 15, fee: 2 }, { maxPrice: 15, fee: 4 }, { maxPrice: null, fee: 6 }],
+    ]) {
+      const { route, writes } = venueFeeRoute(true);
+      const response = routeResponse();
+      await route({ params: { id: "reboot" }, body: { type: "bands", bands } }, response);
+      expect(response.statusCode).toBe(400);
+      expect(writes).toEqual([]);
+    }
+  });
+
+  it("price bands with no bands of its own use the platform bands", async () => {
+    const { route, writes } = venueFeeRoute(true);
+    const response = routeResponse();
+    await route({ params: { id: "reboot" }, body: { type: "bands", bands: [] } }, response);
+    expect(response.statusCode).toBe(200);
+    expect(writes[0]).toMatchObject({ slotFeeType: "bands", slotFeeBands: null });
+    expect(response.body.resolved.bands).toEqual(DEFAULT_SLOT_FEE_SETTINGS.bands);
+  });
+
   it("sets 20% and shows the example: A €20 slot: fee €4, venue gets €16", async () => {
     const { route, writes } = venueFeeRoute(true);
     const response = routeResponse();
@@ -474,6 +530,42 @@ describe("admin sets the platform default", () => {
     expect(response.statusCode).toBe(200);
     expect(writes[0]).toMatchObject({ slotFeeType: "fixed", slotFeePercent: "20.00", slotFeeFixed: "3.50", slotFeeUnit: "booking",
       slotFeeBands: [{ maxPrice: 14.99, fee: 2 }, { maxPrice: null, fee: 6 }] });
+  });
+
+  it("saves only the chosen type's amount: what the form hid keeps what was saved", async () => {
+    const { route, writes } = platformRoute();
+    const response = routeResponse();
+    await route({ body: { type: "bands", bands: [{ maxPrice: 20, fee: 3 }, { maxPrice: null, fee: 5 }], unit: "booking" } }, response);
+    expect(response.statusCode).toBe(200);
+    expect(writes[0]).toMatchObject({ slotFeeType: "bands", slotFeePercent: "20.00", slotFeeFixed: "4.00", slotFeeUnit: "booking",
+      slotFeeBands: [{ maxPrice: 20, fee: 3 }, { maxPrice: null, fee: 5 }] });
+
+    const percent = platformRoute();
+    await percent.route({ body: { type: "percent", percent: 15 } }, routeResponse());
+    expect(percent.writes[0]).toMatchObject({ slotFeeType: "percent", slotFeePercent: "15.00", slotFeeFixed: "4.00", slotFeeUnit: "spot",
+      slotFeeBands: DEFAULT_SLOT_FEE_SETTINGS.bands });
+  });
+
+  it("refuses a type without its own amount", async () => {
+    const { route, writes } = platformRoute();
+    const response = routeResponse();
+    await route({ body: { type: "percent", unit: "spot" } }, response);
+    expect(response.statusCode).toBe(400);
+    expect(response.body.message).toBe("Fill in the percentage.");
+    expect(writes).toEqual([]);
+  });
+
+  it("refuses an empty percentage and two bands up to the same price", async () => {
+    for (const body of [
+      { ...DEFAULT_SLOT_FEE_SETTINGS, percent: "" },
+      { ...DEFAULT_SLOT_FEE_SETTINGS, bands: [{ maxPrice: 15, fee: 2 }, { maxPrice: 15, fee: 4 }, { maxPrice: null, fee: 6 }] },
+    ]) {
+      const { route, writes } = platformRoute();
+      const response = routeResponse();
+      await route({ body }, response);
+      expect(response.statusCode).toBe(400);
+      expect(writes).toEqual([]);
+    }
   });
 
   it("refuses two open-ended bands", async () => {

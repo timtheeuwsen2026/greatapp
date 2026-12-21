@@ -129,8 +129,30 @@ export interface SlotFee {
   fee: number;
   /** What the venue receives. */
   venueAmount: number;
-  /** Short label stored on the booking, e.g. "bands 4.00/spot" or "percent 20%". */
+  /**
+   * Short label stored on the booking, e.g. "bands 4.00/spot" or "percent 20%".
+   * "capped" at the end when the fee was cut to what was paid, e.g. "bands
+   * 2.00/booking capped" for €1 of pay what you want.
+   */
   rule: string;
+}
+
+/**
+ * The rule of a fee cut to what was paid, so admin reads why it is less than
+ * the rule says. Kept within the 80 characters the booking column holds.
+ */
+export function cappedSlotFeeRule(rule: string): string {
+  return / capped$/.test(rule) ? rule : `${rule.slice(0, 73)} capped`;
+}
+
+/**
+ * What a booking of `spots` people at `pricePerSpot` each costs, in cents,
+ * rounded once as the checkout charges it. Pay what you want shared by
+ * several people can be 0.333… each: €1.00 for three is 100 cents, not 3 × 33.
+ */
+export function slotGrossCents(pricePerSpot: number, spots: number): number {
+  const n = Math.max(0, Math.floor(Number(spots) || 0));
+  return Math.max(0, Math.round((Number(pricePerSpot) || 0) * n * 100));
 }
 
 /**
@@ -140,7 +162,7 @@ export interface SlotFee {
 export function slotFeeFor(pricePerSpot: number, spots: number, settings: SlotFeeSettings): SlotFee {
   const n = Math.max(0, Math.floor(Number(spots) || 0));
   const priceC = Math.max(0, cents(Number(pricePerSpot) || 0));
-  const grossC = priceC * n;
+  const grossC = slotGrossCents(pricePerSpot, n);
   if (grossC === 0) return { gross: 0, fee: 0, venueAmount: 0, rule: "free" };
 
   let feeC: number;
@@ -154,20 +176,55 @@ export function slotFeeFor(pricePerSpot: number, spots: number, settings: SlotFe
     feeC = settings.unit === "booking" ? eachC : eachC * n;
     rule = `${settings.type} ${euros(eachC).toFixed(2)}/${settings.unit}`;
   }
-  feeC = Math.min(Math.max(0, feeC), grossC);
+  feeC = Math.max(0, feeC);
+  if (feeC > grossC) {
+    feeC = grossC;
+    rule = cappedSlotFeeRule(rule);
+  }
   return { gross: euros(grossC), fee: euros(feeC), venueAmount: euros(grossC - feeC), rule };
 }
 
-/** Admin input for a venue's own fee (type null: back to the platform default). */
+/**
+ * A number from the admin form, also when sent as text ("12.5"). Unlike
+ * z.coerce.number(), an empty field is refused instead of saved as 0.
+ */
+const formNumber = (message: string, max?: number) => {
+  const number = z.number({ required_error: message, invalid_type_error: message }).finite(message).min(0);
+  return z.preprocess(
+    (value) => (typeof value === "string" && value.trim() !== "" ? Number(value) : value),
+    max === undefined ? number : number.max(max),
+  );
+};
+
+const bandInputSchema = z.object({
+  maxPrice: formNumber("Fill in the price each band goes up to.").nullable(),
+  fee: formNumber("Fill in the fee of every band.", 10000),
+});
+
+/**
+ * Why these bands cannot be saved, or null. One band at most is open-ended,
+ * and, sorted as they are saved, each goes up to a higher price than the one
+ * before: of two bands up to the same price, one would never be used.
+ */
+function bandsProblem(bands: Array<{ maxPrice: number | null }>): string | null {
+  if (bands.filter((band) => band.maxPrice === null).length > 1) return "Only one band can be open-ended.";
+  const limits = bands.flatMap((band) => (band.maxPrice === null ? [] : [cents(band.maxPrice)])).sort((a, b) => a - b);
+  if (limits.some((limit, index) => index > 0 && limit === limits[index - 1])) {
+    return "Each band must go up to a higher price than the one before.";
+  }
+  return null;
+}
+
+/**
+ * Admin input for a venue's own fee (type null: back to the platform default).
+ * Bands left out or empty on a bands type: the platform bands apply.
+ */
 export const venueSlotFeeInputSchema = z
   .object({
     type: z.enum(["percent", "fixed", "bands"]).nullable(),
-    percent: z.coerce.number().min(0).max(100).nullable().optional(),
-    fixed: z.coerce.number().min(0).max(10000).nullable().optional(),
-    bands: z
-      .array(z.object({ maxPrice: z.coerce.number().min(0).nullable(), fee: z.coerce.number().min(0).max(10000) }))
-      .nullable()
-      .optional(),
+    percent: formNumber("Fill in the percentage.", 100).nullable().optional(),
+    fixed: formNumber("Fill in the amount per spot.", 10000).nullable().optional(),
+    bands: z.array(bandInputSchema).nullable().optional(),
   })
   .superRefine((value, ctx) => {
     if (value.type === "percent" && (value.percent === null || value.percent === undefined)) {
@@ -176,20 +233,38 @@ export const venueSlotFeeInputSchema = z
     if (value.type === "fixed" && (value.fixed === null || value.fixed === undefined)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["fixed"], message: "Fill in the amount per spot." });
     }
-    if (value.bands && value.bands.length > 0) {
-      const open = value.bands.filter((b) => b.maxPrice === null).length;
-      if (open > 1) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bands"], message: "Only one band can be open-ended." });
-    }
+    const problem = value.bands ? bandsProblem(value.bands) : null;
+    if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bands"], message: problem });
   });
 
-/** Admin input for the platform default. */
-export const platformSlotFeeInputSchema = z.object({
-  type: z.enum(["percent", "fixed", "bands"]),
-  percent: z.coerce.number().min(0).max(100),
-  fixed: z.coerce.number().min(0).max(10000),
-  bands: z
-    .array(z.object({ maxPrice: z.coerce.number().min(0).nullable(), fee: z.coerce.number().min(0).max(10000) }))
-    .min(1)
-    .refine((rows) => rows.filter((b) => b.maxPrice === null).length <= 1, "Only one band can be open-ended."),
-  unit: z.enum(["spot", "booking"]),
-});
+/**
+ * Admin input for the platform default. Only the chosen type's amount (and
+ * the unit, unless a percentage) has to be sent: what is left out keeps the
+ * saved value.
+ */
+export const platformSlotFeeInputSchema = z
+  .object({
+    type: z.enum(["percent", "fixed", "bands"]),
+    percent: formNumber("Fill in the percentage.", 100).optional(),
+    fixed: formNumber("Fill in the amount.", 10000).optional(),
+    bands: z
+      .array(bandInputSchema)
+      .min(1, "Add at least one price band.")
+      .superRefine((rows, ctx) => {
+        const problem = bandsProblem(rows);
+        if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+      })
+      .optional(),
+    unit: z.enum(["spot", "booking"]).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.type === "percent" && value.percent === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["percent"], message: "Fill in the percentage." });
+    }
+    if (value.type === "fixed" && value.fixed === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["fixed"], message: "Fill in the amount." });
+    }
+    if (value.type === "bands" && value.bands === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bands"], message: "Add at least one price band." });
+    }
+  });

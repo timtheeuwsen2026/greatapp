@@ -25,6 +25,18 @@ describe("buildEventOrders (58.1, 58.2)", () => {
     expect(rows[2].status).toBe("refunded");
   });
 
+  it("gives the venue no initial from a last name that does not start with a letter", () => {
+    const named = (lastName: string) => buildEventOrders(
+      [{ id: "b", userId: "u", status: "fully_paid" }],
+      new Map([["u", { firstName: "Tim", lastName }]]),
+      "venue",
+    )[0].person;
+    expect(named("(test)")).toBe("Tim");
+    expect(named("123")).toBe("Tim");
+    expect(named("-")).toBe("Tim");
+    expect(named("öztürk")).toBe("Tim Ö.");
+  });
+
   it("gives the organiser full names and email", () => {
     expect(buildEventOrders(bookings, people, "organiser")[0]).toMatchObject({ person: "Koper Een", email: "koper1@example.test" });
   });
@@ -49,6 +61,12 @@ describe("buildEventOrders (58.1, 58.2)", () => {
     const coffee = totals.addons.find((addon) => addon.name === "Coffee")!;
     expect(coffee.toPrepare).toBe(coffee.quantity + 1);
     expect(withTest.find((row) => row.bookingId === "test-1")?.test).toBe(true);
+  });
+
+  it("marks a booking disputed with the bank", () => {
+    const rows = buildEventOrders([...bookings, { ...bookings[0], id: "disputed-1", disputedAt: "2026-11-10T09:00:00Z" }], people, "venue");
+    expect(rows.find((row) => row.bookingId === "disputed-1")?.disputed).toBe(true);
+    expect(rows.find((row) => row.bookingId === "b1")?.disputed).toBeUndefined();
   });
 
   it("exports the sheet as CSV with euro amounts", () => {

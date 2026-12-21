@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { eventEndsAt } from "@shared/eventTime";
 import { Link, useLocation, useParams } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { Globe, Instagram, Mail, Phone, Plus } from "lucide-react";
@@ -205,7 +206,11 @@ export default function PublicVenuePage() {
 
   const upcomingEvents = allExperiences
     .filter((exp: any) => !exp.hiddenFromPublic && !exp.archivedAt)
-    .filter((exp) => new Date(exp.startDate) >= new Date(`${today}T00:00:00`))
+    // An event that already ended today is not one of the next ones here.
+    .filter((exp) => {
+      const ends = eventEndsAt(exp as any);
+      return ends ? ends.getTime() > Date.now() : new Date(exp.startDate) >= new Date(`${today}T00:00:00`);
+    })
     .sort((a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime())
     .slice(0, 5);
 

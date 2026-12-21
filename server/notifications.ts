@@ -1638,6 +1638,48 @@ The Great. Team
     }
   }
 
+  /**
+   * A venue slot was booked (Tim, 122.6): to the venue, with the person's full
+   * name and email, the date and time, the people, add-ons and amount, and a
+   * button to the guest list of that date. Venues copy these bookings into
+   * their own system by hand for now, so it goes through the delivery ledger:
+   * once per booking and recipient, retried when the provider fails.
+   * The content is built by server/slotVenueMails.ts.
+   */
+  async sendSlotVenueBookingEmail(opts: {
+    to: string;
+    recipientName?: string | null;
+    subject: string;
+    intro: string;
+    rows: EmailReceiptRow[];
+    infoBlocks?: EmailInfoBlock[];
+    cta: { label: string; path: string };
+    eventKey: string;
+  }): Promise<EmailSendResult> {
+    const email = renderBaseEmail({
+      to: opts.to,
+      bodyText: `Hi ${opts.recipientName?.trim() || 'there'},\n\n${opts.intro}`,
+      receiptRows: opts.rows,
+      infoBlocks: opts.infoBlocks,
+      cta: { label: opts.cta.label, href: `${APP_BASE_URL}${opts.cta.path}` },
+      preheader: opts.intro.slice(0, 120),
+      growthFooterContext: 'none',
+    });
+    const result = await sendEmailOnce({
+      eventKey: opts.eventKey,
+      emailType: 'slot_venue_new_booking',
+      category: 'transactional',
+      to: opts.to,
+      subject: opts.subject,
+      text: email.text,
+      html: email.html,
+    });
+    if (!result.success) {
+      throw new Error(result.error || 'Failed to send the venue booking email');
+    }
+    return result;
+  }
+
   async sendRoleApplicationReceivedEmail(opts: {
     assignmentId: string;
     creatorId: string;

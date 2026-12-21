@@ -1,6 +1,8 @@
 import type { Booking, Experience } from "@shared/schema";
+import { isSlotEventSlug } from "@shared/venueOpenSlots";
 import { notificationService } from "./notifications";
 import { storage } from "./storage";
+import { sendSlotVenueBookingEmail } from "./slotVenueMails";
 
 const INACTIVE_BOOKING_STATUSES = new Set(["cancelled", "refunded", "failed"]);
 
@@ -52,7 +54,22 @@ export async function sendBookingNotificationsAfterPayment(
     });
   }
 
-  if (experience.creatorId) {
+  if (isSlotEventSlug((experience as any).slug)) {
+    // A venue slot time (122.6): the venue gets the guest's name, email, date
+    // and time instead of the organiser's "Cha-ching". The usual mail only if
+    // this turns out not to be a slot time after all.
+    coreNotifications.push({
+      label: "venue slot booking email",
+      task: sendSlotVenueBookingEmail(booking.id).then((sent) => (sent || !experience.creatorId
+        ? undefined
+        : notificationService.sendCreatorNewMemberNotification(
+          experience.creatorId,
+          notificationExperience,
+          booking.userId,
+          booking.id,
+        ))),
+    });
+  } else if (experience.creatorId) {
     coreNotifications.push({
       label: "creator new-member alert",
       task: notificationService.sendCreatorNewMemberNotification(

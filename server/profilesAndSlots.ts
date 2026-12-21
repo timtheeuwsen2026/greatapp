@@ -19,6 +19,7 @@ import { refuseSlotOnUnapprovedVenue } from "./venueSlotGate";
 import { bookedBySlot, cityNow, registerSlotBookingRoutes, slotAsInput, slotColumns } from "./slotBookings";
 import { registerSlotCheckoutRoutes } from "./slotCheckout";
 import { registerSavedSlotRoutes } from "./savedSlots";
+import { registerVenueSlotMoneyRoutes } from "./venueSlotMoney";
 
 /**
  * Venue open slots (board PF4) and the public community and brand profiles
@@ -389,6 +390,7 @@ export function registerProfileAndSlotRoutes(app: Express) {
   registerSlotBookingRoutes(app);
   registerSlotCheckoutRoutes(app);
   registerSavedSlotRoutes(app);
+  registerVenueSlotMoneyRoutes(app);
 
   // ── Communities ───────────────────────────────────────────────────────────
 

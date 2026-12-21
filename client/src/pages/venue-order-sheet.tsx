@@ -14,13 +14,46 @@ import {
   type EventOrderTotals,
 } from "@shared/eventOrders";
 import { euro } from "@shared/venueDealCard";
+import { payoutDelayWords, slotMoneyLine, type SlotBookingMoney, type SlotMoneyTotals } from "@shared/slotPayout";
 import { VenueShell } from "@/components/dashboard/VenueShell";
+
+type OrderRow = EventOrderRow & {
+  /** A time of the venue's own slot: the money of this booking (point 122.8). */
+  money?: SlotBookingMoney | null;
+};
 
 type OrderSheet = {
   event: { id: string; slug: string | null; title: string; when: string; venue: string | null; location: string | null; capacity: number | null; status: string };
-  orders: EventOrderRow[];
+  orders: OrderRow[];
   totals: EventOrderTotals;
+  /** A time of the venue's own slot: the totals of what counts (paid, no-shows included). */
+  slotMoney?: SlotMoneyTotals | null;
 };
+
+/** Why a slot booking's money is not paid out, or that it is although cancelled. */
+function moneyNote(row: OrderRow): string | null {
+  if (!row.money) return null;
+  if (row.test) return "Test booking, not paid out";
+  if (row.status === "cancelled" && row.money.counts) return "Cancelled without refund: still paid to you";
+  if (row.status === "reserved") return "Card held, not charged yet";
+  if (!row.money.counts) return "Not paid out";
+  return null;
+}
+
+/** The sheet as CSV, with the slot money columns when it is a slot time. */
+function sheetCsv(data: OrderSheet): string {
+  const base = eventOrdersCsv(data.orders, "venue");
+  if (!data.slotMoney) return base;
+  const [header, ...lines] = base.split("\n");
+  const cell = (value: number | undefined) => (value === undefined ? "" : value.toFixed(2));
+  return [
+    `${header},Great price (EUR),Great's fee (EUR),You receive (EUR),Paid out`,
+    ...lines.map((line, index) => {
+      const money = data.orders[index]?.money;
+      return `${line},${cell(money?.paid)},${cell(money?.fee)},${cell(money?.venueAmount)},${money ? (money.counts ? "Yes" : "No") : ""}`;
+    }),
+  ].join("\n");
+}
 
 const STATUS_CLASS: Record<EventOrderRow["status"], string> = {
   paid: "bg-emerald-100 text-emerald-800",
@@ -34,6 +67,11 @@ const STATUS_CLASS: Record<EventOrderRow["status"], string> = {
  * "handed out" tick that works on the day, plus print and export. It refreshes
  * every 30 seconds, so a late order shows up at the counter without a reload.
  * It opens inside the venue menu, under Sales (Tim, 29 Nov).
+ *
+ * For a time of the venue's own open slot it also shows the money per booking
+ * and in total (Tim, point 122.8): the great price paid, Great's fee and what
+ * the venue receives. No-shows are paid out; a booking cancelled without a
+ * refund too. Events keep hiding the platform fee from venues.
  */
 export default function VenueOrderSheet() {
   return (
@@ -65,7 +103,7 @@ function VenueOrderSheetContent() {
 
   const exportCsv = () => {
     if (!data) return;
-    const blob = new Blob([eventOrdersCsv(data.orders, "venue")], { type: "text/csv;charset=utf-8" });
+    const blob = new Blob([sheetCsv(data)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -86,7 +124,7 @@ function VenueOrderSheetContent() {
     );
   }
 
-  const { event, orders, totals } = data;
+  const { event, orders, totals, slotMoney } = data;
   return (
     <div className="max-w-5xl space-y-5" data-testid="venue-order-sheet">
       {/* Print only the sheet: no menus, no buttons. */}
@@ -124,6 +162,13 @@ function VenueOrderSheetContent() {
           <p className="text-xs text-gray-500">Orders</p>
           <p className="text-2xl font-bold">{totals.orders}</p>
         </CardContent></Card>
+        {slotMoney && (
+          <Card className="col-span-2"><CardContent className="p-3" data-testid="order-sheet-money">
+            <p className="text-xs text-gray-500">Your money ({slotMoney.spots} {slotMoney.spots === 1 ? "spot" : "spots"} paid)</p>
+            <p className="text-2xl font-bold" data-testid="order-sheet-money-receive">{euro(slotMoney.venueAmount)}</p>
+            <p className="text-xs text-gray-600" data-testid="order-sheet-money-line">{slotMoneyLine(slotMoney)}</p>
+          </CardContent></Card>
+        )}
         {totals.addons.map((addon) => (
           <Card key={addon.name}><CardContent className="p-3">
             <p className="flex items-center gap-1 text-xs text-gray-500"><ShoppingBag className="h-3.5 w-3.5" /> {addon.name}</p>
@@ -145,7 +190,15 @@ function VenueOrderSheetContent() {
                 <th className="px-3 py-2">Person</th>
                 <th className="px-3 py-2">Ticket</th>
                 <th className="px-3 py-2">Add-ons</th>
-                <th className="px-3 py-2 text-right">Paid</th>
+                {slotMoney ? (
+                  <>
+                    <th className="px-3 py-2 text-right">Great price</th>
+                    <th className="px-3 py-2 text-right">Great's fee</th>
+                    <th className="px-3 py-2 text-right">You receive</th>
+                  </>
+                ) : (
+                  <th className="px-3 py-2 text-right">Paid</th>
+                )}
                 <th className="px-3 py-2">Status</th>
                 <th className="px-3 py-2">Handed out</th>
               </tr>
@@ -153,12 +206,32 @@ function VenueOrderSheetContent() {
             <tbody>
               {orders.map((row) => {
                 const live = row.status === "paid" || row.status === "reserved";
+                const note = slotMoney ? moneyNote(row) : null;
+                const moneyClass = `px-3 py-2 text-right ${row.money && !row.money.counts ? "text-gray-400" : ""}`;
+                // Cancelled without a refund is still paid to the venue: not crossed out.
+                const struck = !live && !row.money?.counts;
                 return (
-                  <tr key={row.bookingId} className={`border-t ${live ? "" : "text-gray-400 line-through decoration-gray-300"}`} data-testid={`order-row-${row.bookingId}`}>
+                  <tr key={row.bookingId} className={`border-t ${struck ? "text-gray-400 line-through decoration-gray-300" : ""}`} data-testid={`order-row-${row.bookingId}`}>
                     <td className="px-3 py-2 font-medium">{row.person}{row.checkedIn && <span className="ml-1 text-xs font-normal text-emerald-700">checked in</span>}</td>
                     <td className="px-3 py-2">{row.ticketName}{row.tickets > 1 ? ` × ${row.tickets}` : ""}</td>
                     <td className="px-3 py-2">{row.addons.length ? row.addons.map((addon) => `${addon.name} × ${addon.quantity}`).join(", ") : "—"}</td>
-                    <td className="px-3 py-2 text-right">{euro(row.amount)}</td>
+                    {slotMoney ? (
+                      <>
+                        <td className={moneyClass} data-testid={`order-paid-${row.bookingId}`}>
+                          {row.money ? euro(row.money.paid) : "—"}
+                          {note && <span className="block text-[11px] font-normal">{note}</span>}
+                        </td>
+                        <td className={moneyClass} data-testid={`order-fee-${row.bookingId}`}>{row.money ? euro(row.money.fee) : "—"}</td>
+                        <td className={`${moneyClass} font-semibold`} data-testid={`order-receive-${row.bookingId}`}>
+                          {row.money ? euro(row.money.venueAmount) : "—"}
+                          {row.money && row.money.addons > 0 && (
+                            <span className="block text-[11px] font-normal text-gray-500">incl. add-ons {euro(row.money.addons)}</span>
+                          )}
+                        </td>
+                      </>
+                    ) : (
+                      <td className="px-3 py-2 text-right">{euro(row.amount)}</td>
+                    )}
                     <td className="px-3 py-2"><Badge className={STATUS_CLASS[row.status]}>{orderStatusLabel(row.status)}</Badge></td>
                     <td className="px-3 py-2">
                       {row.addons.length > 0 && live ? (
@@ -184,6 +257,7 @@ function VenueOrderSheetContent() {
       )}
       <p className="no-print text-xs text-gray-500">
         {withAddons.length} of {totals.orders} orders include add-ons. Updates every 30 seconds. Cancelled and refunded orders are crossed out and not counted.
+        {slotMoney && ` Your money counts every paid spot, no-shows included, and bookings cancelled without a refund. Paid out ${payoutDelayWords()} after the session.`}
       </p>
     </div>
   );

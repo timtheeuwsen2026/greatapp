@@ -13,6 +13,7 @@ import { AddPhotoSlot } from "@/components/events/IdeaCard";
 import { PhotoPreview, SharedPhotoUpload } from "@/components/SharedPhotoUpload";
 import type { VenueEventSales } from "@shared/venueSales";
 import { slotPayout } from "@shared/slotPayout";
+import type { SlotFeeSettings } from "@shared/slotFees";
 import {
   SLOT_DESCRIPTION_MAX,
   SLOT_LENGTH_PRESETS,
@@ -281,6 +282,14 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
     retry: false,
   });
   const catalog = (Array.isArray(catalogData) ? catalogData : []).filter((item) => item && item.active !== false && Number(item.venuePrice) > 0);
+  // Great's fee on this venue's slots (point 122.8): each slot says the great
+  // price, the fee and what the venue receives, from the venue's own fee.
+  const { data: feeData } = useQuery<{ settings: SlotFeeSettings }>({
+    queryKey: [`/api/venues/${venueId}/slot-fee`],
+    enabled: !!venueId,
+    retry: false,
+  });
+  const feeSettings = feeData?.settings ?? null;
   const { data: salesData } = useQuery<VenueEventSales[]>({ queryKey: ["/api/venue/sales"], retry: false });
   const sales = Array.isArray(salesData) ? salesData : [];
   // A paid time of a slot is a hidden event of the venue's own: it shows as the slot, not as an organiser's event.
@@ -1467,8 +1476,10 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                         {formatSlotLength(slot.slotMinutes) && (
                           <span className="block text-[11px] text-gray-500">{formatSlotLength(slot.slotMinutes)}, {slot.spots} spots each</span>
                         )}
-                        {/* What the venue gets per booking and when (La Huella, 10 Dec). */}
-                        <span className="block text-[11px] text-gray-500" data-testid="slot-payout-line">{slotPayout(slot).line}</span>
+                        {/* What the venue gets per booking and when (La Huella, 10 Dec), with its own fee (point 122.8). */}
+                        {feeSettings && (
+                          <span className="block text-[11px] text-gray-500" data-testid="slot-payout-line">{slotPayout(slot, { feeSettings }).line}</span>
+                        )}
                       </td>
                       <td className="py-2">
                         {slot.spots}

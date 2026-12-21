@@ -192,7 +192,7 @@ const formNumber = (message: string, max?: number) => {
   const number = z.number({ required_error: message, invalid_type_error: message }).finite(message).min(0);
   return z.preprocess(
     (value) => (typeof value === "string" && value.trim() !== "" ? Number(value) : value),
-    max === undefined ? number : number.max(max),
+    max === undefined ? number : number.max(max, `Use a number up to ${max}.`),
   );
 };
 

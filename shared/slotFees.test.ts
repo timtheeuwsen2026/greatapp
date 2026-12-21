@@ -122,3 +122,12 @@ describe("settings", () => {
     expect(venueSlotFeeInputSchema.safeParse({ type: "bands", bands: [{ maxPrice: null, fee: 6 }, { maxPrice: 30, fee: 4 }, { maxPrice: 15, fee: 2 }] }).success).toBe(true);
   });
 });
+
+describe("the fee forms' messages", () => {
+  it("says the limit in plain words", async () => {
+    const { platformSlotFeeInputSchema } = await import("./slotFees");
+    const result = platformSlotFeeInputSchema.safeParse({ type: "percent", percent: 150 });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.issues[0]?.message).toBe("Use a number up to 100.");
+  });
+});

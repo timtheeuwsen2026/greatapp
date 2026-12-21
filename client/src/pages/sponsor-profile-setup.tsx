@@ -13,6 +13,7 @@ import { PhotoPreview, SharedPhotoUpload } from "@/components/SharedPhotoUpload"
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { storeAppMode } from "@/lib/appMode";
 import { OTHER_ID, PARTNER_CATEGORIES } from "@shared/partnerTaxonomy";
 import { Tag, Upload } from "lucide-react";
 
@@ -42,7 +43,7 @@ const OFFERINGS = [
 export default function SponsorProfileSetup() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, refreshUser } = useAuth();
 
   const [form, setForm] = useState({
     displayName: "",
@@ -87,12 +88,21 @@ export default function SponsorProfileSetup() {
       });
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       queryClient.invalidateQueries({ queryKey: ["/api/sponsor-profile"] });
       toast({
         title: "Sponsor profile saved",
         description: "Organisers looking for a brand partner in your categories can find you now.",
       });
+      // Match is for business roles: read the account again so it has the
+      // brand role, and use the app as the brand, or Match only says
+      // "Switch to a business role".
+      try {
+        await refreshUser();
+      } catch {
+        // The profile is saved; the role arrives with the next page load.
+      }
+      storeAppMode("sponsor");
       setLocation("/match");
     },
     onError: (error: Error) => {

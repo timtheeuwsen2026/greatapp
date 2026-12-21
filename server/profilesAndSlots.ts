@@ -11,7 +11,7 @@ import {
   venueOpenSlots,
   venues,
 } from "@shared/schema";
-import { localToday, openSlotInputSchema, slotIsCurrent, slotIsExpired } from "@shared/venueOpenSlots";
+import { addDays, openSlotInputSchema, slotIsCurrent, slotIsExpired } from "@shared/venueOpenSlots";
 import { usualTermLines, usualTermsInputSchema } from "@shared/venueUsualTerms";
 import { isBrandPromoter } from "@shared/partnerProfiles";
 import { isAuthenticated } from "./supabaseAuth";
@@ -19,6 +19,8 @@ import { refuseSlotOnUnapprovedVenue } from "./venueSlotGate";
 import { bookedBySlot, cityNow, registerSlotBookingRoutes, slotAsInput, slotColumns } from "./slotBookings";
 import { registerSlotCheckoutRoutes } from "./slotCheckout";
 import { registerSavedSlotRoutes } from "./savedSlots";
+import { withDateExceptions } from "./slotDates";
+import { SlotChangeProblem, applySeriesPlan, bookedTimes, exceptionsOf, planSeriesChange, registerSlotDateRoutes, tellMovedTimes } from "./slotSeries";
 
 /**
  * Venue open slots (board PF4) and the public community and brand profiles
@@ -152,6 +154,7 @@ async function currentSlots(venueId?: string) {
       venueCover: venues.coverImageUrl,
       venueLatitude: venues.latitude,
       venueLongitude: venues.longitude,
+      venueHouseRules: venues.houseRules,
     })
     .from(venueOpenSlots)
     .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))
@@ -162,14 +165,17 @@ async function currentSlots(venueId?: string) {
     ))
     .orderBy(asc(venueOpenSlots.startsOn))
     .limit(1000);
-  const today = localToday();
+  const today = cityNow().day;
   const now = new Date();
   const live = rows
-    // A slot the venue has not confirmed for a month has expired (79a(13)).
+    // A slot the venue has not confirmed for a month has expired (79a(13));
+    // a weekly paid or no-end series does not (point 122.2).
     .filter(({ slot }) => slotIsCurrent(slot, today) && !slotIsExpired(slot, now));
   // People booked per day and start time, so a card can say how many spots are left.
-  const booked = await bookedBySlot(live.map(({ slot }) => slot.id), cityNow().day);
-  return live.map(({ slot, ...venue }) => ({ ...slot, ...venue, booked: booked.get(slot.id) ?? {} }));
+  const booked = await bookedBySlot(live.map(({ slot }) => slot.id), today);
+  // Cancelled and changed dates, applied by the shared date helpers (122.2).
+  const slots = await withDateExceptions(live.map(({ slot }) => slot), today);
+  return live.map(({ slot, ...venue }, index) => ({ ...slots[index], ...venue, booked: booked.get(slot.id) ?? {} }));
 }
 
 export function registerProfileAndSlotRoutes(app: Express) {
@@ -195,8 +201,11 @@ export function registerProfileAndSlotRoutes(app: Express) {
         .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))
         .where(and(eq(venues.createdBy, userId), ne(venueOpenSlots.status, "withdrawn")))
         .orderBy(asc(venueOpenSlots.startsOn));
-      const booked = await bookedBySlot(rows.map(({ slot }) => slot.id), cityNow().day);
-      res.json(rows.map(({ slot, venueName, venueSlug }) => ({ ...slot, venueName, venueSlug, booked: booked.get(slot.id) ?? {} })));
+      const today = cityNow().day;
+      const booked = await bookedBySlot(rows.map(({ slot }) => slot.id), today);
+      // Changed and cancelled dates, also of the weeks just gone (the planner goes back).
+      const slots = await withDateExceptions(rows.map(({ slot }) => slot), addDays(today, -60));
+      res.json(rows.map(({ venueName, venueSlug }, index) => ({ ...slots[index], venueName, venueSlug, booked: booked.get(slots[index].id) ?? {} })));
     } catch (error) {
       console.error("Error loading own open slots:", error);
       res.status(500).json({ message: "Failed to load your open slots" });
@@ -273,18 +282,40 @@ export function registerProfileAndSlotRoutes(app: Express) {
         return res.status(400).json({ message: parsed.error.issues[0]?.message || "Check the slot details" });
       }
       const input = parsed.data;
-      const [venue] = await db.select({ addonCatalog: venues.addonCatalog }).from(venues).where(eq(venues.id, slot.venueId)).limit(1);
-      const [updated] = await db
-        .update(venueOpenSlots)
-        .set({
-          ...slotColumns(input, venue?.addonCatalog, (slot.addons ?? []) as any),
-          confirmedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(venueOpenSlots.id, slot.id))
-        .returning();
-      res.json(updated);
+      const [venue] = await db
+        .select({ addonCatalog: venues.addonCatalog, name: venues.name, coverImageUrl: venues.coverImageUrl })
+        .from(venues)
+        .where(eq(venues.id, slot.venueId))
+        .limit(1);
+      const now = cityNow();
+      // Point 122.2: a change of the series reaches the dates already booked.
+      // Their hidden events get the new time, price and spots for future
+      // buyers; a change that would leave booked people without their date,
+      // time or spot is refused.
+      const result = await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT id FROM venue_open_slots WHERE id = ${slot.id} FOR UPDATE`);
+        const [current] = await tx.select().from(venueOpenSlots).where(eq(venueOpenSlots.id, slot.id)).limit(1);
+        const columns = slotColumns(input, venue?.addonCatalog, (current.addons ?? []) as any);
+        const exceptions = await exceptionsOf(tx, slot.id, now.day);
+        const plan = planSeriesChange(
+          { series: current, exceptions },
+          { series: { ...current, ...columns }, exceptions },
+          await bookedTimes(tx, slot.id, now.day),
+          now,
+        );
+        if (plan.problem) throw new SlotChangeProblem(409, plan.problem);
+        const [updated] = await tx
+          .update(venueOpenSlots)
+          .set({ ...columns, confirmedAt: new Date(), updatedAt: new Date() })
+          .where(eq(venueOpenSlots.id, slot.id))
+          .returning();
+        await applySeriesPlan(tx, slot.id, plan, { name: venue?.name ?? "", coverImageUrl: venue?.coverImageUrl ?? null });
+        return { updated, plan };
+      });
+      await tellMovedTimes(result.updated, venue?.name ?? null, result.plan);
+      res.json(result.updated);
     } catch (error) {
+      if (error instanceof SlotChangeProblem) return res.status(error.status).json({ message: error.message });
       console.error("Error editing a slot:", error);
       res.status(500).json({ message: "Failed to save that slot" });
     }
@@ -387,6 +418,8 @@ export function registerProfileAndSlotRoutes(app: Express) {
   registerSlotBookingRoutes(app);
   registerSlotCheckoutRoutes(app);
   registerSavedSlotRoutes(app);
+  // Edit this date (point 122.2).
+  registerSlotDateRoutes(app);
 
   // ── Communities ───────────────────────────────────────────────────────────
 

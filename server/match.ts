@@ -37,6 +37,7 @@ import { brandProfileWords } from "@shared/partnerProfiles";
 import { categoryLabel } from "@shared/partnerTaxonomy";
 import { openPartnerTypes } from "@shared/invitedSlotHold";
 import { formatSlotDay, formatSlotTime, localToday, slotIsCurrent, slotIsExpired, upcomingSlotDates } from "@shared/venueOpenSlots";
+import { withDateExceptions } from "./slotDates";
 import { dealRoomHref } from "@shared/dealThreads";
 import { ensureDealRoomRow, tellAboutDeal } from "./dealThreads";
 import { rolesForUser } from "./accountRoles";
@@ -248,8 +249,10 @@ async function openSlotsByVenue(venueIds: string[]): Promise<Map<string, string[
   const today = localToday();
   const now = new Date();
   const live = rows.filter((slot: any) => slotIsCurrent(slot, today) && !slotIsExpired(slot, now));
+  // Cancelled and changed dates (point 122.2), applied by upcomingSlotDates.
+  const dated = await withDateExceptions(live, today);
   const byVenue = new Map<string, any[]>();
-  for (const slot of live) {
+  for (const slot of dated) {
     const list = byVenue.get(slot.venueId) ?? [];
     list.push(slot);
     byVenue.set(slot.venueId, list);

@@ -12,11 +12,12 @@ import {
   slotMinimum,
   slotMinimumDeadline,
   slotMinScope,
-  slotOccurrences,
+  slotDatesBetween,
   slotStartsAt,
   slotTimes,
 } from "@shared/venueOpenSlots";
 import { storage } from "./storage";
+import { slotDateExceptions } from "./slotDates";
 
 /**
  * The minimum group of an open slot (Tim, 11 Dec), seen from its events.
@@ -126,10 +127,13 @@ export async function processFreeSlotMinimums(now: Date = new Date()): Promise<{
     .from(venueOpenSlots)
     .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))
     .where(gte(venueOpenSlots.minPeople, 2));
+  // Cancelled and changed dates (point 122.2): each date with its own times.
+  const exceptions = await slotDateExceptions(rows.map((row) => row.slot.id), from, to);
   for (const { slot, venueName, venueOwner } of rows) {
     const minimum = slotMinimum(slot);
     if (!minimum || !slotIsFree(slot)) continue;
-    const groups = freeSlotGroups(slot, slotOccurrences(slot, from, 3))
+    const groups = slotDatesBetween(slot, from, to, { today, exceptions: exceptions.get(slot.id) ?? [] })
+      .flatMap((date) => freeSlotGroups(date.slot, [date.day]))
       // Decided now: the deadline passed, the time has not long gone.
       .filter((group) => group.deadline.getTime() <= now.getTime() && now.getTime() - group.startsAt.getTime() < 12 * 60 * 60 * 1000);
     for (const group of groups) {

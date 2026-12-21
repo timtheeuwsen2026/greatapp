@@ -3,9 +3,10 @@ import { and, asc, eq, gte } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
 import { savedSlots, venueOpenSlots, venues } from "@shared/schema";
-import { slotIsExpired } from "@shared/venueOpenSlots";
+import { slotDatesBetween, slotIsExpired } from "@shared/venueOpenSlots";
 import { isAuthenticated } from "./supabaseAuth";
 import { bookedBySlot, cityNow } from "./slotBookings";
+import { slotDateExceptions } from "./slotDates";
 
 /**
  * Saved slots (Tim, 11 Dec): a slot time someone keeps for later, from Swipe
@@ -16,8 +17,10 @@ import { bookedBySlot, cityNow } from "./slotBookings";
  *   DELETE /api/saved-slots/:id
  *
  * `slot` carries its venue's name and page and the `booked` map, so a row can
- * show spots left and the minimum. `slot.open` is false when it can no longer
- * be booked (withdrawn, expired or the venue not approved).
+ * show spots left and the minimum. `slot` is the slot as it is on that day
+ * (a changed date's own time, spots and price, point 122.2). `slot.open` is
+ * false when it can no longer be booked (withdrawn, expired, the venue not
+ * approved, the date cancelled or no longer a date of the slot).
  */
 
 const saveSchema = z.object({
@@ -52,13 +55,22 @@ async function savedFor(userId: string) {
     .where(and(eq(savedSlots.userId, userId), gte(savedSlots.day, cityNow().day)))
     .orderBy(asc(savedSlots.day), asc(savedSlots.startTime))
     .limit(200);
-  const booked = await bookedBySlot(Array.from(new Set(rows.map((row) => row.slot.id))), cityNow().day);
-  return rows.map(({ saved, slot, approved, ...venue }) => savedSlotOut(saved, {
-    ...slot,
-    ...venue,
-    booked: booked.get(slot.id) ?? {},
-    open: slot.status === "published" && !!approved && !slotIsExpired(slot),
-  }));
+  const today = cityNow().day;
+  const slotIds = Array.from(new Set(rows.map((row) => row.slot.id)));
+  const [booked, exceptions] = await Promise.all([bookedBySlot(slotIds, today), slotDateExceptions(slotIds, today)]);
+  return rows.map(({ saved, slot, approved, ...venue }) => {
+    const day = String(saved.day).slice(0, 10);
+    const dateExceptions = exceptions.get(slot.id) ?? [];
+    // The one date helper: cancelled dates and the rolling window of a no-end series.
+    const [date] = slotDatesBetween({ ...slot, dateExceptions }, day, day, { today });
+    return savedSlotOut(saved, {
+      ...(date?.slot ?? slot),
+      ...venue,
+      dateExceptions,
+      booked: booked.get(slot.id) ?? {},
+      open: slot.status === "published" && !!approved && !slotIsExpired(slot) && !!date,
+    });
+  });
 }
 
 export function registerSavedSlotRoutes(app: Express) {

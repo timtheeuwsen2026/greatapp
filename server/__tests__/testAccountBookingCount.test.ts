@@ -18,7 +18,7 @@ import { depositAfterDiscount } from '@shared/discountLinks';
  * account's free booking counts.
  */
 
-const notASlot = { forExperience: async () => null, holdsCard: () => false, afterBooking: async () => null, bookingMessage: () => null };
+const notASlot = { forExperience: async () => null, holdsCard: () => false, afterBooking: async () => null, bookingMessage: () => null, closedMessage: async () => null };
 
 // "The BookClub Barcelona": free, at least 10, at most 20.
 const bookClub = {

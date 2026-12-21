@@ -9258,6 +9258,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (bookingClosedMessage(experience)) {
         return res.status(409).json({ message: bookingClosedMessage(experience) });
       }
+      // A venue slot time: not on a cancelled date, nor past its booking cut-off (points 122.2, 122.3).
+      const slotClosed = await slotEvents.closedMessage(await slotEvents.forExperience(experienceId));
+      if (slotClosed) return res.status(409).json({ message: slotClosed });
       const isMVGExperience = experience.requireMinimumParticipants;
       const ticketSkus = experience.ticketSkus as any[] || [];
 

@@ -14,14 +14,17 @@ import {
   slotMinimumDeadline,
   slotMinimumProgress,
   slotMinScope,
-  slotOccurrences,
+  slotDatesBetween,
   slotTicketType,
   slotTimeKey,
   slotTimesWithSpots,
   type OpenSlotInput,
   type SlotAddon,
+  type SlotDateException,
 } from "@shared/venueOpenSlots";
 import { freeGroupRows } from "./slotGroups";
+import { slotDateExceptions } from "./slotDates";
+import { slotTimeRefusal, slotTimeStillOpen } from "./venueSlotGate";
 import { DEFAULT_TIME_ZONE } from "@shared/eventTime";
 import { isAuthenticated } from "./supabaseAuth";
 import { storage } from "./storage";
@@ -107,6 +110,12 @@ export function slotColumns(input: OpenSlotInput, catalog: unknown, previous: Sl
     addons: slotAddonsFrom(input.addonIds, catalog, previous),
     minPeople: input.minPeople,
     minScope: input.minScope,
+    walkInPrice: input.walkInPrice == null ? null : String(input.walkInPrice),
+    refundPolicy: input.refundPolicy,
+    refundHours: input.refundHours,
+    houseRules: input.houseRules,
+    bookingCutoffHours: input.bookingCutoffHours,
+    repeatForever: input.repeatForever,
   };
 }
 
@@ -139,6 +148,12 @@ export function slotAsInput(slot: any) {
     addonIds: (Array.isArray(slot.addons) ? slot.addons : []).map((entry: SlotAddon) => entry.id),
     minPeople: slot.minPeople ?? null,
     minScope: slot.minScope === "day" ? "day" : "time",
+    walkInPrice: slot.walkInPrice == null ? null : Number(slot.walkInPrice),
+    refundPolicy: slot.refundPolicy === "flexible" ? "flexible" : "non_refundable",
+    refundHours: slot.refundHours ?? null,
+    houseRules: slot.houseRules ?? null,
+    bookingCutoffHours: slot.bookingCutoffHours ?? null,
+    repeatForever: !!slot.repeatForever,
   };
 }
 
@@ -226,27 +241,46 @@ export async function liveSlot(slotId: string) {
   return row;
 }
 
-/** The bookable days and times of a slot from `from` for `days` days, with spots left. */
+/**
+ * The bookable days and times of a slot from `from` for `days` days, with
+ * spots left. The dates come from the one date helper: a weekly series with
+ * no end date stops at its rolling window, a cancelled date is left out, a
+ * changed date has its own times, spots and price (`pricePerPerson` per day).
+ * A time that has started, or is inside the booking cut-off, can't be booked.
+ */
 export async function slotTimesFor(slot: any, from: string, days: number, now: { day: string; clock: string; at?: Date } = cityNow()) {
   const start = from < now.day ? now.day : from;
   const span = Math.max(1, Math.min(120, Math.floor(days) || 60));
   const last = addDays(start, span - 1);
-  const [booked, blocked] = await Promise.all([
+  const [booked, blocked, exceptions] = await Promise.all([
     bookedBySlot([slot.id], start, last),
     blockedDays(slot.venueId, start, last),
+    slotDateExceptions([slot.id], start, last),
   ]);
   const counts = booked.get(slot.id) ?? {};
   const moment = now.at ?? new Date();
-  return slotOccurrences(slot, start, span)
-    .filter((day) => !blocked.has(day))
-    .map((day) => ({
+  return slotDatesBetween(slot, start, last, { today: now.day, exceptions: exceptions.get(slot.id) ?? [] })
+    .filter((entry) => !blocked.has(entry.day))
+    .map(({ day, slot: date, status }) => ({
       day,
-      // A time that has started today can no longer be booked.
-      times: slotTimesWithSpots(slot, day, counts)
-        .filter((time) => !(day === now.day && time.start <= now.clock))
-        .map((time) => ({ ...time, ...minimumState(slot, day, time.start, counts, moment) })),
+      changed: status === "changed",
+      pricePerPerson: date.pricePerPerson == null ? null : Number(date.pricePerPerson),
+      times: slotTimesWithSpots(date, day, counts)
+        .filter((time) => slotTimeStillOpen(date, day, time.start, now))
+        .map((time) => ({ ...time, ...minimumState(date, day, time.start, counts, moment) })),
     }))
     .filter((entry) => entry.times.length > 0);
+}
+
+/**
+ * The slot as it is on one day (a changed date's own time, spots and price),
+ * with the reason a time can't be booked, if it can't.
+ */
+export async function slotDateCheck(slot: any, day: string, start: string, now: { day: string; clock: string; at?: Date } = cityNow()) {
+  const exceptions: SlotDateException[] = (await slotDateExceptions([slot.id], day, day)).get(slot.id) ?? [];
+  const refusal = slotTimeRefusal(slot, day, start, { exceptions, now });
+  const [date] = slotDatesBetween(slot, day, day, { today: now.day, exceptions });
+  return { refusal, date: date?.slot ?? null };
 }
 
 /**
@@ -348,6 +382,10 @@ export function registerSlotBookingRoutes(app: Express) {
         return res.status(409).json({ message: "This slot is paid. Book it with Pay to book." });
       }
       const now = cityNow();
+      // A cancelled date, a time past the booking cut-off (points 122.2, 122.3).
+      const check = await slotDateCheck(row.slot, input.day, input.startTime, now);
+      if (check.refusal || !check.date) return res.status(409).json({ message: check.refusal || "That time can't be booked. Pick another one." });
+      const spots = Number(check.date.spots) || 0;
       const available = await slotTimesFor(row.slot, input.day, 1, now);
       const time = available.find((entry) => entry.day === input.day)?.times.find((entry) => entry.start === input.startTime);
       if (!time) return res.status(409).json({ message: "That time can't be booked. Pick another one." });
@@ -381,8 +419,9 @@ export function registerSlotBookingRoutes(app: Express) {
             eq(venueSlotBookings.startTime, input.startTime),
             heldSpot(),
           ));
-        const left = Math.max(0, (Number(row.slot.spots) || 0) - (Number(taken) || 0));
-        if (left <= 0) throw new BookingProblem(409, "This time is full. Pick another one.");
+        // The date's own spots: a changed date can have more or fewer.
+        const left = Math.max(0, spots - (Number(taken) || 0));
+        if (left <= 0) throw new BookingProblem(409, "This time is sold out. Pick another one.");
         if (input.people > left) throw new BookingProblem(409, `Only ${left} ${left === 1 ? "spot" : "spots"} left at this time`);
         const [booking] = await tx
           .insert(venueSlotBookings)

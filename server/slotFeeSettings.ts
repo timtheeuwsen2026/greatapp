@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { platformSettings, venues } from "@shared/schema";
 import {
+  cappedSlotFeeRule,
   normaliseBands,
   platformSlotFeeInputSchema,
   platformSlotFeeSettings,
@@ -136,8 +137,10 @@ export async function slotFeeForBooking(
   const stamped = slotFeeFromMetadata(input.metadata);
   const grossCents = slotGrossCents(input.pricePerSpot, input.spots);
   if (stamped) {
-    const feeCents = Math.min(Math.round(stamped.fee * 100), grossCents);
-    return { platformFeeAmount: (feeCents / 100).toFixed(2), platformFeeRule: stamped.rule };
+    const stampedCents = Math.round(stamped.fee * 100);
+    const feeCents = Math.min(stampedCents, grossCents);
+    const rule = feeCents < stampedCents ? cappedSlotFeeRule(stamped.rule) : stamped.rule;
+    return { platformFeeAmount: (feeCents / 100).toFixed(2), platformFeeRule: rule };
   }
   const fee = slotFeeFor(input.pricePerSpot, input.spots, await settingsOf(input.venueId));
   return { platformFeeAmount: fee.fee.toFixed(2), platformFeeRule: fee.rule };

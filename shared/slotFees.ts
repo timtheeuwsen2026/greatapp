@@ -129,8 +129,20 @@ export interface SlotFee {
   fee: number;
   /** What the venue receives. */
   venueAmount: number;
-  /** Short label stored on the booking, e.g. "bands 4.00/spot" or "percent 20%". */
+  /**
+   * Short label stored on the booking, e.g. "bands 4.00/spot" or "percent 20%".
+   * "capped" at the end when the fee was cut to what was paid, e.g. "bands
+   * 2.00/booking capped" for €1 of pay what you want.
+   */
   rule: string;
+}
+
+/**
+ * The rule of a fee cut to what was paid, so admin reads why it is less than
+ * the rule says. Kept within the 80 characters the booking column holds.
+ */
+export function cappedSlotFeeRule(rule: string): string {
+  return / capped$/.test(rule) ? rule : `${rule.slice(0, 73)} capped`;
 }
 
 /**
@@ -164,7 +176,11 @@ export function slotFeeFor(pricePerSpot: number, spots: number, settings: SlotFe
     feeC = settings.unit === "booking" ? eachC : eachC * n;
     rule = `${settings.type} ${euros(eachC).toFixed(2)}/${settings.unit}`;
   }
-  feeC = Math.min(Math.max(0, feeC), grossC);
+  feeC = Math.max(0, feeC);
+  if (feeC > grossC) {
+    feeC = grossC;
+    rule = cappedSlotFeeRule(rule);
+  }
   return { gross: euros(grossC), fee: euros(feeC), venueAmount: euros(grossC - feeC), rule };
 }
 

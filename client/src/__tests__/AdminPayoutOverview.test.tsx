@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import AdminPayoutOverview, { overviewCsv, type PayoutOverview } from '../components/AdminPayoutOverview';
+import AdminPayoutOverview, { overviewCsv, slotFeeRuleLabel, type PayoutOverview } from '../components/AdminPayoutOverview';
 
 const overview: PayoutOverview = {
   balance: { currency: 'eur', availableCents: 13464, incomingCents: 2500 },
@@ -36,5 +36,28 @@ describe('the admin payouts per event', () => {
     const csv = overviewCsv(overview);
     expect(csv.split('\n')).toHaveLength(3);
     expect(csv).toContain('"Bandido Cafe","Venue","hi@bandido.example","12.00","no"');
+  });
+});
+
+describe('the slot fee rule admin reads (122.1)', () => {
+  it('says the rule of each slot booking', () => {
+    expect(slotFeeRuleLabel('bands 4.00/spot')).toBe('€4.00 per spot (price band)');
+    expect(slotFeeRuleLabel('fixed 3.00/booking')).toBe('€3.00 per booking');
+    expect(slotFeeRuleLabel('percent 20%')).toBe('20% of the great price');
+  });
+
+  it('says a pay-what-you-want fee was capped at what was paid, not the band amount', async () => {
+    expect(slotFeeRuleLabel('bands 2.00/booking capped')).toBe('capped at what was paid (€2.00 per booking, price band)');
+    expect(slotFeeRuleLabel('fixed 5.00/spot capped')).toBe('capped at what was paid (€5.00 per spot)');
+    renderOverview({
+      ...overview,
+      events: [{
+        ...overview.events[0], isSlot: true, ticketGrossCents: 100, addonGrossCents: 0, grossCents: 100, platformFeeCents: 100,
+        slotFeeRules: ['bands 2.00/booking capped'], lines: [], owedCents: 0,
+      }],
+    });
+    const line = await screen.findByTestId('payout-slot-fee-p1');
+    expect(line).toHaveTextContent('Slot fee: capped at what was paid (€2.00 per booking, price band)');
+    expect(line).not.toHaveTextContent('per booking (price band)');
   });
 });

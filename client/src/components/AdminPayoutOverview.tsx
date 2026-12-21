@@ -60,12 +60,20 @@ export type PayoutOverview = {
   events: OverviewEvent[];
 };
 
-/** "bands 4.00/spot" → "€4.00 per spot (price band)"; "percent 20%" → "20% of the great price". */
+/**
+ * "bands 4.00/spot" → "€4.00 per spot (price band)"; "percent 20%" → "20% of the great price";
+ * "bands 2.00/booking capped" → "capped at what was paid (€2.00 per booking, price band)".
+ */
 export function slotFeeRuleLabel(rule: string): string {
   const percent = /^percent\s+([\d.]+)%$/.exec(rule);
   if (percent) return `${Number(percent[1])}% of the great price`;
-  const each = /^(fixed|bands)\s+([\d.]+)\/(spot|booking)$/.exec(rule);
-  if (each) return `€${each[2]} per ${each[3]}${each[1] === "bands" ? " (price band)" : ""}`;
+  const each = /^(fixed|bands)\s+([\d.]+)\/(spot|booking)( capped)?$/.exec(rule);
+  if (each) {
+    const amount = `€${each[2]} per ${each[3]}`;
+    // Pay what you want under the fee: Great took what was paid, not the rule's amount.
+    if (each[4]) return `capped at what was paid (${amount}${each[1] === "bands" ? ", price band" : ""})`;
+    return `${amount}${each[1] === "bands" ? " (price band)" : ""}`;
+  }
   if (rule === "free") return "none (free)";
   return rule;
 }

@@ -212,6 +212,12 @@ describe("the venue is paid the great price minus Great's fee (122.8)", () => {
     expect(plan.ticketFeePct).toBeUndefined();
     expect(plan.slotFeeRules).toEqual(["bands 4.00/spot", "bands 2.00/spot"]);
   });
+
+  it("tells admin a pay-what-you-want fee was capped at what was paid, not the band's €2", async () => {
+    const plan: any = await payout(SLOT_EVENT, [await slotBooking(1)]).plan();
+    expect(plan).toMatchObject({ grossCents: 100, platformFeeCents: 100 });
+    expect(plan.slotFeeRules).toEqual(["bands 2.00/spot capped"]);
+  });
 });
 
 describe("events keep their percentage (regression)", () => {
@@ -363,6 +369,7 @@ describe("the checkout of a slot writes Great's fee (122.1)", () => {
       venueId: "reboot", pricePerSpot: 0.3333, spots: 3, metadata: { slotFeeAmount: "2.00", slotFeeRule: "bands 2.00/booking" },
     }, async () => perBooking);
     expect(stamped.platformFeeAmount).toBe("1.00");
+    expect(stamped.platformFeeRule).toBe("bands 2.00/booking capped");
   });
 
   it("pay what you want: €1 a spot gives a fee of €1, never more than was paid", async () => {

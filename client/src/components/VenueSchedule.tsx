@@ -1509,7 +1509,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                     value={form.cutoffHours}
                     placeholder="e.g. 2"
                     onChange={(event) => setForm((current) => ({ ...current, cutoffHours: event.target.value }))}
-                    className="h-8 w-16 placeholder:text-gray-400"
+                    className="h-8 w-20 placeholder:text-gray-400"
                     data-testid="slot-cutoff"
                   />
                   hours before the start.

@@ -12406,9 +12406,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const events = await getConfirmedVenueEvents(venue.id);
+      // Every booked slot time too, timed, with who is coming (122.10 B).
+      const slotEntries = await venueSlotIcalEvents(venue as any, getConfiguredPublicAppBaseUrl());
       const feed = buildIcalFeed(
         `${venue.name} — booked on Great.`,
-        events.map((event) => {
+        [...events.map((event) => {
           const start = new Date(event.startDate as any);
           const end = event.endDate ? new Date(event.endDate as any) : start;
           return {
@@ -12423,7 +12425,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             // difference when something actually changed.
             stamp: (event as any).updatedAt ? new Date((event as any).updatedAt) : null,
           };
-        }),
+        }), ...slotEntries],
         new Date(),
       );
 

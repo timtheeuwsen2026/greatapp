@@ -38,6 +38,9 @@ export type OverviewEvent = {
   ticketGrossCents?: number | null;
   addonGrossCents?: number | null;
   ticketFeePct?: number | null;
+  /** A venue slot time: Great's fee rule on its bookings, e.g. "bands 4.00/spot" (122.1). */
+  slotFeeRules?: string[] | null;
+  isSlot?: boolean;
   note?: string | null;
   duplicates?: number;
   scheduledFor: string | null;
@@ -56,6 +59,16 @@ export type PayoutOverview = {
   owedCents: number;
   events: OverviewEvent[];
 };
+
+/** "bands 4.00/spot" → "€4.00 per spot (price band)"; "percent 20%" → "20% of the great price". */
+export function slotFeeRuleLabel(rule: string): string {
+  const percent = /^percent\s+([\d.]+)%$/.exec(rule);
+  if (percent) return `${Number(percent[1])}% of the great price`;
+  const each = /^(fixed|bands)\s+([\d.]+)\/(spot|booking)$/.exec(rule);
+  if (each) return `€${each[2]} per ${each[3]}${each[1] === "bands" ? " (price band)" : ""}`;
+  if (rule === "free") return "none (free)";
+  return rule;
+}
 
 const ROLE_LABEL: Record<OverviewLine["role"], string> = {
   organiser: "Organiser", venue: "Venue", partner: "Partner", other: "Other",
@@ -211,6 +224,7 @@ export default function AdminPayoutOverview() {
                       <div className="font-medium text-gray-900 dark:text-white">
                         {event.title}
                         {event.isTest && <Badge variant="outline" className="ml-2">Test</Badge>}
+                        {event.isSlot && <Badge variant="outline" className="ml-2" data-testid={`payout-slot-${event.payoutId}`}>Venue slot</Badge>}
                       </div>
                       <div className="text-xs text-gray-500">
                         Sales {money(event.grossCents, event.currency)} · Great fee {money(event.platformFeeCents, event.currency)}
@@ -221,6 +235,13 @@ export default function AdminPayoutOverview() {
                           Tickets {money(event.ticketGrossCents, event.currency)}
                           {(event.addonGrossCents || 0) > 0 && <> + add-ons {money(event.addonGrossCents || 0, event.currency)}</>}
                           {event.ticketFeePct != null && <>. Fee: {event.ticketFeePct}% of tickets{(event.addonGrossCents || 0) > 0 ? ", no fee on the venue's add-on price" : ""}</>}
+                          {/* Venue slots: a fee in money per spot or booking, out of the great price (122.1). */}
+                          {event.slotFeeRules && event.slotFeeRules.length > 0 && (
+                            <span data-testid={`payout-slot-fee-${event.payoutId}`}>
+                              . Slot fee: {event.slotFeeRules.map(slotFeeRuleLabel).join(", ")}, paid by the venue out of the great price
+                              {(event.addonGrossCents || 0) > 0 ? ", no fee on the venue's add-ons" : ""}
+                            </span>
+                          )}
                         </div>
                       )}
                       {event.note && <div className="text-xs text-gray-500" data-testid={`payout-note-${event.payoutId}`}>{event.note}</div>}

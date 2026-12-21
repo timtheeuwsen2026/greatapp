@@ -5819,6 +5819,10 @@ export class DatabaseStorage implements IStorage {
         isDepositOnly: !!booking.isDepositOnly,
         balancePaid: !!booking.balancePaid,
         commissionAmount: Number(booking.commissionAmount || 0),
+        // Venue slots: Great's fee in money, out of the great price (122.1).
+        ...(booking.platformFeeAmount != null ? { platformFee: Number(booking.platformFeeAmount) } : {}),
+        // Cancelled by the participant without a refund: the venue is still paid (122.4).
+        ...(booking.keepPaymentOnCancel ? { keptOnCancel: true } : {}),
       },
       currency: normalizeCurrency(booking.commissionCurrency || experience.currency),
       acceptedAt: booking.bookingDate || booking.createdAt,

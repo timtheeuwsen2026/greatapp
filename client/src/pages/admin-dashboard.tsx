@@ -200,12 +200,17 @@ function formatDealTerms(deal: AdminDealLedgerItem): string {
         ? `${formatCurrency(terms.accessFee, deal.currency)} access fee`
         : "Access only";
     case "ticket_booking":
-      return terms.isDepositOnly
+      return (terms.isDepositOnly
         ? `${formatCurrency(terms.amount, deal.currency)} deposit · ${formatCurrency(terms.totalPrice, deal.currency)} total`
-        : `${formatCurrency(terms.amount, deal.currency)} booking payment`;
+        : `${formatCurrency(terms.amount, deal.currency)} booking payment`)
+        // Venue slots (122.1): Great's fee in money, and a cancellation the venue is still paid for.
+        + (terms.platformFee !== undefined ? ` · Great's fee ${formatCurrency(terms.platformFee, deal.currency)}` : "")
+        + (terms.keptOnCancel ? " · cancelled, no refund: venue still paid" : "");
     case "scheduled_payout":
       return `${formatCurrency(Number(terms.totalGross || 0) + Number(terms.additionalGross || 0), deal.currency)} gross · ${formatCurrency(terms.platformFee || 0, deal.currency)} platform fee`
-        + (terms.organiserShare !== undefined ? ` · organiser ${formatCurrency(terms.organiserShare, deal.currency)}` : "");
+        + (terms.organiserShare !== undefined && !(Number(terms.organiserShare) === 0 && Number(terms.venueShare) > 0)
+          ? ` · organiser ${formatCurrency(terms.organiserShare, deal.currency)}` : "")
+        + (Number(terms.venueShare) > 0 ? ` · venue ${formatCurrency(terms.venueShare, deal.currency)}` : "");
     default:
       return "Terms recorded";
   }

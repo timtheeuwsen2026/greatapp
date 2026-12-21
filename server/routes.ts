@@ -8256,6 +8256,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
               additionalGross: 0,
               platformFee: plan.platformFeeCents / 100,
               organiserShare: (plan.lines.find((line: any) => line.recipientType === "creator")?.amountCents ?? 0) / 100,
+              // A venue slot pays the venue, not an organiser (122.8): its share, add-ons included.
+              ...(plan.slotFeeRules?.length ? {
+                venueShare: plan.lines
+                  .filter((line: any) => line.recipientType === "venue")
+                  .reduce((sum: number, line: any) => sum + line.amountCents, 0) / 100,
+              } : {}),
             };
           } catch {
             // Shown as stored; the Payments tab explains why it cannot be worked out.

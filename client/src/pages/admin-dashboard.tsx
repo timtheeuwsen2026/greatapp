@@ -61,6 +61,7 @@ import AdminReports from "@/components/AdminReports";
 import AdminProfiles from "@/components/AdminProfiles";
 import AdminPaymentDifferences from "@/components/AdminPaymentDifferences";
 import AdminPayoutOverview from "@/components/AdminPayoutOverview";
+import { AdminSlotFeeDefaults, AdminVenueSlotFee } from "@/components/AdminSlotFees";
 import { CityMenu } from "@/components/CityMenu";
 import { useAdminCity } from "@/hooks/useAdminCity";
 import { LIVE_CITIES } from "@shared/cities";
@@ -1881,6 +1882,7 @@ export default function AdminDashboard() {
                         <TableHead>Created</TableHead>
                         <TableHead>Capacity</TableHead>
                         <TableHead>Payouts</TableHead>
+                        <TableHead>Slot fee</TableHead>
                         <TableHead>Terms</TableHead>
                         <TableHead className="text-right">Actions</TableHead>
                       </TableRow>
@@ -1947,6 +1949,10 @@ export default function AdminDashboard() {
                               }
                               return <Badge className="bg-amber-100 text-amber-800">Onboarding</Badge>;
                             })()}
+                          </TableCell>
+                          {/* Great's fee on this venue's slots: its own, or the platform default (122.1). */}
+                          <TableCell data-testid={`venue-slot-fee-${venue.id}`}>
+                            <AdminVenueSlotFee venue={venue as any} />
                           </TableCell>
                           <TableCell data-testid={`venue-terms-${venue.id}`}>
                             {(venue as any).termsConfirmed ? (
@@ -2164,6 +2170,8 @@ export default function AdminDashboard() {
           <TabsContent value="payments" className="space-y-6">
             <AdminPayoutOverview />
             <AdminPaymentDifferences />
+            {/* Great's fee on venue slots: the platform default (122.1). */}
+            <AdminSlotFeeDefaults />
           </TabsContent>
 
           <TabsContent value="content" className="space-y-6">

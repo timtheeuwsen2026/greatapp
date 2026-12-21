@@ -570,7 +570,11 @@ function stripVenuePricingAll<T>(venues: T[]): T[] {
  * reads the venue's calendar), Stripe ids, or which admin reviewed it.
  * Owner and admin routes keep them.
  */
-const VENUE_PRIVATE_KEYS = ["icalExportToken", "stripeAccountId", "stripeCustomerId", "reviewedBy"] as const;
+const VENUE_PRIVATE_KEYS = [
+  "icalExportToken", "stripeAccountId", "stripeCustomerId", "reviewedBy",
+  // Great's fee on the venue's slots (122.1): between Great and the venue.
+  "slotFeeType", "slotFeePercent", "slotFeeFixed", "slotFeeBands",
+] as const;
 
 function publicVenue<T>(venue: T): T {
   const out: any = stripVenuePricing(venue);

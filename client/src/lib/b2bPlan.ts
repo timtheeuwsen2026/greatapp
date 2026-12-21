@@ -12,6 +12,9 @@ export function venueScheduleHref(): string {
 /** Partner Home: the events a brand is a partner on. */
 export const BRAND_PLAN_HREF = "/partner";
 
+/** A service provider's own dashboard: its services and bookings. */
+export const PROVIDER_PLAN_HREF = "/service-provider-dashboard";
+
 export function b2bPlanHref(roles: readonly string[] | null | undefined, mode?: string | null): string {
   const list = roles ?? [];
   // The role in use first (point 91): a venue that is also an organiser
@@ -22,9 +25,11 @@ export function b2bPlanHref(roles: readonly string[] | null | undefined, mode?: 
   // A brand has no events of its own: its plan is the events it is a partner
   // on. The organiser's event list refuses it.
   if (mode === "sponsor" && list.includes("sponsor")) return BRAND_PLAN_HREF;
+  if (mode === "service_provider" && list.includes("service_provider")) return PROVIDER_PLAN_HREF;
   if (list.includes("creator") || list.includes("admin")) return "/creator-dashboard?tab=experiences";
   if (list.includes("venue_provider")) return venueScheduleHref();
   if (list.includes("promoter")) return "/promoter";
   if (list.includes("sponsor")) return BRAND_PLAN_HREF;
+  if (list.includes("service_provider")) return PROVIDER_PLAN_HREF;
   return "/creator-dashboard?tab=experiences";
 }

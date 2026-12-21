@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import DealsPage, { dealsShellFor } from '../pages/deals';
-import { BRAND_MENU } from '@/components/dashboard/BrandShell';
+import { BRAND_MENU, PROVIDER_MENU } from '@/components/dashboard/BrandShell';
 import { b2bPlanHref } from '@/lib/b2bPlan';
 import { resetAppModeCache, storeAppMode } from '@/lib/appMode';
 
@@ -47,6 +47,17 @@ describe('a brand uses the app as a brand, not as an organiser', () => {
     // An organiser that also has a brand profile keeps its own menu as organiser.
     expect(dealsShellFor('creator', ['participant', 'creator', 'sponsor'])).toBe('organiser');
     expect(dealsShellFor('sponsor', ['participant', 'creator', 'sponsor'])).toBe('brand');
+  });
+
+  it('puts a service provider in its own menu, never the organiser one', () => {
+    expect(dealsShellFor('service_provider', ['participant', 'service_provider'])).toBe('provider');
+    expect(dealsShellFor('participant', ['participant', 'service_provider'])).toBe('provider');
+    expect(dealsShellFor('creator', ['participant', 'creator', 'service_provider'])).toBe('organiser');
+    for (const item of PROVIDER_MENU) {
+      expect(item.href).not.toMatch(/creator-dashboard|\/dashboard\//);
+    }
+    expect(b2bPlanHref(['participant', 'service_provider'], 'service_provider')).toBe('/service-provider-dashboard');
+    expect(b2bPlanHref(['participant', 'service_provider'])).toBe('/service-provider-dashboard');
   });
 
   it('never links a brand to the organiser pages', () => {

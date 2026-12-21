@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { OrganiserShell } from "@/components/dashboard/OrganiserShell";
 import { VenueShell } from "@/components/dashboard/VenueShell";
 import { PromoterShell } from "@/components/dashboard/PromoterShell";
-import { BrandShell } from "@/components/dashboard/BrandShell";
+import { BrandShell, ProviderShell } from "@/components/dashboard/BrandShell";
 import { useSwipeCard } from "@/components/swipe/useSwipeCard";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -62,7 +62,7 @@ export default function MatchPage() {
 
   const role = matchRoleFor(mode, roles);
   const shell = dealsShellFor(mode, roles);
-  const Shell = shell === "venue" ? VenueShell : shell === "promoter" ? PromoterShell : shell === "brand" ? BrandShell : shell === "organiser" ? OrganiserShell : PlainShell;
+  const Shell = shell === "venue" ? VenueShell : shell === "promoter" ? PromoterShell : shell === "brand" ? BrandShell : shell === "provider" ? ProviderShell : shell === "organiser" ? OrganiserShell : PlainShell;
 
   return (
     <Shell phoneMenu={false}>

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CalendarDays, Handshake, LayoutDashboard, Lightbulb, Tag } from "lucide-react";
+import { Briefcase, CalendarDays, Handshake, LayoutDashboard, Lightbulb, Tag } from "lucide-react";
 import { RoleShell, type ShellMenuItem } from "./RoleShell";
 
 /**
@@ -16,6 +16,26 @@ export const BRAND_MENU: ShellMenuItem[] = [
   { label: "Match", href: "/match", icon: Lightbulb, match: [{ path: "/match" }, { path: "/collab-opportunities" }] },
   { label: "Brand profile", href: "/sponsor/profile-setup", icon: Tag, match: [{ path: "/sponsor/profile-setup" }] },
 ];
+
+/**
+ * A service provider's menu, for the same reason: a provider has its own
+ * dashboard and the events it is a partner on, not an organiser's events.
+ */
+export const PROVIDER_MENU: ShellMenuItem[] = [
+  { label: "Overview", href: "/business", icon: LayoutDashboard, match: [{ path: "/business" }] },
+  { label: "My services", href: "/service-provider-dashboard", icon: Briefcase, match: [{ path: "/service-provider-dashboard" }] },
+  { label: "Partner events", href: "/partner", icon: CalendarDays, match: [{ path: "/partner" }] },
+  { label: "Deals", href: "/deals", icon: Handshake, badge: "deals", match: [{ path: "/deals", prefix: true }] },
+  { label: "Match", href: "/match", icon: Lightbulb, match: [{ path: "/match" }, { path: "/collab-opportunities" }] },
+];
+
+export function ProviderShell({ children, phoneMenu = true }: { children: ReactNode; phoneMenu?: boolean }) {
+  return (
+    <RoleShell menu={PROVIDER_MENU} roleLabel="Provider" testId="provider-menu" tab="" phoneMenu={phoneMenu}>
+      {children}
+    </RoleShell>
+  );
+}
 
 export function BrandShell({ children, phoneMenu = true }: { children: ReactNode; phoneMenu?: boolean }) {
   return (

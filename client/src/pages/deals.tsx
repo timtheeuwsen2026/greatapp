@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { OrganiserShell } from "@/components/dashboard/OrganiserShell";
 import { VenueShell } from "@/components/dashboard/VenueShell";
 import { PromoterShell } from "@/components/dashboard/PromoterShell";
-import { BrandShell } from "@/components/dashboard/BrandShell";
+import { BrandShell, ProviderShell } from "@/components/dashboard/BrandShell";
 import { SentVenueInviteCard } from "@/components/deals/VenueDealPanel";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppMode, type AppMode } from "@/lib/appMode";
@@ -24,7 +24,7 @@ import {
   type DealsResponse,
 } from "@shared/dealThreads";
 
-export type DealsShell = "organiser" | "venue" | "promoter" | "brand" | null;
+export type DealsShell = "organiser" | "venue" | "promoter" | "brand" | "provider" | null;
 
 /**
  * Whose side menu the Deals page sits in (board D3): the role in use, else
@@ -38,10 +38,12 @@ export function dealsShellFor(mode: AppMode, roles: readonly string[] | null | u
   if (mode === "promoter" && list.includes("promoter")) return "promoter";
   if (mode === "creator" && list.includes("creator")) return "organiser";
   if (mode === "sponsor" && list.includes("sponsor")) return "brand";
+  if (mode === "service_provider" && list.includes("service_provider")) return "provider";
   if (list.includes("creator")) return "organiser";
   if (list.includes("venue_provider")) return "venue";
   if (list.includes("promoter")) return "promoter";
   if (list.includes("sponsor")) return "brand";
+  if (list.includes("service_provider")) return "provider";
   if (list.some((role) => role !== "participant")) return "organiser";
   return null;
 }
@@ -88,7 +90,7 @@ export default function DealsPage() {
   }
 
   const shell = dealsShellFor(mode, roles);
-  const Shell = shell === "venue" ? VenueShell : shell === "promoter" ? PromoterShell : shell === "brand" ? BrandShell : shell === "organiser" ? OrganiserShell : PlainShell;
+  const Shell = shell === "venue" ? VenueShell : shell === "promoter" ? PromoterShell : shell === "brand" ? BrandShell : shell === "provider" ? ProviderShell : shell === "organiser" ? OrganiserShell : PlainShell;
   const content = isInvite && inviteParams?.inviteId
     ? <InviteThread inviteId={inviteParams.inviteId} />
     : isRoom && roomParams?.roomId
@@ -109,6 +111,7 @@ const FIND_BUTTON: Record<Exclude<DealsShell, null>, { label: string; href: stri
   venue: { label: "Open events", href: "/venue-dashboard?tab=open-events" },
   promoter: { label: "Events to promote", href: "/promoter/experience-pool" },
   brand: { label: "Find a community", href: "/match" },
+  provider: { label: "Find an organiser", href: "/match" },
 };
 
 function DealsList({ shell }: { shell: DealsShell }) {

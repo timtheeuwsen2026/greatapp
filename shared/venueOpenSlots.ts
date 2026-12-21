@@ -610,11 +610,24 @@ export function nextSlotDates<S extends SlotSeries>(slot: S, today: string, limi
 
 export type SlotDate = { slot: OpenSlot; day: string };
 
-/** Every published slot's next days, soonest first: the "Book a spot" rows. Each with the date's own time. */
-export function upcomingSlotDates(slots: OpenSlot[], today: string, limit = 6): SlotDate[] {
+/**
+ * Every published slot's next days, soonest first: the "Book a spot" rows.
+ * Each with the date's own time. With `nowTime` (the clock on `today`), only
+ * dates with a time that can still be booked: one that has not begun and is
+ * not past the booking cut-off (122.3), as the booking itself is checked.
+ */
+export function upcomingSlotDates(slots: OpenSlot[], today: string, limit = 6, nowTime: string | null = null): SlotDate[] {
+  const bookable = (slot: OpenSlot, day: string) =>
+    !nowTime || slotTimes(slot).some((time) => slotTimeOpenAt(slot, day, time.start, today, nowTime));
+  // A cut-off can close dates up to a week ahead: look that much further.
+  const spare = (slot: OpenSlot) => limit + 1 + Math.ceil(slotCutoffHours(slot) / 24) * Math.max(1, (slot.weekdays || []).length);
   return slots
     .filter((slot) => slot.status === "published")
-    .flatMap((slot) => nextSlotDates(slot, today, limit).map((entry) => ({ slot: entry.slot, day: entry.day })))
+    .flatMap((slot) =>
+      nextSlotDates(slot, today, nowTime ? spare(slot) : limit)
+        .filter((entry) => bookable(entry.slot, entry.day))
+        .slice(0, limit)
+        .map((entry) => ({ slot: entry.slot, day: entry.day })))
     .sort((a, b) => (a.day === b.day ? a.slot.startTime.localeCompare(b.slot.startTime) : a.day.localeCompare(b.day)))
     .slice(0, limit);
 }

@@ -3816,14 +3816,18 @@ const MVG_DEADLINE_CHOICES: Array<{ hours: number; label: string }> = [
   { hours: 336, label: "14 days before" },
 ];
 
-function MvgDeadlineField({ form }: { form: any }) {
+export function MvgDeadlineField({ form }: { form: any }) {
   const storedHours = form.watch('mvgDeadlineHours');
   const days = form.watch('mvgDeadlineDays');
   const hours = Number.isFinite(storedHours) && storedHours !== null
     ? Number(storedHours)
     : (Number.isFinite(days) ? Number(days) * 24 : 168);
   const timing = {
-    startDate: form.watch('startDate'),
+    // The day the organiser picked, as "2026-12-28". Straight from the date
+    // picker it is local midnight, which is still the day before in UTC
+    // (Barcelona is UTC+1), so the deadline came out a day early until the
+    // event was saved and opened again.
+    startDate: toDateOnly(form.watch('startDate')),
     startTime: form.watch('type') === 'one-day' ? form.watch('startTime') : null,
     city: form.watch('city'),
     location: form.watch('location'),

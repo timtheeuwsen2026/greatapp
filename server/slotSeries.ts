@@ -18,7 +18,7 @@ import { isAuthenticated } from "./supabaseAuth";
 import { refuseSlotOnUnapprovedVenue } from "./venueSlotGate";
 import { cityNow, heldSpot } from "./slotBookings";
 import { slotDateExceptionOut } from "./slotDates";
-import { syncSlotEvent } from "./slotCheckout";
+import { SLOT_TICKET_ID, slotTicketName, syncSlotEvent } from "./slotCheckout";
 import { storage } from "./storage";
 
 /**
@@ -227,6 +227,15 @@ export async function applySeriesPlan(
       .update(venueSlotBookings)
       .set({ startTime: move.to.start, endTime: move.to.end, updatedAt: new Date() })
       .where(inArray(venueSlotBookings.id, ids));
+  }
+  // The ticket of a slot time is named after its time ("18:00 to 19:00"), and
+  // My bookings, the check-in list and the order sheet show that name: the
+  // bookings already made move with their time, so their ticket says so.
+  for (const move of linked) {
+    await tx
+      .update(bookings)
+      .set({ ticketName: slotTicketName(move.to) })
+      .where(and(eq(bookings.experienceId, move.link!.experienceId), eq(bookings.ticketSkuId, SLOT_TICKET_ID)));
   }
   for (const move of plan.moves) {
     if (move.link) await syncSlotEvent(tx, move.link.experienceId, move.date, venue, move.day, move.to);

@@ -83,6 +83,11 @@ type VenueForEvent = {
   createdBy: string | null;
 };
 
+/** The name of a slot time's ticket: its time, "18:00 to 19:00". */
+export function slotTicketName(time: SlotTime): string {
+  return `${time.start} to ${time.end}`;
+}
+
 /** The ticket of a slot time: the slot's price, its add-ons at the venue's own price, the spots. */
 export function slotTicket(slot: any, time: SlotTime) {
   const pwyw = slotTicketType(slot) === "pwyw";
@@ -90,7 +95,7 @@ export function slotTicket(slot: any, time: SlotTime) {
   const addons = (Array.isArray(slot.addons) ? slot.addons : []) as SlotAddon[];
   return {
     id: SLOT_TICKET_ID,
-    ticketName: `${time.start} to ${time.end}`,
+    ticketName: slotTicketName(time),
     pricingMode: pwyw ? ("pwyw" as const) : ("fixed" as const),
     pricePerPerson: pwyw ? 0 : price,
     ...(pwyw ? { minPrice: 0, suggestedPrice: price } : {}),

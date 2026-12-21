@@ -170,6 +170,9 @@ describe("changing a date or the series under bookings (122.2)", () => {
     const event = calls.find((call) => call.table === experiences)?.values;
     expect(event).toMatchObject({ startTime: "19:00", endTime: "20:00", price: "15.00", pricePerPerson: "15.00", maxParticipants: 7 });
     expect(event.ticketSkus[0]).toMatchObject({ id: "slot", ticketName: "19:00 to 20:00", pricePerPerson: 15, ticketCapacity: 7, soldCount: 2 });
+    // The bookings already made move with the time: their ticket (shown in My
+    // bookings, at check-in and on the order sheet) says the new time.
+    expect(calls.find((call) => call.table === bookings)?.values).toEqual({ ticketName: "19:00 to 20:00" });
     expect(plan.moves[0].date).toMatchObject(changedDate);
   });
 });

@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { VenueIcalSync } from "@/components/VenueIcalSync";
 import { VenueUsualTerms } from "@/components/VenueUsualTerms";
 import { SlotGuestsLinks } from "@/components/SlotGuestsLinks";
+import { BookedPeopleDialog, SlotDateCancel, bookingsConflict, type AffectedDate } from "@/components/SlotDateCancel";
 import DayPickerField from "@/components/CreateFlow/DayPickerField";
 import { AddPhotoSlot } from "@/components/events/IdeaCard";
 import { PhotoPreview, SharedPhotoUpload } from "@/components/SharedPhotoUpload";
@@ -325,6 +326,15 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   const creating = useRef<{ day: string; start: number; touch: boolean; x: number; y: number } | null>(null);
   const moving = useRef<{ slot: MySlot; day: string; x: number; y: number; moved: boolean; touch: boolean } | null>(null);
   const [ghost, setGhost] = useState<{ key: string; day: string; from: string; to: string } | null>(null);
+  // Taking a slot down or blocking a day with people booked: the venue sees
+  // who first and confirms; their dates are then cancelled and refunded (122.4).
+  const [bookedGuard, setBookedGuard] = useState<{
+    kind: "withdraw" | "block";
+    message: string;
+    affected: AffectedDate[];
+    retry: () => void;
+  } | null>(null);
+  const cancelBookingsRef = useRef(false);
 
   const venue = venues.find((entry) => entry.id === venueId) ?? venues[0];
   const days = useMemo(() => Array.from({ length: 7 }, (_, index) => addDays(monday, index)), [monday]);
@@ -508,11 +518,15 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
     mutationFn: async (status: "published" | "draft") => {
       if (!repeatingEdit && form.date < today) throw new Error("Pick today or a later date");
       if (form.kind === "blocked") {
+        // Confirmed in the booked-people dialog: cancel and refund their dates.
+        const cancelBookings = cancelBookingsRef.current;
+        cancelBookingsRef.current = false;
         const res = await apiRequest("POST", `/api/venues/${venueId}/availability`, {
           startDate: form.date,
           endDate: form.date,
           status: "blocked",
           notes: form.title.trim() || "Closed",
+          ...(cancelBookings ? { cancelBookings: true } : {}),
         });
         return res.json();
       }
@@ -538,8 +552,24 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
       setSelection(null);
       setProblem(null);
       setOverlap(null);
+      setBookedGuard(null);
     },
-    onError: (error) => setProblem(readableError(error, "Could not save that")),
+    onError: (error) => {
+      const conflict = form.kind === "blocked" ? bookingsConflict(error) : null;
+      if (conflict) {
+        setBookedGuard({
+          kind: "block",
+          ...conflict,
+          retry: () => {
+            cancelBookingsRef.current = true;
+            save.mutate("published");
+          },
+        });
+        return;
+      }
+      setBookedGuard(null);
+      setProblem(readableError(error, "Could not save that"));
+    },
   });
 
   const move = useMutation({
@@ -571,19 +601,32 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   });
 
   const change = useMutation({
-    mutationFn: async ({ id, action }: { id: string; action: "published" | "draft" | "withdrawn" | "confirm" }) =>
+    mutationFn: async ({ id, action, cancelBookings }: { id: string; action: "published" | "draft" | "withdrawn" | "confirm"; cancelBookings?: boolean }) =>
       action === "confirm"
         ? (await apiRequest("POST", `/api/venue-open-slots/${id}/confirm`)).json()
-        : (await apiRequest("PATCH", `/api/venue-open-slots/${id}`, { status: action })).json(),
-    onSuccess: (_result, { action }) => {
+        : (await apiRequest("PATCH", `/api/venue-open-slots/${id}`, { status: action, ...(cancelBookings ? { cancelBookings: true } : {}) })).json(),
+    onSuccess: (_result, { action, cancelBookings }) => {
       refresh();
+      setBookedGuard(null);
       if (action === "withdrawn") {
         setForm(emptyForm(form.date));
         setEditingDay(null);
       }
+      if (action === "withdrawn" && cancelBookings) {
+        toast({ title: "Slot taken down", description: "Everyone who was booked is refunded in full and told by email." });
+      }
       if (action === "confirm") toast({ title: "Thanks, the slot stays open" });
     },
-    onError: (error) => toast({ title: "Could not change that slot", description: readableError(error), variant: "destructive" }),
+    onError: (error, { id, action }) => {
+      const conflict = action === "withdrawn" ? bookingsConflict(error) : null;
+      if (conflict) {
+        setBookedGuard({ kind: "withdraw", ...conflict, retry: () => change.mutate({ id, action: "withdrawn", cancelBookings: true }) });
+        return;
+      }
+      setBookedGuard(null);
+      refresh();
+      toast({ title: "Could not change that slot", description: readableError(error), variant: "destructive" });
+    },
   });
 
   const unblock = useMutation({
@@ -1030,9 +1073,14 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
             </div>
           )}
 
-          {/* One date of the slot (point 122.2): Edit this date, and the other per-date actions. */}
+          {/* One date of the slot: Edit this date (122.2), and who is booked with Cancel this date (122.4). */}
           {editing && editingDay && (
-            <SlotDateActions slot={editing} day={editingDay} today={today} onChanged={refresh} />
+            <>
+              <SlotDateActions slot={editing} day={editingDay} today={today} onChanged={refresh} />
+              {editing.status !== "draft" && (
+                <SlotDateCancel key={`${editing.id}|${editingDay}`} slotId={editing.id} slotTitle={editing.title} day={editingDay} />
+              )}
+            </>
           )}
 
           {!form.editingId && (
@@ -1758,6 +1806,17 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
 
       {/* ── Your usual terms (Slot 6) ── */}
       {venueId && <VenueUsualTerms venueId={venueId} />}
+
+      <BookedPeopleDialog
+        open={!!bookedGuard}
+        title={bookedGuard?.kind === "block" ? "Block this day?" : "Take this slot down?"}
+        message={bookedGuard?.message || ""}
+        affected={bookedGuard?.affected ?? []}
+        confirmLabel={bookedGuard?.kind === "block" ? "Block and refund everyone" : "Take down and refund everyone"}
+        pending={change.isPending || save.isPending}
+        onConfirm={() => bookedGuard?.retry()}
+        onClose={() => setBookedGuard(null)}
+      />
     </div>
   );
 }

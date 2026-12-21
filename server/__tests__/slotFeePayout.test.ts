@@ -272,6 +272,10 @@ function slotEventsOf(slot: any) {
     bookingMessage: vi.fn(() => null),
     // The cut-off and cancelled-date gate at payment (122.3); open here.
     closedMessage: vi.fn(async () => null),
+    // The refund policy (122.4): accepted here, nothing to stamp.
+    checkoutRefusal: vi.fn(() => null),
+    checkoutMetadata: vi.fn(() => ({})),
+    bookingPolicy: vi.fn(() => ({ ok: true, fields: { refundPolicy: "non_refundable", refundHours: null, policyAcceptedAt: null } })),
   };
 }
 

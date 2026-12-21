@@ -334,7 +334,7 @@ export interface IStorage {
   cancelActiveBooking(
     bookingId: string,
     experienceId: string,
-    options?: { refundPlanned?: boolean },
+    options?: { refundPlanned?: boolean; holdReleasePlanned?: boolean; slotRefund?: boolean; keepPayment?: boolean },
   ): Promise<CancelActiveBookingResult>;
   confirmActiveBooking(bookingId: string): Promise<Booking | undefined>;
   revertBookingCancellation(
@@ -1669,10 +1669,18 @@ export class DatabaseStorage implements IStorage {
   async cancelActiveBooking(
     bookingId: string,
     experienceId: string,
-    options: { refundPlanned?: boolean; holdReleasePlanned?: boolean } = {},
+    options: {
+      refundPlanned?: boolean;
+      holdReleasePlanned?: boolean;
+      /** The refund is a venue slot's own policy refund (122.4), not the minimum-group promise. */
+      slotRefund?: boolean;
+      /** A venue slot booking cancelled without a refund: the spot is freed, the money kept (122.4). */
+      keepPayment?: boolean;
+    } = {},
   ): Promise<CancelActiveBookingResult> {
     const refundPlanned = !!options.refundPlanned;
     const holdReleasePlanned = !!options.holdReleasePlanned;
+    const slotRefund = refundPlanned && !!options.slotRefund;
     return db.transaction(async (tx) => {
       const [event] = await tx
         .select({
@@ -1694,23 +1702,25 @@ export class DatabaseStorage implements IStorage {
         .where(eq(bookings.id, bookingId))
         .for("update");
 
-      const refused = lockedCancellationRefusal({ booking: current, experience: event, refundPlanned, holdReleasePlanned });
+      const refused = lockedCancellationRefusal({ booking: current, experience: event, refundPlanned, holdReleasePlanned, slotRefund });
       if (refused) return { booking: null, refused };
 
       // The same rule written into the update itself: a refund never lands on
       // a booking the group has already claimed — by status, or by the
       // capture stamp the group run leaves, which the webhook cannot overwrite.
-      const cancellableStatuses: Array<Booking["status"] & string> = refundPlanned
+      // A venue slot's policy refund is the venue's promise, not the group's.
+      const groupRefund = refundPlanned && !slotRefund;
+      const cancellableStatuses: Array<Booking["status"] & string> = groupRefund
         ? ["pending", "deposit_authorized", "deposit_paid", "fully_paid"]
         : ["pending", "deposit_authorized", "deposit_paid", "confirmed", "fully_paid"];
       const [cancelled] = await tx
         .update(bookings)
-        .set({ status: "cancelled", cancelledAt: new Date() })
+        .set({ status: "cancelled", cancelledAt: new Date(), ...(options.keepPayment ? { keepPaymentOnCancel: true } : {}) })
         .where(and(
           eq(bookings.id, bookingId),
           isNull(bookings.cancelledAt),
           inArray(bookings.status, cancellableStatuses),
-          ...(refundPlanned || holdReleasePlanned ? [isNull(bookings.depositCapturedAt)] : []),
+          ...(groupRefund || holdReleasePlanned ? [isNull(bookings.depositCapturedAt)] : []),
         ))
         .returning();
       return cancelled ? { booking: cancelled, refused: null } : { booking: null, refused: "inactive" };
@@ -1760,7 +1770,7 @@ export class DatabaseStorage implements IStorage {
   ): Promise<Booking | undefined> {
     const [restored] = await db
       .update(bookings)
-      .set({ status: previous.status, cancelledAt: previous.cancelledAt })
+      .set({ status: previous.status, cancelledAt: previous.cancelledAt, keepPaymentOnCancel: false })
       .where(and(eq(bookings.id, bookingId), eq(bookings.status, "cancelled")))
       .returning();
     return restored;
@@ -2576,6 +2586,8 @@ export class DatabaseStorage implements IStorage {
         status: 'cancelled',
         depositStatus: 'refunded',
         cancelledAt: new Date(),
+        // Refunded: no money is kept for this booking any more (122.4).
+        keepPaymentOnCancel: false,
       })
       .where(eq(bookings.id, bookingId))
       .returning();

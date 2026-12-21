@@ -125,9 +125,11 @@ import { EVENT_HAS_PASSED_MESSAGE, bookingClosedMessage, hasExperiencePassed } f
 import {
   assessBookingCancellation,
   bookingCancellationGate,
+  bookingPaidAmount,
   cancellationCurrency,
   cancellationRefusalMessage,
   decideIntentCancellation,
+  decideSlotIntentCancellation,
   formatCancellationAmount,
   GROUP_CONFIRMED_DURING_CANCEL_MESSAGE,
   isBookingCancelled,
@@ -136,8 +138,12 @@ import {
   isLiveStripeIntentId,
   PAYMENT_PROCESSING_MESSAGE,
   PAYOUT_COUNTED_BOOKING_STATUSES,
+  slotCancellationTerms,
+  slotTermsAllowRefund,
+  slotTermsText,
   unreleasedHoldNotice,
   type IntentCancellationAction,
+  type SlotCancellationTerms,
 } from "@shared/bookingCancellation";
 import {
   depositAfterDiscount,
@@ -226,6 +232,8 @@ import { remindPayoutAccountSetup } from "./payoutSetupReminders";
 import { buildPayoutOverview } from "./payoutOverview";
 import { resolvePartnerPayoutAccount } from "./partnerPayoutAccount";
 import { cancelEventAndRefund } from "./eventCancellation";
+import { notifySlotParticipantCancelled } from "./slotCancellationEmails";
+import { blockDaysGuard } from "./slotDateCancellation";
 import { eventPayoutStage } from "@shared/payoutStage";
 import { isPublicExperienceListable } from "@shared/publicExperienceVisibility";
 import {
@@ -5938,6 +5946,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     discountToken?: string | null;
     /** Set only when rebuilding a booking for a payment Stripe has already taken. */
     paymentAlreadyCaptured?: boolean;
+    /** A venue slot time: the participant ticked the refund policy and house rules (122.4). */
+    acceptSlotPolicy?: boolean;
     /** The buyer's email from their auth session — used to self-heal a missing users row. */
     buyerEmail?: string | null;
   };
@@ -6262,6 +6272,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const addonOptions = getTicketAddons(selectedTicket);
       const paidIntent = stripePaymentIntentId && !stripePaymentIntentId.startsWith('pi_sandbox_')
         ? await stripe.paymentIntents.retrieve(stripePaymentIntentId) : null;
+      // A venue slot time (122.4): the refund policy accepted at checkout is
+      // copied onto the booking, and cancelling reads that copy.
+      let slotPolicyFields = {};
+      if (slotEvent) {
+        const slotPolicy = slotEvents.bookingPolicy(slotEvent, {
+          intentMetadata: paidIntent?.metadata ?? null,
+          accepted: input.acceptSlotPolicy === true,
+          hasPayment: !!stripePaymentIntentId,
+        });
+        if (!slotPolicy.ok) return { status: slotPolicy.status, body: { message: slotPolicy.message, code: slotPolicy.code } };
+        slotPolicyFields = slotPolicy.fields;
+      }
       const purchasedAddons = paidIntent ? addonItemsFromMetadata(paidIntent.metadata) : null;
       let addonItems;
       try {
@@ -6552,6 +6574,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // moment it exists: it is what gets scanned at the door and at the
           // counter, and a booking without one cannot be checked in.
           qrToken: randomBytes(32).toString("hex"),
+          ...slotPolicyFields,
         }, { paymentInFlight });
       } catch (insertError: any) {
         if (insertError instanceof BookingCapacityError) {
@@ -7260,9 +7283,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   async function settleCancelledBooking(opts: {
     booking: Booking;
     experience: Experience | undefined;
-    outcome: "cancelled" | "hold_released" | "refunded";
+    /** no_refund: a venue slot booking cancelled under its refund policy, money kept (122.4). */
+    outcome: "cancelled" | "hold_released" | "refunded" | "no_refund";
     amountReturned: number;
     currency: string;
+    /** A venue slot booking: its own emails say the date, time and refund policy. */
+    slotTerms?: SlotCancellationTerms | null;
+    /** What stays paid on a no_refund cancellation. */
+    amountKept?: number;
     /** Money Stripe would not return, left for the team to hand back. */
     amountOutstanding?: number;
     /** A card hold that could not be released, said in the receipt too. */
@@ -7293,8 +7321,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // cancelled sale would still be paid out. Recomputed the same way the
     // payment webhook schedules it. Only when this booking actually counted:
     // an event paid for upfront keeps its preset figure, and a free RSVP
-    // leaving must not wipe it.
-    if (PAYOUT_COUNTED_BOOKING_STATUSES.has(String(booking.status)) && sumBookingPayoutGrossCents([booking]) > 0) {
+    // leaving must not wipe it. Money kept under a slot's refund policy is
+    // still the venue's, so its payout is left as it is.
+    if (opts.outcome !== "no_refund"
+      && PAYOUT_COUNTED_BOOKING_STATUSES.has(String(booking.status)) && sumBookingPayoutGrossCents([booking]) > 0) {
       try {
         const payout = await storage.getScheduledPayoutByExperience(booking.experienceId);
         if (payout?.status === "pending" && experience?.endDate && isExperiencePayoutEligible(experience)) {
@@ -7311,7 +7341,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
       ? formatCancellationAmount(opts.amountOutstanding, opts.currency)
       : null;
     const eventName = experience?.title || "your event";
+    // Only a venue slot can be cancelled without a refund; its own emails say so.
+    const plainOutcome = opts.outcome === "no_refund" ? "cancelled" : opts.outcome;
+    if (opts.slotTerms) {
+      // A venue slot: the participant's receipt and the venue's email say the
+      // date, the time and what the refund policy did (122.4).
+      void notifySlotParticipantCancelled({
+        booking,
+        outcome: opts.outcome,
+        amountLabel,
+        amountKeptLabel: opts.amountKept ? formatCancellationAmount(opts.amountKept, opts.currency) : null,
+        policyText: slotTermsText(opts.slotTerms, experience),
+        amountOutstandingLabel,
+        notice: opts.notice ?? null,
+      });
+    }
     void (async () => {
+      if (opts.slotTerms) return;
       const attendee = await storage.getUser(booking.userId);
       const results = await Promise.allSettled([
         attendee?.email
@@ -7319,7 +7365,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               to: attendee.email,
               firstName: attendee.firstName,
               eventName,
-              outcome: opts.outcome,
+              outcome: plainOutcome,
               amountLabel,
               amountOutstandingLabel,
               notice: opts.notice ?? null,
@@ -7339,7 +7385,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             attendeeName,
             eventName,
             ticketQuantity: booking.ticketQuantity || 1,
-            outcome: opts.outcome,
+            outcome: plainOutcome,
             amountLabel,
             bookingId: booking.id,
           });
@@ -7443,6 +7489,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const gate = bookingCancellationGate(policyInput);
       if (gate) return refuse(gate, cancellationRefusalMessage(gate));
 
+      // A venue slot booking follows the refund policy it was paid under
+      // (122.4): it can always be cancelled before the start, and its money
+      // comes back only on a flexible slot before the deadline. Null for any
+      // other booking, whose rules are unchanged.
+      const slotTerms = slotCancellationTerms(booking, experience);
+      const slotRefund = slotTermsAllowRefund(slotTerms, policyInput.now);
+
       const intentIds = Array.from(new Set(
         [booking.stripePaymentIntentId, booking.balancePaymentIntentId]
           .filter((id): id is string => isLiveStripeIntentId(id)),
@@ -7451,12 +7504,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Nothing on Stripe to ask: a free RSVP, a development sandbox payment,
       // or a charge with no PaymentIntent to return it through. The stored
       // fields are all there is, so the preview's answer is the answer.
+      let keptWithoutIntent = false;
       if (intentIds.length === 0) {
         const preview = assessBookingCancellation(policyInput);
         if (!preview.allowed) {
           const reason = preview.blockedReason || "paid_final";
           return refuse(reason, cancellationRefusalMessage(reason));
         }
+        keptWithoutIntent = preview.mode === "no_refund";
       }
 
       const refundable = isCapturedPaymentRefundable(experience, booking);
@@ -7466,7 +7521,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const intent = await stripe.paymentIntents.retrieve(id);
           // How it was captured matters as much as whether: a hold we captured
           // was captured because the group formed, so it is never refundable.
-          plans.push({ intent, action: decideIntentCancellation(intent.status, refundable, intent.capture_method) });
+          // A venue slot's own policy decides instead.
+          plans.push({
+            intent,
+            action: slotTerms
+              ? decideSlotIntentCancellation(intent.status, slotRefund)
+              : decideIntentCancellation(intent.status, refundable, intent.capture_method),
+          });
         }
       } catch (error: any) {
         console.error(`[Booking cancel] Could not read payment for ${booking.id}:`, error?.message || error);
@@ -7497,10 +7558,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return refuse("paid_final", cancellationRefusalMessage("paid_final"));
       }
 
+      // Kept under a slot's refund policy: the spot is freed, the money stays
+      // paid and the venue is still paid for it.
+      const keepPayment = keptWithoutIntent || plans.some((plan) => plan.action === "keep");
       const previous = { status: booking.status, cancelledAt: booking.cancelledAt ?? null };
       const cancellation = await storage.cancelActiveBooking(booking.id, booking.experienceId, {
         refundPlanned: plans.some((plan) => plan.action === "refund"),
         holdReleasePlanned: plans.some((plan) => plan.action === "cancel" && plan.intent.status === "requires_capture"),
+        // Only a venue slot booking is ever refunded or kept under its own policy.
+        ...(slotTerms ? { slotRefund, keepPayment } : {}),
       });
       if (cancellation.refused !== null) {
         // Asked again under the lock, the answer changed: someone else got
@@ -7606,9 +7672,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const inert = failures.filter((failure) => failure.kind === "inert");
       const sumCents = (list: CancelReturnFailure[]) => list.reduce((sum, failure) => sum + failure.cents, 0);
 
-      const outcome: "cancelled" | "hold_released" | "refunded" = returned.refunded
+      const outcome: "cancelled" | "hold_released" | "refunded" | "no_refund" = returned.refunded
         ? "refunded"
-        : returned.released ? "hold_released" : "cancelled";
+        : returned.released ? "hold_released" : keepPayment ? "no_refund" : "cancelled";
+      const amountKept = keepPayment ? bookingPaidAmount(booking) : 0;
       const amountReturned = (returned.refundedCents + returned.releasedCents) / 100;
       const amountOutstanding = sumCents(owed) / 100;
       const notice = unreleasedHolds.length > 0
@@ -7673,6 +7740,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         currency,
         ...(owed.length > 0 ? { amountOutstanding } : {}),
         notice,
+        ...(slotTerms ? { slotTerms, amountKept } : {}),
       });
 
       if (owed.length > 0) {
@@ -7689,7 +7757,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      res.json({ booking: finalBooking, outcome, amountReturned, currency, notice });
+      res.json({ booking: finalBooking, outcome, amountReturned, currency, notice, ...(keepPayment ? { amountKept } : {}) });
     } catch (error) {
       console.error("Error cancelling booking:", error);
       res.status(500).json({ message: "Failed to cancel booking" });
@@ -9293,9 +9361,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (bookingClosedMessage(experience)) {
         return res.status(409).json({ message: bookingClosedMessage(experience) });
       }
-      // A venue slot time: not on a cancelled date, nor past its booking cut-off (points 122.2, 122.3).
-      const slotClosed = await slotEvents.closedMessage(await slotEvents.forExperience(experienceId));
+      // A venue slot time: not on a cancelled date, nor past its booking
+      // cut-off (122.2, 122.3), and the refund policy and house rules must be
+      // accepted with the tick box first (122.4).
+      const slotEvent = await slotEvents.forExperience(experienceId);
+      const slotClosed = await slotEvents.closedMessage(slotEvent);
       if (slotClosed) return res.status(409).json({ message: slotClosed });
+      const slotRefusal = slotEvent ? slotEvents.checkoutRefusal(slotEvent, experience, req.body) : null;
+      if (slotRefusal) return res.status(slotRefusal.status).json({ message: slotRefusal.message, code: slotRefusal.code });
       const isMVGExperience = experience.requireMinimumParticipants;
       const ticketSkus = experience.ticketSkus as any[] || [];
 
@@ -9564,8 +9637,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // A paid open slot time whose minimum is not reached yet (Tim, 11 Dec):
       // the card is only held. The minimum-group engine charges it once the
       // minimum is reached, and releases it when it is not.
-      const cardHold = slotEvents.holdsCard(slotEventOfPayment, experience);
+      const cardHold = slotEvents.holdsCard(slotEvent, experience);
       if (cardHold) paymentIntentData.capture_method = "manual";
+      // The policy the participant just accepted, so the booking keeps it
+      // even when it is rebuilt from the payment alone.
+      if (slotEvent) Object.assign(paymentIntentData.metadata, slotEvents.checkoutMetadata(slotEvent));
 
       const paymentIntent = await stripe.paymentIntents.create(paymentIntentData);
       res.json({
@@ -12234,6 +12310,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ...req.body,
         venueId: req.params.venueId,
       });
+
+      // A day closed while people are booked on one of the venue's slots: the
+      // venue sees who first, and on confirming those dates are cancelled and
+      // refunded in full (122.4). Never a paid booking left on a closed day.
+      if (validatedData.status === "blocked") {
+        const guard = await blockDaysGuard(venue.id, validatedData.startDate, validatedData.endDate, userId, req.body?.cancelBookings === true);
+        if (guard) return res.status(guard.status).json(guard.body);
+      }
 
       // The route decides the source, not the caller. A block labelled
       // ical_import would be deleted as an orphan by the next sync.

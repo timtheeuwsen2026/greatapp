@@ -6,6 +6,7 @@ import {
   cancellationRefusalMessage,
   classifyBookingPayment,
   decideIntentCancellation,
+  decideSlotIntentCancellation,
   formatCancellationAmount,
   GROUP_CONFIRMED_DURING_CANCEL_MESSAGE,
   isAutomaticallyCaptured,
@@ -15,6 +16,8 @@ import {
   isGroupBalanceHold,
   isLiveStripeIntentId,
   lockedCancellationRefusal,
+  slotCancellationTerms,
+  slotTermsAllowRefund,
   unreleasedHoldNotice,
 } from "./bookingCancellation";
 
@@ -439,5 +442,89 @@ describe("lockedCancellationRefusal", () => {
   it("refuses a booking that is gone or already inactive", () => {
     expect(lockedCancellationRefusal({ booking: undefined, experience: event(), refundPlanned: false })).toBe("inactive");
     expect(lockedCancellationRefusal({ booking: freeRsvp({ status: "cancelled" }), experience: event(), refundPlanned: false })).toBe("inactive");
+  });
+});
+
+// ── Venue slots (Tim, 122.4) ────────────────────────────────────────────────
+
+describe("a venue slot booking", () => {
+  // The hidden event of Thu 24 Dec, 18:00 in Barcelona: its date sits at noon UTC.
+  const slotEvent = (overrides: Record<string, unknown> = {}) => event({
+    slug: "slot-2026-12-24-1800-ab12cd34",
+    startDate: new Date("2026-12-24T12:00:00Z"),
+    startTime: "18:00",
+    city: "Barcelona",
+    ...overrides,
+  });
+  const flexible = (overrides: Record<string, unknown> = {}) => paid({ refundPolicy: "flexible", refundHours: 24, ...overrides });
+  const final = (overrides: Record<string, unknown> = {}) => paid({ refundPolicy: "non_refundable", refundHours: null, ...overrides });
+  const early = new Date("2026-12-22T12:00:00Z");
+  const late = new Date("2026-12-24T09:00:00Z");
+
+  it("reads its policy from the booking and its start from the slot time, not the event's noon date", () => {
+    const terms = slotCancellationTerms(flexible(), slotEvent());
+    expect(terms).toMatchObject({ refundPolicy: "flexible", refundHours: 24 });
+    expect(terms?.startsAt?.toISOString()).toBe("2026-12-24T17:00:00.000Z");
+    expect(terms?.refundUntil?.toISOString()).toBe("2026-12-23T17:00:00.000Z");
+    // A slot booking from before policies: non-refundable, the slot default.
+    expect(slotCancellationTerms(paid(), slotEvent())).toMatchObject({ refundPolicy: "non_refundable", refundHours: null });
+    // Any other booking: none.
+    expect(slotCancellationTerms(paid(), event())).toBeNull();
+  });
+
+  it("is refunded in full when a flexible slot is cancelled in time", () => {
+    expect(assessBookingCancellation({ booking: flexible(), experience: slotEvent(), now: early })).toMatchObject({
+      allowed: true, mode: "money_back", amount: 45, refundPolicy: "flexible", refundUntil: "2026-12-23T17:00:00.000Z",
+    });
+  });
+
+  it("can still be cancelled, without a refund, once a flexible slot's deadline passed", () => {
+    expect(assessBookingCancellation({ booking: flexible(), experience: slotEvent(), now: late })).toMatchObject({
+      allowed: true, mode: "no_refund", amount: 0, amountKept: 45, refundPolicy: "flexible",
+    });
+  });
+
+  it("can be cancelled without a refund when non-refundable", () => {
+    const preview = assessBookingCancellation({ booking: final(), experience: slotEvent(), now: early });
+    expect(preview).toMatchObject({ allowed: true, mode: "no_refund", amount: 0, amountKept: 45, refundPolicy: "non_refundable" });
+    expect(preview.message).toMatch(/non-refundable/);
+  });
+
+  it("releases a card hold whatever the policy", () => {
+    expect(assessBookingCancellation({ booking: final({ status: "pending" }), experience: slotEvent({ requireMinimumParticipants: true }), now: early }))
+      .toMatchObject({ allowed: true, mode: "money_back", amount: 45 });
+  });
+
+  it("closes at the slot's start, and not for a checked-in participant", () => {
+    // 17:30 in Barcelona: past the event's noon-UTC date, still before the 18:00 start.
+    const beforeStart = new Date("2026-12-24T16:30:00Z");
+    expect(bookingCancellationGate({ booking: final(), experience: slotEvent(), now: beforeStart })).toBeNull();
+    expect(bookingCancellationGate({ booking: final(), experience: slotEvent(), now: new Date("2026-12-24T17:00:00Z") })).toBe("started");
+    expect(bookingCancellationGate({ booking: final({ attendanceStatus: "attended" }), experience: slotEvent(), now: early })).toBe("attended");
+  });
+
+  it("refunds a slot payment under its policy however it was captured, and otherwise keeps it", () => {
+    expect(decideSlotIntentCancellation("succeeded", true)).toBe("refund");
+    expect(decideSlotIntentCancellation("succeeded", false)).toBe("keep");
+    expect(decideSlotIntentCancellation("requires_capture", false)).toBe("cancel");
+    expect(decideSlotIntentCancellation("processing", true)).toBe("processing");
+    expect(decideSlotIntentCancellation("canceled", true)).toBe("none");
+    expect(slotTermsAllowRefund(slotCancellationTerms(flexible(), slotEvent()), early)).toBe(true);
+    expect(slotTermsAllowRefund(slotCancellationTerms(flexible(), slotEvent()), late)).toBe(false);
+    expect(slotTermsAllowRefund(null, early)).toBe(false);
+  });
+
+  it("lets a slot's own policy refund through the lock, which a normal paid ticket never gets", () => {
+    const booking = { status: "fully_paid", cancelledAt: null, depositCapturedAt: null };
+    expect(lockedCancellationRefusal({ booking, experience: slotEvent(), refundPlanned: true })).toBe("paid_final");
+    expect(lockedCancellationRefusal({ booking, experience: slotEvent(), refundPlanned: true, slotRefund: true })).toBeNull();
+    expect(lockedCancellationRefusal({ booking, experience: slotEvent({ status: "cancelled" }), refundPlanned: true, slotRefund: true })).toBe("event_cancelled");
+  });
+
+  it("leaves every other booking's rules as they were", () => {
+    expect(assessBookingCancellation({ booking: paid(), experience: event(), now: NOW })).toEqual({
+      allowed: false, mode: null, amount: 0, currency: "eur", blockedReason: "paid_final",
+      message: cancellationRefusalMessage("paid_final"),
+    });
   });
 });

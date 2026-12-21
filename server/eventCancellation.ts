@@ -19,10 +19,34 @@ import { returnBookingMoney } from "./mvg-scheduler";
 import { voidCommissionsForExperience } from "./commissionService";
 import { releaseVenueDatesForExperience } from "./icalSync";
 import { countsTowardsGroup } from "@shared/groupCount";
+import { isLiveStripeIntentId } from "@shared/bookingCancellation";
 
 export type CancelEventResult =
   | { ok: false; status: number; message: string }
   | { ok: true; refunded: number; freeCancelled: number; failed: Array<{ bookingId: string; message: string }> };
+
+type CancelledBooking = Awaited<ReturnType<typeof storage.getBookingsByExperience>>[number];
+type Buyer = Awaited<ReturnType<typeof storage.getUser>>;
+
+export type CancelEventOptions = {
+  /**
+   * Tells each buyer instead of the usual "event cancelled" email: a venue
+   * slot date says it was cancelled by the venue, with the date and time
+   * (server/slotDateCancellation.ts). `held` is a card hold that was released
+   * rather than money refunded.
+   */
+  notifyBuyer?: (args: { booking: CancelledBooking; buyer: Buyer; paid: boolean; held: boolean; amountLabel: string }) => Promise<unknown>;
+};
+
+/**
+ * A venue slot booking the participant cancelled without a refund
+ * (keepPaymentOnCancel, 122.4): its money is still held for the venue. When
+ * the venue then calls the date off, nobody is paid for it, so it is refunded
+ * with everyone else's.
+ */
+function isKeptPayment(booking: CancelledBooking): boolean {
+  return !!(booking as any).keepPaymentOnCancel && booking.depositStatus !== "refunded";
+}
 
 function euros(amount: unknown, currency: string): string {
   const value = Number(amount) || 0;
@@ -33,7 +57,7 @@ function euros(amount: unknown, currency: string): string {
   }
 }
 
-export async function cancelEventAndRefund(experienceId: string, reason: string): Promise<CancelEventResult> {
+export async function cancelEventAndRefund(experienceId: string, reason: string, options: CancelEventOptions = {}): Promise<CancelEventResult> {
   const experience = await storage.getExperience(experienceId);
   if (!experience) return { ok: false, status: 404, message: "Event not found" };
 
@@ -60,18 +84,26 @@ export async function cancelEventAndRefund(experienceId: string, reason: string)
 
   const currency = (experience.currency || "eur").toLowerCase();
   const result = { ok: true as const, refunded: 0, freeCancelled: 0, failed: [] as Array<{ bookingId: string; message: string }> };
-  const bookings = (await storage.getBookingsByExperience(experienceId)).filter(countsTowardsGroup);
+  const bookings = (await storage.getBookingsByExperience(experienceId))
+    .filter((booking) => countsTowardsGroup(booking) || isKeptPayment(booking));
 
   for (const booking of bookings) {
     const paid = Number(booking.amount) > 0 && !!booking.stripePaymentIntentId;
+    // Still only held on the card (a minimum group not reached): released, not refunded.
+    const held = paid && ["pending", "deposit_authorized"].includes(String(booking.status)) && !booking.depositCapturedAt;
     try {
-      if (paid) await returnBookingMoney(booking as any);
+      // A development sandbox payment never reached Stripe: nothing to return.
+      const onStripe = isLiveStripeIntentId(booking.stripePaymentIntentId) || isLiveStripeIntentId(booking.balancePaymentIntentId);
+      if (paid && onStripe) await returnBookingMoney(booking as any);
       await storage.markBookingAsRefunded(booking.id);
       if (paid) result.refunded += 1;
       else result.freeCancelled += 1;
 
       const buyer = booking.userId ? await storage.getUser(booking.userId) : undefined;
-      if (buyer?.email) {
+      if (options.notifyBuyer) {
+        await options.notifyBuyer({ booking, buyer, paid, held, amountLabel: euros(booking.amount, currency) })
+          .catch((error: any) => console.error(`[Event Cancel] Notice for booking ${booking.id} failed:`, error?.message));
+      } else if (buyer?.email) {
         await notificationService.sendBookingCancelledEmail({
           to: buyer.email,
           firstName: buyer.firstName,

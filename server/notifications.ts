@@ -248,7 +248,7 @@ async function sendEmail(
   }
 }
 
-async function sendEmailOnce(opts: {
+export async function sendEmailOnce(opts: {
   eventKey: string;
   emailType: string;
   category?: EmailCategory;
@@ -299,7 +299,7 @@ export async function sendQueuedRenderedEmail(payload: Record<string, unknown>):
   return sendEmail(to, subject, text, html, { category });
 }
 
-function renderBaseEmail(opts: {
+export function renderBaseEmail(opts: {
   to: string;
   bodyText: string;
   receiptRows?: EmailReceiptRow[];

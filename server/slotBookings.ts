@@ -2,7 +2,8 @@ import type { Express } from "express";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
-import { bookings, venueAvailability, venueOpenSlots, venueSlotBookings, venues } from "@shared/schema";
+import { bookings, venueAvailability, venueOpenSlotDates, venueOpenSlots, venueSlotBookings, venues } from "@shared/schema";
+import { SLOT_DATE_CANCELLED_MESSAGE } from "@shared/slotRefundPolicy";
 import { GROUP_COUNTED_STATUSES } from "@shared/groupCount";
 import {
   addDays,
@@ -397,6 +398,13 @@ export function registerSlotBookingRoutes(app: Express) {
       const result = await db.transaction(async (tx) => {
         // One booking at a time per slot, so two people can't take the last spot.
         await tx.execute(sql`SELECT id FROM venue_open_slots WHERE id = ${row.slot.id} FOR UPDATE`);
+        // A date the venue cancelled takes no bookings (122.4).
+        const [dateRow] = await tx
+          .select({ status: venueOpenSlotDates.status })
+          .from(venueOpenSlotDates)
+          .where(and(eq(venueOpenSlotDates.slotId, row.slot.id), eq(venueOpenSlotDates.day, input.day)))
+          .limit(1);
+        if (dateRow?.status === "cancelled") throw new BookingProblem(409, SLOT_DATE_CANCELLED_MESSAGE);
         const [mine] = await tx
           .select()
           .from(venueSlotBookings)

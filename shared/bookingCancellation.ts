@@ -19,6 +19,18 @@
  * endpoint never trusts it for money.
  */
 
+import { eventStartsAt, eventTimeZone } from "./eventTime";
+import { isSlotEventSlug } from "./venueOpenSlots";
+import {
+  slotPolicyText,
+  slotRefundAllowed,
+  slotRefundDeadline,
+  slotRefundHoursOf,
+  slotRefundPolicyOf,
+  type SlotPolicySnapshot,
+  type SlotRefundPolicy,
+} from "./slotRefundPolicy";
+
 type DateValue = Date | string | number | null | undefined;
 type MoneyValue = string | number | null | undefined;
 
@@ -31,7 +43,12 @@ export type CancellationBlockedReason =
   | "payout"
   | "paid_final";
 
-export type CancellationMode = "free" | "money_back";
+/**
+ * no_refund: a venue slot booking cancelled under its refund policy without
+ * a refund (non-refundable, or flexible after the deadline). The spot is free
+ * again and the money stays paid (Tim, 122.4).
+ */
+export type CancellationMode = "free" | "money_back" | "no_refund";
 
 export interface BookingCancellationPreview {
   allowed: boolean;
@@ -44,6 +61,12 @@ export interface BookingCancellationPreview {
   blockedReason: CancellationBlockedReason | null;
   /** A sentence for the attendee, only when there is something worth saying. */
   message: string | null;
+  /** Venue slot bookings only: the refund policy the booking was made under. */
+  refundPolicy?: SlotRefundPolicy;
+  /** Venue slot bookings only: until when cancelling gives the money back (ISO), or null. */
+  refundUntil?: string | null;
+  /** Venue slot bookings only: what is paid and stays paid when cancelled now. */
+  amountKept?: number;
 }
 
 export interface CancellableBookingLike {
@@ -59,6 +82,9 @@ export interface CancellableBookingLike {
   isDepositOnly?: boolean | null;
   balancePaid?: boolean | null;
   balanceAmount?: MoneyValue;
+  /** Venue slot bookings: the refund policy accepted at checkout (122.4). */
+  refundPolicy?: string | null;
+  refundHours?: number | null;
 }
 
 export interface CancellableExperienceLike {
@@ -68,6 +94,10 @@ export interface CancellableExperienceLike {
   currency?: string | null;
   requireMinimumParticipants?: boolean | null;
   mvgStatus?: string | null;
+  /** A venue slot's hidden event has a slot- slug (slotEventSlug). */
+  slug?: string | null;
+  startTime?: string | null;
+  city?: string | null;
 }
 
 export interface BookingCancellationInput {
@@ -183,6 +213,51 @@ export function experienceStartsAt(experience: CancellableExperienceLike | null 
   return toDate(experience?.startDate);
 }
 
+/**
+ * A venue slot booking's own cancellation terms (Tim, 122.4), or null for any
+ * other booking.
+ *
+ * A slot booking is one made on a slot's hidden event, or one that carries a
+ * refund policy from checkout. Its policy is the copy on the booking, never
+ * the slot's current one; a slot booking made before policies existed reads as
+ * non-refundable, the slot's default. Its start is the slot time in the
+ * city's clock: the hidden event's start date sits at noon UTC, which says
+ * nothing about when the class begins.
+ */
+export type SlotCancellationTerms = SlotPolicySnapshot & { startsAt: Date | null; refundUntil: Date | null };
+
+export function slotCancellationTerms(
+  booking: Pick<CancellableBookingLike, "refundPolicy" | "refundHours"> | null | undefined,
+  experience: CancellableExperienceLike | null | undefined,
+): SlotCancellationTerms | null {
+  const isSlot = !!booking?.refundPolicy || isSlotEventSlug(experience?.slug);
+  if (!isSlot) return null;
+  const refundPolicy = slotRefundPolicyOf(booking?.refundPolicy);
+  const snapshot: SlotPolicySnapshot = {
+    refundPolicy,
+    refundHours: refundPolicy === "flexible" ? slotRefundHoursOf(booking?.refundHours) : null,
+  };
+  const startsAt = experience ? eventStartsAt(experience as any) : null;
+  return { ...snapshot, startsAt, refundUntil: slotRefundDeadline(snapshot, startsAt) };
+}
+
+/** Does cancelling this slot booking now give the money back under its policy? */
+export function slotTermsAllowRefund(terms: SlotCancellationTerms | null | undefined, now: Date = new Date()): boolean {
+  return !!terms && slotRefundAllowed(terms, terms.startsAt, now);
+}
+
+/** The policy of a slot booking in words, in the event's city. */
+export function slotTermsText(terms: SlotCancellationTerms, experience: CancellableExperienceLike | null | undefined): string {
+  return slotPolicyText(terms, terms.startsAt, eventTimeZone(experience as any));
+}
+
+/** What the attendee is told when a slot booking is cancelled without a refund. */
+export function slotNoRefundMessage(terms: SlotCancellationTerms): string {
+  return terms.refundPolicy === "flexible"
+    ? "The free cancellation time has passed, so under the venue's refund policy you don't get your money back. Your spot is given to someone else."
+    : "This booking is non-refundable, so you don't get your money back. Your spot is given to someone else.";
+}
+
 export function isBookingInactive(booking: Pick<CancellableBookingLike, "status" | "cancelledAt">): boolean {
   return !!toDate(booking.cancelledAt) || INACTIVE_BOOKING_STATUSES.has(String(booking.status ?? ""));
 }
@@ -271,11 +346,17 @@ export function lockedCancellationRefusal(input: {
    * too when a group confirms, and those must stay cancellable.
    */
   holdReleasePlanned?: boolean;
+  /**
+   * The planned refund is a venue slot's own policy refund (122.4), decided
+   * from the booking's policy and the slot's start, not the minimum-group
+   * promise. It is not held to that promise.
+   */
+  slotRefund?: boolean;
 }): LockedCancellationRefusal | null {
   const { booking, experience } = input;
   if (!booking || isBookingInactive(booking)) return "inactive";
   if (!experience || experience.status === "cancelled" || toDate(experience.archivedAt)) return "event_cancelled";
-  if (input.refundPlanned && !isCapturedPaymentRefundable(experience, booking)) return "paid_final";
+  if (input.refundPlanned && !input.slotRefund && !isCapturedPaymentRefundable(experience, booking)) return "paid_final";
   if (input.holdReleasePlanned && toDate(booking.depositCapturedAt)) return "paid_final";
   return null;
 }
@@ -333,7 +414,9 @@ export function bookingCancellationGate(input: BookingCancellationInput): Cancel
     return "event_cancelled";
   }
 
-  const startsAt = experienceStartsAt(experience);
+  // A venue slot closes at its real start time, not at its event's noon-UTC date.
+  const slotStart = slotCancellationTerms(booking, experience)?.startsAt;
+  const startsAt = slotStart ?? experienceStartsAt(experience);
   if (startsAt && now.getTime() >= startsAt.getTime()) return "started";
 
   if (booking.attendanceStatus === "attended") return "attended";
@@ -367,6 +450,30 @@ export function assessBookingCancellation(input: BookingCancellationInput): Book
     return { allowed: true, mode: "free", amount: 0, currency, blockedReason: null, message: null };
   }
 
+  // A venue slot follows the refund policy accepted at checkout (122.4): a
+  // card hold is always released, paid money comes back only on a flexible
+  // slot before its deadline, and otherwise the booking can still be
+  // cancelled, without a refund, so the spot goes to someone else.
+  const slot = slotCancellationTerms(input.booking, input.experience);
+  if (slot) {
+    const terms = { refundPolicy: slot.refundPolicy, refundUntil: slot.refundUntil ? slot.refundUntil.toISOString() : null };
+    const paid = bookingPaidAmount(input.booking);
+    if (payment === "held" || (payment === "captured" && slotTermsAllowRefund(slot, input.now ?? new Date()))) {
+      return { allowed: true, mode: "money_back", amount: paid, currency, blockedReason: null, message: null, ...terms };
+    }
+    if (payment === "unlinked" && slotTermsAllowRefund(slot, input.now ?? new Date())) return blocked("paid_final");
+    return {
+      allowed: true,
+      mode: "no_refund",
+      amount: 0,
+      currency,
+      blockedReason: null,
+      message: slotNoRefundMessage(slot),
+      ...terms,
+      amountKept: paid,
+    };
+  }
+
   if (payment === "held" || (payment === "captured" && isCapturedPaymentRefundable(input.experience, input.booking))) {
     return {
       allowed: true,
@@ -381,7 +488,11 @@ export function assessBookingCancellation(input: BookingCancellationInput): Book
   return blocked("paid_final");
 }
 
-export type IntentCancellationAction = "cancel" | "refund" | "none" | "processing" | "paid_final";
+/**
+ * keep: a venue slot payment kept under the slot's refund policy (122.4).
+ * Nothing is asked of Stripe; the booking is cancelled and the money stays.
+ */
+export type IntentCancellationAction = "cancel" | "refund" | "none" | "processing" | "paid_final" | "keep";
 
 /**
  * Was this captured PaymentIntent captured by the card network on payment, as
@@ -472,6 +583,36 @@ export function decideIntentCancellation(
       return "none";
     default:
       // An unrecognised state is treated like one we cannot safely act on.
+      return "processing";
+  }
+}
+
+/**
+ * What to do with one live PaymentIntent of a venue slot booking (122.4).
+ *
+ * Unlike an event ticket, a slot booking can always be cancelled before the
+ * start: the venue's policy decides only whether paid money comes back. A
+ * payment refundable under the policy is refunded however it was captured (a
+ * hold captured because the minimum was reached included); otherwise it is
+ * kept. A hold or an unfinished payment is let go, as for any booking.
+ */
+export function decideSlotIntentCancellation(
+  intentStatus: string | null | undefined,
+  refundAllowed: boolean,
+): IntentCancellationAction {
+  switch (intentStatus) {
+    case "requires_payment_method":
+    case "requires_confirmation":
+    case "requires_action":
+    case "requires_capture":
+      return "cancel";
+    case "succeeded":
+      return refundAllowed ? "refund" : "keep";
+    case "processing":
+      return "processing";
+    case "canceled":
+      return "none";
+    default:
       return "processing";
   }
 }

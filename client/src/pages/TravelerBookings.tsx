@@ -53,18 +53,26 @@ type CancellationBlockedReason =
  */
 interface BookingCancellation {
   allowed: boolean;
-  mode: "free" | "money_back" | null;
+  /** no_refund: a venue slot booking cancelled under its refund policy, money kept (122.4). */
+  mode: "free" | "money_back" | "no_refund" | null;
   /** Major units (euros), 0 for a free RSVP. */
   amount: number;
   currency: string;
   blockedReason: CancellationBlockedReason | null;
   message: string | null;
+  /** Venue slot bookings: the refund policy, and until when cancelling refunds (ISO). */
+  refundPolicy?: "non_refundable" | "flexible";
+  refundUntil?: string | null;
+  /** Venue slot bookings: what stays paid when cancelled now. */
+  amountKept?: number;
 }
 
 interface CancelBookingResult {
   booking: unknown;
-  outcome: "cancelled" | "hold_released" | "refunded";
+  outcome: "cancelled" | "hold_released" | "refunded" | "no_refund";
   amountReturned: number;
+  /** A venue slot booking cancelled without a refund: what stays paid. */
+  amountKept?: number;
   currency: string;
   /** Anything more the attendee should know about this cancel; null or absent when there is nothing. */
   notice?: string | null;
@@ -444,7 +452,9 @@ function BookingCancelFooter({ booking }: { booking: EnrichedBooking }) {
           ? `${returned} has been refunded to your card. It can take 5–10 business days to appear.`
           : result.outcome === "hold_released"
             ? `The ${returned} hold on your card has been released.`
-            : "Your spot has been released.";
+            : result.outcome === "no_refund"
+              ? "Your spot has been released. Under the venue's refund policy there is no refund."
+              : "Your spot has been released.";
       // The server adds a notice when the cancel went through but something
       // about it needs saying; dropping it would leave the attendee with only
       // the routine sentence.
@@ -513,6 +523,18 @@ function BookingCancelFooter({ booking }: { booking: EnrichedBooking }) {
           {blockedNote}
         </p>
       )}
+      {/* A venue slot says its refund policy next to the button (122.4). */}
+      {cancellation.allowed && cancellation.refundPolicy && (
+        <p className="mt-2 text-xs text-gray-500" data-testid="text-cancel-slot-policy">
+          {cancellation.mode === "money_back" && cancellation.refundUntil
+            ? `Free cancellation until ${new Date(cancellation.refundUntil).toLocaleString("en-GB", {
+                weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Madrid",
+              })}.`
+            : cancellation.mode === "no_refund"
+              ? "You can still cancel to free your spot, but there is no refund under the venue's refund policy."
+              : null}
+        </p>
+      )}
 
       <AlertDialog
         open={confirmOpen}
@@ -530,7 +552,13 @@ function BookingCancelFooter({ booking }: { booking: EnrichedBooking }) {
             <AlertDialogDescription data-testid="text-cancel-booking-outcome">
               {cancellation.mode === "money_back"
                 ? `Your spot will be released and ${formatCurrency(cancellation.amount, currency)} will be returned to your card.`
-                : "Your spot will be released so someone else can take it."}
+                : cancellation.mode === "no_refund"
+                  ? `Your spot will be released so someone else can take it. You won't get your money back${
+                      cancellation.amountKept ? ` (${formatCurrency(cancellation.amountKept, currency)})` : ""
+                    }: ${cancellation.refundPolicy === "flexible"
+                      ? "the free cancellation time of the venue's refund policy has passed."
+                      : "this booking is non-refundable under the venue's refund policy."}`
+                  : "Your spot will be released so someone else can take it."}
             </AlertDialogDescription>
             {cancellation.mode === "money_back" && (
               <p className="text-sm text-muted-foreground" data-testid="text-cancel-booking-timing">

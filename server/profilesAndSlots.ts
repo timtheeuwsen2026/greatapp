@@ -11,12 +11,12 @@ import {
   venueOpenSlots,
   venues,
 } from "@shared/schema";
-import { addDays, openSlotInputSchema, slotIsCurrent, slotIsExpired } from "@shared/venueOpenSlots";
+import { SLOT_SERIES_WINDOW_WEEKS, addDays, openSlotInputSchema, slotIsCurrent, slotIsExpired, withClosedDays } from "@shared/venueOpenSlots";
 import { usualTermLines, usualTermsInputSchema } from "@shared/venueUsualTerms";
 import { isBrandPromoter } from "@shared/partnerProfiles";
 import { isAuthenticated } from "./supabaseAuth";
 import { refuseSlotOnUnapprovedVenue } from "./venueSlotGate";
-import { bookedBySlot, cityNow, registerSlotBookingRoutes, slotAsInput, slotColumns } from "./slotBookings";
+import { blockedDays, bookedBySlot, cityNow, registerSlotBookingRoutes, slotAsInput, slotColumns } from "./slotBookings";
 import { registerSlotCheckoutRoutes } from "./slotCheckout";
 import { registerSlotCheckoutTermsRoutes } from "./slotCheckoutTerms";
 import { registerSlotDateCancellationRoutes, withdrawSlotGuard } from "./slotDateCancellation";
@@ -178,7 +178,13 @@ async function currentSlots(venueId?: string) {
   // People booked per day and start time, so a card can say how many spots are left.
   const booked = await bookedBySlot(live.map(({ slot }) => slot.id), today);
   // Cancelled and changed dates, applied by the shared date helpers (122.2).
-  const slots = await withDateExceptions(live.map(({ slot }) => slot), today);
+  const dated = await withDateExceptions(live.map(({ slot }) => slot), today);
+  // Days a venue closed are not offered either: the Book sheet leaves them
+  // out, so a card must not name them.
+  const until = addDays(today, SLOT_SERIES_WINDOW_WEEKS * 7 + 7 * 53);
+  const venueIds = Array.from(new Set(live.map(({ slot }) => slot.venueId)));
+  const closed = new Map(await Promise.all(venueIds.map(async (id) => [id, await blockedDays(id, today, until)] as const)));
+  const slots = dated.map((slot) => withClosedDays(slot, closed.get(slot.venueId) ?? []));
   return live.map(({ slot, ...venue }, index) => ({ ...slots[index], ...venue, booked: booked.get(slot.id) ?? {} }));
 }
 

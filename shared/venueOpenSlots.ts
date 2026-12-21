@@ -513,6 +513,22 @@ export function slotDateTimes(
 }
 
 /**
+ * The slot's dates on days its venue closed (Full day blocked, or busy in its
+ * own calendar) left out as cancelled ones are, for the public lists: a card
+ * or row never names a day that can't be booked. The venue's own Schedule
+ * keeps its real date rows. A date the venue already changed or cancelled
+ * keeps its row.
+ */
+export function withClosedDays<S extends SlotSeries>(slot: S, closedDays: Iterable<string>): S {
+  const own = Array.isArray(slot.dateExceptions) ? slot.dateExceptions : [];
+  const known = new Set(own.map((entry) => String(entry.day).slice(0, 10)));
+  const closed = Array.from(closedDays)
+    .filter((day) => !known.has(day))
+    .map((day): SlotDateException => ({ day, status: "cancelled", startTime: null, endTime: null, spots: null, pricePerPerson: null, reason: null }));
+  return closed.length ? { ...slot, dateExceptions: [...own, ...closed] } : slot;
+}
+
+/**
  * THE dates of a slot between two calendar days, both included (point 122.2).
  * Every list and every booking check goes through this:
  *

@@ -209,7 +209,7 @@ export async function bookedBySlot(slotIds: string[], fromDay: string, toDay?: s
 }
 
 /** Days the venue closed (a full day blocked, or busy in its own calendar). */
-async function blockedDays(venueId: string, from: string, to: string): Promise<Set<string>> {
+export async function blockedDays(venueId: string, from: string, to: string): Promise<Set<string>> {
   const rows = await db
     .select({ startDate: venueAvailability.startDate, endDate: venueAvailability.endDate })
     .from(venueAvailability)

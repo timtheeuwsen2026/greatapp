@@ -22,6 +22,7 @@ import {
   slotTimeOpenAt,
   upcomingSlotDates,
   weekStrip,
+  withClosedDays,
   type OpenSlot,
 } from "./venueOpenSlots";
 
@@ -269,5 +270,17 @@ describe("the time of one date (122.2)", () => {
     expect(slotDateTimes(series, { startTime: "19:00", endTime: "20:00" })).toEqual({ startTime: "19:00", endTime: "20:00" });
     // A cancelled date that was never changed has no times of its own.
     expect(slotDateTimes(series, { startTime: null, endTime: null })).toEqual({ startTime: "18:00", endTime: "19:00" });
+  });
+});
+
+describe("a day the venue closed, in the public lists", () => {
+  it("is left out of the dates a card or row names, like a cancelled date", () => {
+    const slot = reboot({ dateExceptions: [{ day: "2027-01-05", status: "changed", startTime: "19:00", endTime: "20:00" }] });
+    const listed = withClosedDays(slot, ["2026-12-29", "2027-01-05"]);
+    const days = slotDatesBetween(listed, TODAY, "2027-01-12", { today: TODAY }).map((entry) => [entry.day, entry.slot.startTime]);
+    // The 29th is closed; the 5th keeps its own change (its row is the venue's).
+    expect(days).toEqual([["2026-12-22", "18:00"], ["2027-01-05", "19:00"], ["2027-01-12", "18:00"]]);
+    // Nothing closed: the slot as it was.
+    expect(withClosedDays(slot, [])).toBe(slot);
   });
 });

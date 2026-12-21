@@ -16,8 +16,13 @@ import {
 
 /**
  * One date of a slot in the venue's Schedule (Tim, 122.4): who is booked,
- * and "Cancel this date". Shown next to SlotDateActions (Edit this date). Cancelling refunds everyone on that date in full,
- * whatever the refund policy, and tells them by email.
+ * and "Cancel this date". Cancelling refunds everyone on that date in full,
+ * whatever the refund policy, and tells them by email. A date whose class has
+ * begun can't be cancelled any more.
+ *
+ * `inline`: inside the date's panel (SlotDateActions), which already says the
+ * date, its time and how many are booked: only the button, the people and the
+ * dialog, laid out in the panel's row of buttons.
  */
 
 type DatePerson = { name: string; people: number; startTime: string; paid: boolean; amountLabel: string };
@@ -30,6 +35,8 @@ type SlotDateInfo = {
   cancelledAt: string | null;
   reason: string | null;
   past: boolean;
+  /** Every time of the date has begun: it can't be cancelled any more. */
+  started?: boolean;
   booked: number;
   people: DatePerson[];
 };
@@ -61,7 +68,7 @@ function peopleLabel(count: number): string {
   return count === 1 ? "1 person" : `${count} people`;
 }
 
-export function SlotDateCancel({ slotId, slotTitle, day }: { slotId: string; slotTitle: string; day: string }) {
+export function SlotDateCancel({ slotId, slotTitle, day, inline = false }: { slotId: string; slotTitle: string; day: string; inline?: boolean }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -94,7 +101,7 @@ export function SlotDateCancel({ slotId, slotTitle, day }: { slotId: string; slo
 
   if (data.status === "cancelled") {
     return (
-      <div className="rounded-xl bg-[#FDECEC] px-3 py-2 text-xs text-[#9B1C1C]" data-testid="slot-date-cancelled">
+      <div className={`rounded-xl bg-[#FDECEC] px-3 py-2 text-xs text-[#9B1C1C]${inline ? " basis-full" : ""}`} data-testid="slot-date-cancelled">
         <b>{data.when}</b> is cancelled. Everyone who was booked is refunded in full.
         {data.reason ? ` Reason: ${data.reason}` : ""}
       </div>
@@ -102,65 +109,83 @@ export function SlotDateCancel({ slotId, slotTitle, day }: { slotId: string; slo
   }
   if (data.past) return null;
 
+  const button = data.started ? null : (
+    <button
+      type="button"
+      onClick={() => setConfirmOpen(true)}
+      className="rounded-full border border-red-200 bg-white px-3 py-1 font-extrabold text-red-600 hover:bg-red-50"
+      data-testid="slot-date-cancel"
+    >
+      Cancel this date
+    </button>
+  );
+  const list = people.length > 0 && (
+    <ul className={`space-y-0.5 text-gray-600${inline ? " basis-full" : ""}`} data-testid="slot-date-people">
+      {people.map((person, index) => (
+        <li key={`${person.name}-${index}`}>
+          {person.startTime} · {person.name}{person.people > 1 ? ` (${person.people})` : ""}{person.paid ? ` · paid ${person.amountLabel}` : ""}
+        </li>
+      ))}
+    </ul>
+  );
+  const dialog = (
+    <AlertDialog open={confirmOpen} onOpenChange={(next) => { if (!cancelDate.isPending) setConfirmOpen(next); }}>
+      <AlertDialogContent className="w-[calc(100%-2rem)] rounded-lg" data-testid="dialog-cancel-slot-date">
+        <AlertDialogHeader className="text-left">
+          <AlertDialogTitle>Cancel {slotTitle} on {data.when}?</AlertDialogTitle>
+          <AlertDialogDescription data-testid="text-cancel-slot-date">
+            {booked > 0
+              ? `${peopleLabel(booked)} ${booked === 1 ? "is booked and gets" : "are booked. All of them get"} a full refund, whatever the refund policy, and we tell ${booked === 1 ? "them" : "everyone"} by email. Nothing is paid out to you for this date.`
+              : "Nobody has booked this date yet. It will no longer show in Events."}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <Textarea
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          maxLength={500}
+          placeholder="Reason for the participants (optional), e.g. The coach is ill"
+          className="min-h-[64px] text-sm"
+          data-testid="slot-date-cancel-reason"
+        />
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={cancelDate.isPending}>Keep this date</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={(event) => {
+              event.preventDefault();
+              cancelDate.mutate();
+            }}
+            disabled={cancelDate.isPending}
+            className="bg-red-600 hover:bg-red-700"
+            data-testid="slot-date-cancel-confirm"
+          >
+            {cancelDate.isPending ? "Cancelling…" : booked > 0 ? "Cancel and refund everyone" : "Cancel this date"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
+  // In the date's panel: the panel already says the date and who is booked.
+  if (inline) {
+    return (
+      <>
+        {button}
+        {list}
+        {dialog}
+      </>
+    );
+  }
+
   return (
-    <div className="space-y-2 rounded-xl border border-gray-200 px-3 py-2 text-xs" data-testid="slot-date-actions">
+    <div className="space-y-2 rounded-xl border border-gray-200 px-3 py-2 text-xs" data-testid="slot-date-cancel-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>
           <b>This date:</b> {data.when} · {booked > 0 ? `${peopleLabel(booked)} booked` : "nobody booked yet"}
         </span>
-        <button
-          type="button"
-          onClick={() => setConfirmOpen(true)}
-          className="rounded-full border border-red-200 px-3 py-1 font-extrabold text-red-600 hover:bg-red-50"
-          data-testid="slot-date-cancel"
-        >
-          Cancel this date
-        </button>
+        {button}
       </div>
-      {people.length > 0 && (
-        <ul className="space-y-0.5 text-gray-600" data-testid="slot-date-people">
-          {people.map((person, index) => (
-            <li key={`${person.name}-${index}`}>
-              {person.startTime} · {person.name}{person.people > 1 ? ` (${person.people})` : ""}{person.paid ? ` · paid ${person.amountLabel}` : ""}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <AlertDialog open={confirmOpen} onOpenChange={(next) => { if (!cancelDate.isPending) setConfirmOpen(next); }}>
-        <AlertDialogContent className="w-[calc(100%-2rem)] rounded-lg" data-testid="dialog-cancel-slot-date">
-          <AlertDialogHeader className="text-left">
-            <AlertDialogTitle>Cancel {slotTitle} on {data.when}?</AlertDialogTitle>
-            <AlertDialogDescription data-testid="text-cancel-slot-date">
-              {booked > 0
-                ? `${peopleLabel(booked)} ${booked === 1 ? "is booked and gets" : "are booked. All of them get"} a full refund, whatever the refund policy, and we tell ${booked === 1 ? "them" : "everyone"} by email. Nothing is paid out to you for this date.`
-                : "Nobody has booked this date yet. It will no longer show in Events."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <Textarea
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-            maxLength={500}
-            placeholder="Reason for the participants (optional), e.g. The coach is ill"
-            className="min-h-[64px] text-sm"
-            data-testid="slot-date-cancel-reason"
-          />
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={cancelDate.isPending}>Keep this date</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(event) => {
-                event.preventDefault();
-                cancelDate.mutate();
-              }}
-              disabled={cancelDate.isPending}
-              className="bg-red-600 hover:bg-red-700"
-              data-testid="slot-date-cancel-confirm"
-            >
-              {cancelDate.isPending ? "Cancelling…" : booked > 0 ? "Cancel and refund everyone" : "Cancel this date"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {list}
+      {dialog}
     </div>
   );
 }

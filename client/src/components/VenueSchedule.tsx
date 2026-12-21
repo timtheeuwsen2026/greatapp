@@ -1073,14 +1073,14 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
             </div>
           )}
 
-          {/* One date of the slot: Edit this date (122.2), and who is booked with Cancel this date (122.4). */}
+          {/* One date of the slot, one panel: the date and who is booked, then
+              Edit this date (122.2) and Cancel this date (122.4). */}
           {editing && editingDay && (
-            <>
-              <SlotDateActions slot={editing} day={editingDay} today={today} onChanged={refresh} />
+            <SlotDateActions slot={editing} day={editingDay} today={today} onChanged={refresh}>
               {editing.status !== "draft" && (
-                <SlotDateCancel key={`${editing.id}|${editingDay}`} slotId={editing.id} slotTitle={editing.title} day={editingDay} />
+                <SlotDateCancel key={`${editing.id}|${editingDay}`} slotId={editing.id} slotTitle={editing.title} day={editingDay} inline />
               )}
-            </>
+            </SlotDateActions>
           )}
 
           {!form.editingId && (

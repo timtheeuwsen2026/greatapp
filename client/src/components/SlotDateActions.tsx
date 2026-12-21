@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, readableError } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -22,8 +22,10 @@ import {
  *   - Edit this date: its own start and end, spots or Great price; the rest
  *     of the weekly series stays as it is. Back to the series undoes it.
  *
- * Other per-date actions live in the row of buttons below, next to Edit this
- * date (Cancel this date with its refunds, Guests).
+ * One panel per date: a heading line with the date, its time, whether it
+ * differs from the series and how many are booked, then the actions in one
+ * row. Other per-date actions come in as `children` and sit in that row next
+ * to Edit this date (Cancel this date with its refunds, SlotDateCancel).
  */
 
 type DateSlot = OpenSlot & { booked?: Record<string, number> | null };
@@ -42,12 +44,15 @@ export function SlotDateActions({
   day,
   today,
   onChanged,
+  children,
 }: {
   /** The slot as saved (the series), with dateExceptions and booked. */
   slot: DateSlot;
   day: string;
   today: string;
   onChanged?: () => void;
+  /** More actions on this date, in the same row (Cancel this date). */
+  children?: ReactNode;
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -93,7 +98,17 @@ export function SlotDateActions({
     onError: (error) => setProblem(readableError(error, "Could not change this date")),
   });
 
-  if (!entry) return null;
+  // A date outside the series (people booked before it changed): the other
+  // actions still have their panel.
+  if (!entry) {
+    if (!children) return null;
+    return (
+      <div className="space-y-2 rounded-xl border border-[#E4E0F5] px-3 py-2 text-xs" data-testid="slot-date-actions">
+        <p className="text-gray-700"><b>{formatSlotDay(day)}</b></p>
+        <div className="flex flex-wrap items-start gap-2" data-testid="slot-date-buttons">{children}</div>
+      </div>
+    );
+  }
 
   const series = !slotIsSingleDate(slot);
   const started = day < today || (day === today && date.startTime <= localClock());
@@ -111,10 +126,12 @@ export function SlotDateActions({
       <p className="text-gray-700">
         <b>{formatSlotDay(day)}</b> · {date.startTime} to {date.endTime}
         {status && <span className={`ml-1 ${cancelled ? "font-bold text-red-600" : "text-gray-500"}`} data-testid="slot-date-status">· {status}</span>}
-        {booked > 0 && <span className="ml-1 text-gray-500">· {booked} booked</span>}
+        {booked > 0
+          ? <span className="ml-1 text-gray-500" data-testid="slot-date-booked">· {booked} booked</span>
+          : !cancelled && <span className="ml-1 text-gray-500" data-testid="slot-date-booked">· nobody booked yet</span>}
       </p>
 
-      <div className="flex flex-wrap gap-2" data-testid="slot-date-buttons">
+      <div className="flex flex-wrap items-start gap-2" data-testid="slot-date-buttons">
         {canEdit && !open && (
           <button
             type="button"
@@ -125,7 +142,8 @@ export function SlotDateActions({
             Edit this date
           </button>
         )}
-        {/* Other actions on this date go here: Cancel this date, Guests. */}
+        {/* The other actions on this date: Cancel this date, with who is booked. */}
+        {children}
       </div>
 
       {open && (

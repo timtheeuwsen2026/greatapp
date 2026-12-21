@@ -54,8 +54,8 @@ const series = {
   booked: {},
 };
 
-function renderSchedule(slots: any[]) {
-  const data: Record<string, unknown> = { '/api/venue-open-slots/mine': slots, '/api/venue/sales': [] };
+function renderSchedule(slots: any[], more: Record<string, unknown> = {}) {
+  const data: Record<string, unknown> = { '/api/venue-open-slots/mine': slots, '/api/venue/sales': [], ...more };
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, queryFn: async ({ queryKey }) => data[String(queryKey[0])] ?? [] } },
   });
@@ -153,6 +153,41 @@ describe('Schedule: paid venue slots (point 122)', () => {
     fireEvent.click(screen.getByLabelText('Next week'));
     const cancelled = screen.getAllByTestId('schedule-block').find((block) => block.getAttribute('data-date-status') === 'cancelled')!;
     expect(cancelled.textContent).toContain('Cancelled');
+  });
+
+  it('shows one panel per date: the date and who is booked once, then Edit this date and Cancel this date', async () => {
+    const dateInfo = {
+      slotId: 's1', day: first, when: 'the date', status: 'open', cancelledAt: null, reason: null, past: false, started: false,
+      booked: 2, people: [{ name: 'Koper One', people: 2, startTime: '18:00', paid: true, amountLabel: '€40.00' }],
+    };
+    renderSchedule([{ ...series, booked: { [`${first}|18:00`]: 2 } }], { [`/api/venue-open-slots/s1/dates/${first}`]: dateInfo });
+    await screen.findAllByText('Hyrox class');
+    goToWeekOf(first);
+    tap(screen.getAllByTestId('schedule-block')[0]);
+
+    const panels = screen.getAllByTestId('slot-date-actions');
+    expect(panels).toHaveLength(1);
+    // One heading line says the date and the people booked; the actions come after it.
+    expect(screen.getAllByTestId('slot-date-booked').map((node) => node.textContent)).toEqual(['· 2 booked']);
+    const buttons = await screen.findByTestId('slot-date-buttons');
+    expect(buttons.contains(screen.getByTestId('slot-date-edit'))).toBe(true);
+    expect(buttons.contains(await screen.findByTestId('slot-date-cancel'))).toBe(true);
+    expect(panels[0].contains(screen.getByTestId('slot-date-people'))).toBe(true);
+    expect(panels[0].textContent).not.toContain('This date:');
+  });
+
+  it('does not offer Cancel this date once the class has begun', async () => {
+    const dateInfo = {
+      slotId: 's1', day: first, when: 'the date', status: 'open', cancelledAt: null, reason: null, past: false, started: true,
+      booked: 1, people: [{ name: 'Koper One', people: 1, startTime: '18:00', paid: true, amountLabel: '€20.00' }],
+    };
+    renderSchedule([series], { [`/api/venue-open-slots/s1/dates/${first}`]: dateInfo });
+    await screen.findAllByText('Hyrox class');
+    goToWeekOf(first);
+    tap(screen.getAllByTestId('schedule-block')[0]);
+    // The date's answer has arrived (its people show), and there is no Cancel.
+    await screen.findByTestId('slot-date-people');
+    expect(screen.queryByTestId('slot-date-cancel')).toBeNull();
   });
 
   it('edits one date only, from the block the venue tapped', async () => {

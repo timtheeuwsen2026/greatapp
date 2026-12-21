@@ -1244,6 +1244,19 @@ export const bookings = pgTable("bookings", {
   // unknown | attended | no_show
   attendanceMarkedAt: timestamp("attendance_marked_at"),
   attendanceSource: varchar("attendance_source", { length: 20 }),
+
+  // Great's fee on this booking in money, written at checkout (venue slots,
+  // point 122.1), and the rule that produced it. Null on older bookings and on
+  // events: those use ticketPlatformFeePct.
+  platformFeeAmount: decimal("platform_fee_amount", { precision: 10, scale: 2 }),
+  platformFeeRule: varchar("platform_fee_rule", { length: 80 }),
+  // The slot's refund policy as the participant accepted it at checkout (122.4).
+  refundPolicy: varchar("refund_policy", { length: 20 }),
+  refundHours: integer("refund_hours"),
+  policyAcceptedAt: timestamp("policy_accepted_at"),
+  // Cancelled by the participant without a refund: the spot is free again, the
+  // money is kept and the venue is still paid for it (122.4, 122.8).
+  keepPaymentOnCancel: boolean("keep_payment_on_cancel").notNull().default(false),
   // organiser | qr
 
   // Combi-Ticket add-on chosen at checkout — the optional extra bought on top
@@ -1698,6 +1711,14 @@ export const venues = pgTable("venues", {
   termsAndConditionsUrl: varchar("terms_and_conditions_url"),
   houseRules: text("house_rules"),
   damagePolicy: text("damage_policy"),
+
+  // Great's fee on this venue's paid slots (point 122.1), set in admin. Null
+  // type: the platform default (platform_settings.slot_fee_*). Rule:
+  // @shared/slotFees.
+  slotFeeType: varchar("slot_fee_type", { length: 10 }), // percent | fixed | bands
+  slotFeePercent: decimal("slot_fee_percent", { precision: 5, scale: 2 }),
+  slotFeeFixed: decimal("slot_fee_fixed", { precision: 10, scale: 2 }),
+  slotFeeBands: jsonb("slot_fee_bands").$type<Array<{ maxPrice: number | null; fee: number }>>(),
   termsConfirmed: boolean("terms_confirmed").default(false),
 
   // Availability fields
@@ -2726,6 +2747,17 @@ export const venueOpenSlots = pgTable(
     minPeople: integer("min_people"),
     /** time | day: the minimum counts per time, or across all times of a day. */
     minScope: varchar("min_scope", { length: 10 }).notNull().default("time"),
+    /** Point 122.1: the walk-in price, shown crossed out next to the great price. Optional. */
+    walkInPrice: decimal("walk_in_price", { precision: 10, scale: 2 }),
+    /** Point 122.4: non_refundable | flexible (refund if cancelled at least refundHours before). */
+    refundPolicy: varchar("refund_policy", { length: 20 }).notNull().default("non_refundable"),
+    refundHours: integer("refund_hours"),
+    /** Point 122.5: house rules for this slot. Empty: the venue's own house rules. */
+    houseRules: text("house_rules"),
+    /** Point 122.3: no bookings in the last N hours before the start. Null: until the start. */
+    bookingCutoffHours: integer("booking_cutoff_hours"),
+    /** Point 122.2: repeat every week with no end date (repeatWeeks is then ignored). */
+    repeatForever: boolean("repeat_forever").notNull().default(false),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow(),
   },
@@ -2733,6 +2765,36 @@ export const venueOpenSlots = pgTable(
 );
 
 export type VenueOpenSlot = typeof venueOpenSlots.$inferSelect;
+
+/**
+ * One date of a weekly slot that differs from the series (point 122.2):
+ * cancelled by the venue, or changed (time, spots or price) for that date only.
+ * Null overrides keep the series value.
+ */
+export const venueOpenSlotDates = pgTable(
+  "venue_open_slot_dates",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    slotId: varchar("slot_id")
+      .references(() => venueOpenSlots.id, { onDelete: "cascade" })
+      .notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    /** cancelled | changed */
+    status: varchar("status", { length: 20 }).notNull(),
+    startTime: varchar("start_time", { length: 5 }),
+    endTime: varchar("end_time", { length: 5 }),
+    spots: integer("spots"),
+    pricePerPerson: decimal("price_per_person", { precision: 10, scale: 2 }),
+    reason: text("reason"),
+    cancelledAt: timestamp("cancelled_at"),
+    cancelledBy: varchar("cancelled_by"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (table) => [uniqueIndex("venue_open_slot_dates_day_uq").on(table.slotId, table.day)],
+);
+
+export type VenueOpenSlotDate = typeof venueOpenSlotDates.$inferSelect;
 
 /**
  * A spot held on one time of an open slot (La Huella, 10 Dec): the slot, the
@@ -4028,6 +4090,21 @@ export const platformSettings = pgTable("platform_settings", {
    * creator still works.
    */
   creatorApprovalRequired: boolean("creator_approval_required").default(false),
+
+  /**
+   * Great's fee on venue slots when the venue has none of its own (point
+   * 122.1). It comes out of the great price; the participant pays nothing on
+   * top. Rule and defaults: @shared/slotFees.
+   */
+  slotFeeType: varchar("slot_fee_type", { length: 10 }).notNull().default("bands"),
+  slotFeePercent: decimal("slot_fee_percent", { precision: 5, scale: 2 }).notNull().default("20.00"),
+  slotFeeFixed: decimal("slot_fee_fixed", { precision: 10, scale: 2 }).notNull().default("4.00"),
+  slotFeeBands: jsonb("slot_fee_bands")
+    .$type<Array<{ maxPrice: number | null; fee: number }>>()
+    .notNull()
+    .default(sql`'[{"maxPrice":14.99,"fee":2},{"maxPrice":30,"fee":4},{"maxPrice":null,"fee":6}]'::jsonb`),
+  /** spot: a fixed or band fee per person; booking: once per booking. */
+  slotFeeUnit: varchar("slot_fee_unit", { length: 10 }).notNull().default("spot"),
 
   updatedAt: timestamp("updated_at").defaultNow(),
 });

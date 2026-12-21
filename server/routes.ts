@@ -6706,7 +6706,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
         // Money is in: whoever is owed a share but cannot be paid yet is asked
         // to connect Stripe now, not when the payout fails after the event.
-        if (Number(booking.amount) > 0) {
+        // Not for a slot booking refunded at once (its date or time is gone).
+        if (Number(booking.amount) > 0 && !slotTimeGone && !slotOutcome?.dateCancelled) {
           remindPayoutAccountSetup(experienceId, booking).catch((error: any) =>
             console.error("Failed to send payout setup reminders:", error?.message || error));
         }

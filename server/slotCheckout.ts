@@ -17,6 +17,7 @@ import {
   slotOpensLine,
   slotPaysOnline,
   slotTicketType,
+  slotTimeFullMessage,
   slotTimes,
   slotUnitPrice,
   type SlotAddon,
@@ -469,10 +470,7 @@ export function registerSlotCheckoutRoutes(app: Express) {
         return res.status(409).json({ message: "Too few people booked this time by the deadline, so it is off. Pick another time." });
       }
       if (time.opensAt) return res.status(409).json({ message: `${slotOpensLine(time.opensAt)}.` });
-      if (time.left <= 0) return res.status(409).json({ message: "This time is sold out. Pick another one." });
-      if (input.people > time.left) {
-        return res.status(409).json({ message: `Only ${time.left} ${time.left === 1 ? "spot" : "spots"} left at this time` });
-      }
+      if (input.people > time.left) return res.status(409).json({ message: slotTimeFullMessage(time.left) });
       const [venue] = await db
         .select({
           id: venues.id,

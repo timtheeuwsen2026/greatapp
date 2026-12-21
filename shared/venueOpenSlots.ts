@@ -1017,6 +1017,17 @@ export function formatSpotsLeft(left: number): string {
   return left <= 0 ? SLOT_SOLD_OUT : `${left} left`;
 }
 
+/**
+ * Why a slot time can't take this many people, as booking it, starting its
+ * checkout and paying for it all say: "This time is sold out. Pick another
+ * one." or "Only 2 spots left at this time".
+ */
+export function slotTimeFullMessage(left: number): string {
+  return left <= 0
+    ? `This time is ${SLOT_SOLD_OUT.toLowerCase()}. Pick another one.`
+    : `Only ${left} ${left === 1 ? "spot" : "spots"} left at this time`;
+}
+
 // ── Edit this date (point 122.2) ────────────────────────────────────────────
 
 /** "Edit this date": the date's own time, spots and Great price. */

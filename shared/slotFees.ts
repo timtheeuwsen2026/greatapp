@@ -184,16 +184,47 @@ export function slotFeeFor(pricePerSpot: number, spots: number, settings: SlotFe
   return { gross: euros(grossC), fee: euros(feeC), venueAmount: euros(grossC - feeC), rule };
 }
 
-/** Admin input for a venue's own fee (type null: back to the platform default). */
+/**
+ * A number from the admin form, also when sent as text ("12.5"). Unlike
+ * z.coerce.number(), an empty field is refused instead of saved as 0.
+ */
+const formNumber = (message: string, max?: number) => {
+  const number = z.number({ required_error: message, invalid_type_error: message }).finite(message).min(0);
+  return z.preprocess(
+    (value) => (typeof value === "string" && value.trim() !== "" ? Number(value) : value),
+    max === undefined ? number : number.max(max),
+  );
+};
+
+const bandInputSchema = z.object({
+  maxPrice: formNumber("Fill in the price each band goes up to.").nullable(),
+  fee: formNumber("Fill in the fee of every band.", 10000),
+});
+
+/**
+ * Why these bands cannot be saved, or null. One band at most is open-ended,
+ * and, sorted as they are saved, each goes up to a higher price than the one
+ * before: of two bands up to the same price, one would never be used.
+ */
+function bandsProblem(bands: Array<{ maxPrice: number | null }>): string | null {
+  if (bands.filter((band) => band.maxPrice === null).length > 1) return "Only one band can be open-ended.";
+  const limits = bands.flatMap((band) => (band.maxPrice === null ? [] : [cents(band.maxPrice)])).sort((a, b) => a - b);
+  if (limits.some((limit, index) => index > 0 && limit === limits[index - 1])) {
+    return "Each band must go up to a higher price than the one before.";
+  }
+  return null;
+}
+
+/**
+ * Admin input for a venue's own fee (type null: back to the platform default).
+ * Bands left out or empty on a bands type: the platform bands apply.
+ */
 export const venueSlotFeeInputSchema = z
   .object({
     type: z.enum(["percent", "fixed", "bands"]).nullable(),
-    percent: z.coerce.number().min(0).max(100).nullable().optional(),
-    fixed: z.coerce.number().min(0).max(10000).nullable().optional(),
-    bands: z
-      .array(z.object({ maxPrice: z.coerce.number().min(0).nullable(), fee: z.coerce.number().min(0).max(10000) }))
-      .nullable()
-      .optional(),
+    percent: formNumber("Fill in the percentage.", 100).nullable().optional(),
+    fixed: formNumber("Fill in the amount per spot.", 10000).nullable().optional(),
+    bands: z.array(bandInputSchema).nullable().optional(),
   })
   .superRefine((value, ctx) => {
     if (value.type === "percent" && (value.percent === null || value.percent === undefined)) {
@@ -202,20 +233,21 @@ export const venueSlotFeeInputSchema = z
     if (value.type === "fixed" && (value.fixed === null || value.fixed === undefined)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["fixed"], message: "Fill in the amount per spot." });
     }
-    if (value.bands && value.bands.length > 0) {
-      const open = value.bands.filter((b) => b.maxPrice === null).length;
-      if (open > 1) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bands"], message: "Only one band can be open-ended." });
-    }
+    const problem = value.bands ? bandsProblem(value.bands) : null;
+    if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bands"], message: problem });
   });
 
 /** Admin input for the platform default. */
 export const platformSlotFeeInputSchema = z.object({
   type: z.enum(["percent", "fixed", "bands"]),
-  percent: z.coerce.number().min(0).max(100),
-  fixed: z.coerce.number().min(0).max(10000),
+  percent: formNumber("Fill in the percentage.", 100),
+  fixed: formNumber("Fill in the amount.", 10000),
   bands: z
-    .array(z.object({ maxPrice: z.coerce.number().min(0).nullable(), fee: z.coerce.number().min(0).max(10000) }))
-    .min(1)
-    .refine((rows) => rows.filter((b) => b.maxPrice === null).length <= 1, "Only one band can be open-ended."),
+    .array(bandInputSchema)
+    .min(1, "Add at least one price band.")
+    .superRefine((rows, ctx) => {
+      const problem = bandsProblem(rows);
+      if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+    }),
   unit: z.enum(["spot", "booking"]),
 });

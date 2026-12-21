@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SLOT_FEE_SETTINGS,
   bandFeeFor,
+  platformSlotFeeInputSchema,
   platformSlotFeeSettings,
   resolveSlotFeeSettings,
   slotFeeFor,
@@ -96,5 +97,28 @@ describe("settings", () => {
     expect(venueSlotFeeInputSchema.safeParse({ type: "percent", percent: 20 }).success).toBe(true);
     expect(venueSlotFeeInputSchema.safeParse({ type: "bands", bands: [{ maxPrice: null, fee: 2 }, { maxPrice: null, fee: 3 }] }).success).toBe(false);
     expect(venueSlotFeeInputSchema.safeParse({ type: null }).success).toBe(true);
+  });
+  it("admin input: an empty field is refused, not taken as 0", () => {
+    const refused = (input: unknown) => {
+      const parsed = venueSlotFeeInputSchema.safeParse(input);
+      return parsed.success ? null : parsed.error.issues[0].message;
+    };
+    expect(refused({ type: "percent", percent: "" })).toBe("Fill in the percentage.");
+    expect(refused({ type: "fixed", fixed: " " })).toBe("Fill in the amount per spot.");
+    expect(refused({ type: "bands", bands: [{ maxPrice: "", fee: 2 }, { maxPrice: null, fee: 6 }] })).toBe("Fill in the price each band goes up to.");
+    expect(refused({ type: "bands", bands: [{ maxPrice: 15, fee: "" }, { maxPrice: null, fee: 6 }] })).toBe("Fill in the fee of every band.");
+    expect(platformSlotFeeInputSchema.safeParse({ ...DEFAULT_SLOT_FEE_SETTINGS, percent: "" }).success).toBe(false);
+    // Numbers typed as text still count.
+    expect(venueSlotFeeInputSchema.safeParse({ type: "percent", percent: "12.5" })).toMatchObject({ success: true, data: { percent: 12.5 } });
+  });
+  it("admin input: each band goes up to a higher price than the one before", () => {
+    const twice = [{ maxPrice: 15, fee: 2 }, { maxPrice: 15, fee: 4 }, { maxPrice: null, fee: 6 }];
+    const venue = venueSlotFeeInputSchema.safeParse({ type: "bands", bands: twice });
+    expect(venue.success).toBe(false);
+    expect(venue.error?.issues[0].message).toBe("Each band must go up to a higher price than the one before.");
+    expect(platformSlotFeeInputSchema.safeParse({ ...DEFAULT_SLOT_FEE_SETTINGS, bands: twice }).success).toBe(false);
+    expect(platformSlotFeeInputSchema.safeParse({ ...DEFAULT_SLOT_FEE_SETTINGS, bands: [] }).success).toBe(false);
+    // Out of order is fine: the bands are sorted when saved.
+    expect(venueSlotFeeInputSchema.safeParse({ type: "bands", bands: [{ maxPrice: null, fee: 6 }, { maxPrice: 30, fee: 4 }, { maxPrice: 15, fee: 2 }] }).success).toBe(true);
   });
 });

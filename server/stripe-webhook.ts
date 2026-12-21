@@ -443,6 +443,20 @@ async function handleChargeRefunded(charge: Stripe.Charge): Promise<void> {
     return;
   }
 
+  // A venue slot booking the participant cancelled without a refund
+  // (keepPaymentOnCancel, 122.4) still counts towards the venue's payout. Once
+  // its money has gone back in full (a refund made by hand in Stripe), it is
+  // nobody's to pay out: it no longer counts, and the payout is re-totalled.
+  if (booking.status === "cancelled" && (booking as any).keepPaymentOnCancel && booking.depositStatus !== "refunded") {
+    await db
+      .update(bookings)
+      .set({ keepPaymentOnCancel: false, depositStatus: "refunded" } as any)
+      .where(eq(bookings.id, booking.id));
+    await ensurePayoutScheduled(booking.experienceId);
+    console.log(`[Webhook] Kept slot booking ${booking.id} refunded by hand (charge ${charge.id}): no longer paid out`);
+    return;
+  }
+
   if (booking.status !== "refunded" && booking.status !== "cancelled") {
     await storage.updateBookingStatus(booking.id, "refunded");
     // A refunded ticket earns nobody a commission, and the event's payout is

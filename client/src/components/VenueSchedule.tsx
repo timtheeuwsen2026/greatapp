@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { VenueIcalSync } from "@/components/VenueIcalSync";
 import { VenueUsualTerms } from "@/components/VenueUsualTerms";
+import { SlotGuestsLinks } from "@/components/SlotGuestsLinks";
 import DayPickerField from "@/components/CreateFlow/DayPickerField";
 import { AddPhotoSlot } from "@/components/events/IdeaCard";
 import { PhotoPreview, SharedPhotoUpload } from "@/components/SharedPhotoUpload";
@@ -873,6 +874,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                         </div>
                       ))}
                       {daySlots.map((block) => (
+                        <div key={block.key} className="flex items-center gap-1">
                         <button
                           key={block.key}
                           type="button"
@@ -884,6 +886,8 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                             {block.slot.status === "draft" ? "Draft" : bookedCount(block.slot, day) > 0 ? `${bookedCount(block.slot, day)} booked` : `${block.slot.spots} spots`}
                           </span>
                         </button>
+                        <SlotGuestsLinks slot={block.slot} day={day} className="shrink-0" />
+                        </div>
                       ))}
                       {events.map(({ event, at }) => (
                         <div key={event.experienceId} className={`flex justify-between rounded-lg px-3 py-2 text-xs ${COLORS.event}`}>
@@ -918,6 +922,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                 You are changing <b>{editing.title}</b>. Publish saves over it.
                 {bookedCount(editing) > 0 && ` ${bookedCount(editing)} ${bookedCount(editing) === 1 ? "person" : "people"} booked it: let them know if you change the time.`}
               </span>
+              <SlotGuestsLinks slot={editing} day={form.date} />
               <button
                 type="button"
                 onClick={() => startNew(form.date < today ? today : form.date)}

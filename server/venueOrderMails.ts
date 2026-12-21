@@ -23,6 +23,7 @@ import { notificationService } from "./notifications";
 import { eventEndsAt, eventStartsAt, formatEventWhen } from "@shared/eventTime";
 import { buildEventOrders, eventOrderTotals, orderAddons, orderStatus, type EventOrderRow } from "@shared/eventOrders";
 import type { DealRow } from "@shared/venueDealCard";
+import { isSlotEventSlug } from "@shared/venueOpenSlots";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -152,7 +153,9 @@ export async function runVenueOrderMails(now: Date = new Date()): Promise<{ sent
       const cancelled = booking.cancelledAt ? new Date(booking.cancelledAt) : null;
       const row = rows.find((r) => r.bookingId === booking.id);
       if (!row) continue;
-      if ((status === "paid" || status === "reserved") && created && created >= listAt && created >= VENUE_ORDER_MAILS_SINCE) {
+      // A venue slot time already mails every booking at once (server/slotVenueMails.ts).
+      const mailedAtBooking = isSlotEventSlug(event.slug);
+      if (!mailedAtBooking && (status === "paid" || status === "reserved") && created && created >= listAt && created >= VENUE_ORDER_MAILS_SINCE) {
         await send(owner, `venue-late-order:${booking.id}`, "venue_late_order", event.id,
           `New order for ${event.title}: ${orderLine(row)}`,
           `New order: ${row.person}`,

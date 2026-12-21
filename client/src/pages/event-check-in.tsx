@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useRoute, Link } from "wouter";
+import { useRoute, useSearch, Link } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Check, Loader2, QrCode, X } from "lucide-react";
 import Navigation from "@/components/navigation";
@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient, readableError } from "@/lib/queryClient";
+import { apiRequest, authHeaders, queryClient, readableError } from "@/lib/queryClient";
 import type { EventAttendanceSummary } from "@shared/attendance";
 
 type CheckInAttendee = {
@@ -43,13 +43,19 @@ type CheckInList = {
 export default function EventCheckIn() {
   const [, params] = useRoute("/events/:id/check-in");
   const experienceId = params?.id;
+  // Opened from a venue's slot guest list (122.7): back goes there, not to the
+  // slot time's hidden event page.
+  const backParam = new URLSearchParams(useSearch()).get("back") || "";
+  const back = backParam.startsWith("/venue-dashboard/")
+    ? { href: backParam, label: "Back to the guest list" }
+    : { href: `/experience/${experienceId}`, label: "Back to the event" };
   const { toast } = useToast();
   const [scanInput, setScanInput] = useState("");
 
   const { data, isLoading } = useQuery<CheckInList>({
     queryKey: ["/api/experiences", experienceId, "check-in"],
     queryFn: async () => {
-      const res = await fetch(`/api/experiences/${experienceId}/check-in`);
+      const res = await fetch(`/api/experiences/${experienceId}/check-in`, { headers: authHeaders() });
       if (!res.ok) throw new Error("Failed to load the check-in list");
       return res.json();
     },
@@ -97,10 +103,10 @@ export default function EventCheckIn() {
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
       <Navigation />
       <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
-        <Link href={`/experience/${experienceId}`}>
+        <Link href={back.href}>
           <Button variant="ghost" size="sm" className="mb-4">
             <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to the event
+            {back.label}
           </Button>
         </Link>
 

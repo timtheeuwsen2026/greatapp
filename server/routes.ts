@@ -7351,6 +7351,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         outcome: opts.outcome,
         amountLabel,
         amountKeptLabel: opts.amountKept ? formatCancellationAmount(opts.amountKept, opts.currency) : null,
+        currency: opts.currency,
         policyText: slotTermsText(opts.slotTerms, experience),
         amountOutstandingLabel,
         notice: opts.notice ?? null,

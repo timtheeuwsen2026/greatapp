@@ -18,7 +18,7 @@ vi.mock("../notifications", () => ({ renderBaseEmail: () => ({}), sendEmailOnce:
 vi.mock("../publicUrl", () => ({ getConfiguredPublicAppBaseUrl: () => "https://great.test" }));
 vi.mock("../storage", () => ({ storage: { getUser: async () => ({ email: "rosa@reboot.test", firstName: "Rosa" }) } }));
 
-const { slotWhenForExperience } = await import("../slotCancellationEmails");
+const { slotWhenForExperience, venueKeptLabel } = await import("../slotCancellationEmails");
 
 const SLOT = { id: "slot-1", title: "Hyrox class", startTime: "18:00", endTime: "19:00", slotMinutes: null };
 const VENUE = { id: "reboot", name: "Reboot Bruc", createdBy: "venue-owner", contactEmail: null };
@@ -42,5 +42,18 @@ describe("when a slot booking is, in its cancellation emails", () => {
 
   it("is null for an event that is not a slot time", async () => {
     expect(await slotWhenForExperience("event-1")).toBeNull();
+  });
+});
+
+describe("what the venue is told it is still paid for a booking cancelled without a refund", () => {
+  it("is the great price less Great's fee, as the payout pays it", () => {
+    // Tim's test: €20 paid, €4 fee, the venue keeps €16 (not the €20 the participant paid).
+    expect(venueKeptLabel({ status: "cancelled", amount: "20.00", totalPrice: "20.00", platformFeeAmount: "4.00", ticketQuantity: 1 }, "eur")).toBe("€16.00");
+    // Three spots, 20% fee.
+    expect(venueKeptLabel({ status: "cancelled", amount: "60.00", totalPrice: "60.00", platformFeeAmount: "12.00", ticketQuantity: 3 }, "eur")).toBe("€48.00");
+  });
+
+  it("is nothing for a test booking, which is never paid out", () => {
+    expect(venueKeptLabel({ status: "cancelled", amount: "20.00", platformFeeAmount: "4.00", testPayment: true }, "eur")).toBeNull();
   });
 });

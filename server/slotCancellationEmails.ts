@@ -2,6 +2,8 @@ import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { experiences, users, venueOpenSlots, venueSlotEvents, venues } from "@shared/schema";
 import { formatSlotDay, slotTimes } from "@shared/venueOpenSlots";
+import { formatCancellationAmount } from "@shared/bookingCancellation";
+import { slotBookingMoney, type SlotBookingLike } from "@shared/slotPayout";
 import { getConfiguredPublicAppBaseUrl } from "./publicUrl";
 import { renderBaseEmail, sendEmailOnce, type EmailSendResult } from "./notifications";
 import { storage } from "./storage";
@@ -209,14 +211,25 @@ export async function sendSlotVenueParticipantCancelledEmail(opts: {
 }
 
 /**
+ * What the venue is still paid for a booking cancelled without a refund: the
+ * great price less Great's fee, as the payout pays it. Null when nothing is
+ * paid out for it (a test booking).
+ */
+export function venueKeptLabel(booking: SlotBookingLike, currency?: string | null): string | null {
+  const money = slotBookingMoney({ ...booking, cancelledAt: booking.cancelledAt ?? new Date(), keepPaymentOnCancel: true });
+  return money.counts ? formatCancellationAmount(money.venueAmount, currency || "eur") : null;
+}
+
+/**
  * Everything said after a participant cancelled a slot booking: their
  * receipt, the venue's email and a bell notice for the venue. Never throws.
  */
 export async function notifySlotParticipantCancelled(opts: {
-  booking: { id: string; userId: string; experienceId: string; ticketQuantity?: number | null };
+  booking: { id: string; userId: string; experienceId: string; ticketQuantity?: number | null } & SlotBookingLike;
   outcome: ParticipantCancelOutcome;
   amountLabel: string;
   amountKeptLabel?: string | null;
+  currency?: string | null;
   policyText: string;
   amountOutstandingLabel?: string | null;
   notice?: string | null;
@@ -249,7 +262,9 @@ export async function notifySlotParticipantCancelled(opts: {
         people,
         outcome: opts.outcome,
         amountLabel: opts.amountLabel,
-        amountKeptLabel: opts.amountKeptLabel,
+        // The venue is paid the great price less Great's fee (122.8), not
+        // what the participant paid.
+        amountKeptLabel: venueKeptLabel(opts.booking, opts.currency),
         bookingId: opts.booking.id,
       }),
       slot.venueOwnerId

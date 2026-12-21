@@ -48,6 +48,9 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { useMyBookings } from "@/hooks/useMyBookings";
 import { checkInWaitsForGroup, participantStatus, testBookingNote } from "@shared/participantStatus";
 import { readableCode } from "@shared/readableCode";
+import { isSlotEventSlug } from "@shared/venueOpenSlots";
+import { isSlotTerms, type SlotCheckoutTermsData } from "@/components/SlotCheckoutTerms";
+import { bookingReassurance } from "@/lib/bookingReassurance";
 import { 
   ExperienceWithStats, 
   ConvertReservationResponse, 
@@ -478,6 +481,15 @@ export default function ExperienceDetails() {
       window.history.replaceState(window.history.state, "", `${canonical}${window.location.search}${window.location.hash}`);
     }
   }, [experience?.id, (experience as any)?.slug]);
+
+  // A venue slot time is a hidden event (slot-…): it says the slot's own
+  // refund policy, never the general free cancellation (122.4).
+  const isSlotEvent = isSlotEventSlug((experience as any)?.slug);
+  const { data: slotTermsData } = useQuery<SlotCheckoutTermsData>({
+    queryKey: ["/api/slot-checkout", experience?.id],
+    enabled: !!experience?.id && isSlotEvent,
+  });
+  const slotTerms = isSlotTerms(slotTermsData) ? slotTermsData : null;
 
   // The venue's own card and the event's photos, from the public event data.
   const { data: publicEvent } = useQuery<any>({
@@ -1135,14 +1147,13 @@ export default function ExperienceDetails() {
       </Button>
       {!eventHasPassed && (
         <p className="text-center text-xs text-gray-500" data-testid="text-booking-reassurance">
-          {[
-            !isFreeExperience ? "Secure payment with Stripe" : null,
-            experience.requireMinimumParticipants ? "refunded if the group doesn't form" : null,
-            (() => {
-              const startsAt = eventStartsAt(experience as any);
-              return startsAt && startsAt.getTime() - Date.now() > 24 * 60 * 60 * 1000 ? "free cancellation up to 24h before" : null;
-            })(),
-          ].filter(Boolean).join(" · ")}
+          {bookingReassurance({
+            paid: !isFreeExperience,
+            refundedIfNoGroup: !!experience.requireMinimumParticipants,
+            startsAt: eventStartsAt(experience as any),
+            slot: isSlotEvent,
+            slotPolicy: slotTerms?.policyText,
+          })}
         </p>
       )}
     </div>

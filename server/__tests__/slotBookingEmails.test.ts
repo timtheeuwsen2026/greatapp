@@ -109,6 +109,22 @@ afterEach(() => {
 });
 
 describe("booking confirmation of a venue slot", () => {
+  it("shares the venue's page with the slot and day, not the hidden event of the time", async () => {
+    mocks.loadSlotOfEvent.mockResolvedValue({ ...SLOT, venueSlug: "reboot-bruc" });
+    const sent = captureSentEmail();
+    const { notificationService } = await import("../notifications");
+    await notificationService.sendBookingCreatedEmail("ana", SLOT_EVENT, { ...BOOKING, id: "booking-share" });
+    expect(sent[0].text).toContain("/v/reboot-bruc?slot=slot-1&date=2027-01-08&ref=ANA1");
+    expect(sent[0].text).not.toContain("/experience/slot-2027-01-08-1800-ab12cd34");
+  });
+
+  it("shares an event's own page", async () => {
+    const sent = captureSentEmail();
+    const { notificationService } = await import("../notifications");
+    await notificationService.sendBookingCreatedEmail("ana", EVENT, { ...BOOKING, id: "booking-share-event", experienceId: "exp-event" });
+    expect(sent[0].text).toContain("/experience/sunday-run?ref=ANA1");
+  });
+
   it("carries the house rules, the refund policy and the time in Barcelona", async () => {
     const sent = captureSentEmail();
     const { notificationService } = await import("../notifications");

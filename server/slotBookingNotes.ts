@@ -23,6 +23,8 @@ import type { EmailInfoBlock } from "./emailTemplates";
 export type SlotOfBookingEmail = {
   slotId: string;
   venueId: string;
+  /** The venue's public page (/v/<slug>), where the slot is booked. */
+  venueSlug?: string | null;
   day: string;
   startTime: string;
   endTime: string;
@@ -58,6 +60,7 @@ export async function loadSlotOfEvent(
         link: venueSlotEvents,
         slot: venueOpenSlots,
         venueName: venues.name,
+        venueSlug: venues.slug,
         venueCity: venues.city,
         venueRules: venues.houseRules,
       })
@@ -72,6 +75,7 @@ export async function loadSlotOfEvent(
     return {
       slotId: slot.id,
       venueId: slot.venueId,
+      venueSlug: row.venueSlug ?? null,
       day: String(link.day).slice(0, 10),
       startTime: link.startTime,
       endTime: experience.endTime || time?.end || slot.endTime,

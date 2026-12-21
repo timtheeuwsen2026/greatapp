@@ -405,6 +405,16 @@ describe("29 Nov: affiliates, Post idea and Repeat", () => {
     });
   });
 
+  it("keeps the person's city when the place is typed as written; the typed text is the place, not the city", () => {
+    const typed = { ...base(), needs: [], place: "Rooftop of my friend Joana", placeCity: null };
+    expect(buildCollabIdeaPayload(typed, "draft-1", { openToPeople: true, homeCity: "Barcelona" })?.city).toBe("Barcelona");
+    expect(buildCollabIdeaPayload(typed, "draft-1", { openToPeople: true })?.city).toBeNull();
+    // A typed place that names a live city goes as it is: the server reads Amsterdam from it.
+    expect(buildCollabIdeaPayload({ ...typed, place: "Vondelpark, Amsterdam" }, "draft-1", { openToPeople: true, homeCity: "Barcelona" })?.city).toBe("Vondelpark, Amsterdam");
+    // A place picked on the map brings its own city.
+    expect(buildCollabIdeaPayload({ ...typed, place: "Raro Coffee", placeCity: "Barcelona" }, "draft-1", { openToPeople: true, homeCity: "Amsterdam" })?.city).toBe("Barcelona");
+  });
+
   it("keeps Repeat and says it with the date", () => {
     const concept = buildConcept({ ...base(), dateMode: "open", repeat: "weekly" });
     expect(concept.repeat).toBe("weekly");

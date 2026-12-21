@@ -14,6 +14,7 @@ import {
   formatSlotPrice,
   formatSlotTime,
   formatSpotsLeft,
+  slotCutoffLine,
   slotHoldLine,
   slotIsFree,
   slotMinimum,
@@ -44,7 +45,8 @@ type SheetTime = SlotTimeSpots & {
   /** The deadline passed without the minimum: it does not go ahead. */
   closed?: boolean;
 };
-type TimesAnswer = { slotId: string; days: Array<{ day: string; times: SheetTime[] }> };
+/** A changed date (point 122.2) says so, with its own price. */
+type TimesAnswer = { slotId: string; days: Array<{ day: string; changed?: boolean; pricePerPerson?: number | null; times: SheetTime[] }> };
 
 /** Can this time be picked now? */
 function pickable(time: SheetTime): boolean {
@@ -142,7 +144,12 @@ export function SlotBookSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timesData]);
 
-  const dayTimes = days.find((entry) => entry.day === day)?.times ?? [];
+  const dayEntry = days.find((entry) => entry.day === day) ?? null;
+  const dayTimes = dayEntry?.times ?? [];
+  // The picked day as it is: a date the venue changed has its own price.
+  const daySlot = slot && dayEntry?.changed && dayEntry.pricePerPerson !== undefined
+    ? { ...slot, pricePerPerson: dayEntry.pricePerPerson }
+    : slot;
   const time = dayTimes.find((entry) => entry.start === start && pickable(entry)) ?? null;
 
   // One time on the day: picked for the person.
@@ -233,7 +240,7 @@ export function SlotBookSheet({
       ? `Going ahead: ${shown.inSoFar} people are in.`
       : `Needs ${shown.minimum} people${perDay ? " across the day" : ""} to go ahead · ${shown.inSoFar ?? 0} in so far.`
     : null;
-  const unitPrice = slot ? slotUnitPrice(slot) : 0;
+  const unitPrice = daySlot ? slotUnitPrice(daySlot) : 0;
   const pwyw = slot ? slotTicketType(slot) === "pwyw" : false;
   const payLabel = !time
     ? "Pick a time"
@@ -339,8 +346,11 @@ export function SlotBookSheet({
                 <p className="font-bold text-gray-950 dark:text-white">{slot.title}</p>
                 {slot.description && <p className="mt-0.5 text-gray-700 dark:text-gray-300">{slot.description}</p>}
                 <p className="mt-0.5 text-gray-600 dark:text-gray-400">
-                  {formatSlotTime(slot)} · <SlotPrice price={slotPriceView(slot)} testId="slot-book-price" />
+                  {formatSlotTime(dayTimes.length === 1 ? { startTime: dayTimes[0].start, endTime: dayTimes[0].end } : slot)} · <SlotPrice price={slotPriceView(daySlot ?? slot)} testId="slot-book-price" />
                 </p>
+                {slotCutoffLine(slot) && (
+                  <p className="mt-0.5 text-xs text-gray-500" data-testid="slot-cutoff-line">{slotCutoffLine(slot)}.</p>
+                )}
               </div>
             )}
 

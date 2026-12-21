@@ -1149,6 +1149,7 @@ function VenueDashboardContent() {
                   approved: venue.approved,
                   status: venue.status ?? null,
                   coverImageUrl: venue.coverImageUrl ?? null,
+                  houseRules: venue.houseRules ?? null,
                 }))}
               />
             )}

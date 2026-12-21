@@ -5,7 +5,9 @@ import { z } from "zod";
 import { db } from "./db";
 import { experiences, venueSlotBookings, venueSlotEvents, venues } from "@shared/schema";
 import {
+  applySlotDate,
   formatSlotDay,
+  slotDateException,
   slotHoldLine,
   slotIsFree,
   slotMinimum,
@@ -21,9 +23,10 @@ import {
   type SlotTime,
 } from "@shared/venueOpenSlots";
 import { isAuthenticated } from "./supabaseAuth";
-import { cityNow, liveSlot, slotAddonsFrom, slotTimesFor } from "./slotBookings";
+import { cityNow, liveSlot, slotAddonsFrom, slotDateCheck, slotTimesFor } from "./slotBookings";
 import { groupEventIds, peopleInEvents, slotEventForExperience, type SlotOfEvent } from "./slotGroups";
 import { processMVGSuccess } from "./mvg-scheduler";
+import { slotDateExceptions } from "./slotDates";
 
 /**
  * Paid open slots are real bookings (Tim, 11 Dec, point 3; Sultan's design).
@@ -154,15 +157,77 @@ export function slotEventValues(
   };
 }
 
-/** The bookable time of a slot that starts at `start`, or null. */
-function timeOf(slot: any, start: string): SlotTime | null {
-  return slotTimes(slot).find((time) => time.start === start) ?? null;
+/**
+ * The bookable time of a slot that starts at `start`, or null. With a day, as
+ * the time is on that date: a changed date has its own (point 122.2).
+ */
+async function timeOf(slot: any, start: string, day?: string): Promise<SlotTime | null> {
+  let date = slot;
+  if (day) {
+    const exceptions = (await slotDateExceptions([slot.id], day, day)).get(slot.id) ?? [];
+    date = applySlotDate(slot, slotDateException({}, day, exceptions));
+  }
+  return slotTimes(date).find((time) => time.start === start) ?? null;
+}
+
+type Executor = Pick<typeof db, "select" | "update">;
+
+/**
+ * Keeps a slot time's hidden event in step with its date (point 122.2): the
+ * time, the price and the spots future buyers see, and the title, line and
+ * photo. Bookings already made keep what they paid (their own rows). With a
+ * minimum not reached yet, the deadline moves with the time. `slot` is the
+ * slot as it is on that date (slotOnDate).
+ */
+export async function syncSlotEvent(
+  executor: Executor,
+  experienceId: string,
+  slot: any,
+  venue: Pick<VenueForEvent, "name" | "coverImageUrl"> & Partial<VenueForEvent>,
+  day: string,
+  time: SlotTime,
+): Promise<void> {
+  const [event] = await executor
+    .select({
+      ticketSkus: experiences.ticketSkus,
+      requireMinimumParticipants: experiences.requireMinimumParticipants,
+      mvgStatus: experiences.mvgStatus,
+    })
+    .from(experiences)
+    .where(eq(experiences.id, experienceId))
+    .limit(1);
+  if (!event) return;
+  const values = slotEventValues(slot, { id: "", createdBy: null, ...venue } as VenueForEvent, day, time, { requireMinimum: false, slug: "" });
+  const [ticket] = values.ticketSkus as any[];
+  const skus = Array.isArray(event.ticketSkus) && event.ticketSkus.length ? (event.ticketSkus as any[]) : [ticket];
+  const ticketSkus = skus.map((sku: any) => (sku?.id === SLOT_TICKET_ID || skus.length === 1
+    ? { ...sku, ...ticket, soldCount: sku?.soldCount ?? 0 }
+    : sku));
+  const deadline = event.requireMinimumParticipants && event.mvgStatus === "pending" ? slotMinimumDeadline(slot, day, time.start) : undefined;
+  await executor
+    .update(experiences)
+    .set({
+      title: values.title,
+      description: values.description,
+      shortDescription: values.shortDescription,
+      coverImageUrl: values.coverImageUrl,
+      startTime: values.startTime,
+      endTime: values.endTime,
+      price: values.price,
+      pricePerPerson: values.pricePerPerson,
+      maxParticipants: values.maxParticipants,
+      ticketSkus: ticketSkus as any,
+      ...(deadline ? { mvgDeadline: deadline } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(experiences.id, experienceId));
 }
 
 /**
  * The hidden event of a slot time: the one made by an earlier booking, else a
  * new one. Made under a lock on the slot, so two first bookings at once make
- * one event.
+ * one event. `slot` is the slot as it is on that date: an event made before
+ * the date or the series changed is brought in step first.
  */
 export async function ensureSlotEvent(slot: any, venue: VenueForEvent, day: string, time: SlotTime): Promise<string> {
   return db.transaction(async (tx) => {
@@ -172,7 +237,10 @@ export async function ensureSlotEvent(slot: any, venue: VenueForEvent, day: stri
       .from(venueSlotEvents)
       .where(and(eq(venueSlotEvents.slotId, slot.id), eq(venueSlotEvents.day, day), eq(venueSlotEvents.startTime, time.start)))
       .limit(1);
-    if (existing) return existing.experienceId;
+    if (existing) {
+      await syncSlotEvent(tx, existing.experienceId, slot, venue, day, time);
+      return existing.experienceId;
+    }
 
     // Per day: a time whose day already went ahead is paid at once.
     let requireMinimum = !!slotMinimum(slot);
@@ -225,7 +293,7 @@ export type SlotBookingOutcome = { groupMet: boolean; justMet: boolean; count: n
  */
 async function afterBooking(found: SlotOfEvent, booking: any, experience: any): Promise<SlotBookingOutcome> {
   const { slot, link } = found;
-  const time = timeOf(slot, link.startTime);
+  const time = await timeOf(slot, link.startTime, String(link.day).slice(0, 10));
   const held = ["pending", "deposit_authorized"].includes(String(booking.status));
   await db
     .insert(venueSlotBookings)
@@ -285,12 +353,27 @@ function bookingMessage(found: SlotOfEvent, outcome: SlotBookingOutcome | null, 
   return `Reserved for ${when}. ${outcome.count} of ${outcome.minimum} people are in. ${heldForGroup ? slotHoldLine(outcome.minimum, outcome.deadline) : ""}`.trim();
 }
 
+/**
+ * Why a slot time's event can't be paid for now, or null (points 122.2,
+ * 122.3): the slot was taken down, its date was cancelled or changed so the
+ * time is gone, or bookings closed (the cut-off). Asked before any money
+ * moves (create-payment-intent); null for any other event.
+ */
+async function closedMessage(found: SlotOfEvent | null): Promise<string | null> {
+  if (!found) return null;
+  const row = await liveSlot(found.slot.id);
+  if (!row) return "This slot is no longer open";
+  const { refusal } = await slotDateCheck(row.slot, String(found.link.day).slice(0, 10), found.link.startTime);
+  return refusal;
+}
+
 /** The slot side of the event checkout, used by server/routes.ts. */
 export const slotEvents = {
   forExperience: slotEventForExperience,
   holdsCard,
   afterBooking,
   bookingMessage,
+  closedMessage,
 };
 
 // ── Book a paid time ────────────────────────────────────────────────────────
@@ -327,6 +410,9 @@ export function registerSlotCheckoutRoutes(app: Express) {
         return res.status(409).json({ message: "The venue agrees the price for this slot in a chat. Send a request instead." });
       }
       const now = cityNow();
+      // A cancelled date, a time past the booking cut-off (points 122.2, 122.3).
+      const check = await slotDateCheck(row.slot, input.day, input.startTime, now);
+      if (check.refusal || !check.date) return res.status(409).json({ message: check.refusal || "That time can't be booked. Pick another one." });
       const available = await slotTimesFor(row.slot, input.day, 1, now);
       const time = available.find((entry) => entry.day === input.day)?.times.find((entry) => entry.start === input.startTime);
       if (!time) return res.status(409).json({ message: "That time can't be booked. Pick another one." });
@@ -334,7 +420,7 @@ export function registerSlotCheckoutRoutes(app: Express) {
         return res.status(409).json({ message: "Too few people booked this time by the deadline, so it is off. Pick another time." });
       }
       if (time.opensAt) return res.status(409).json({ message: `${slotOpensLine(time.opensAt)}.` });
-      if (time.left <= 0) return res.status(409).json({ message: "This time is full. Pick another one." });
+      if (time.left <= 0) return res.status(409).json({ message: "This time is sold out. Pick another one." });
       if (input.people > time.left) {
         return res.status(409).json({ message: `Only ${time.left} ${time.left === 1 ? "spot" : "spots"} left at this time` });
       }
@@ -357,7 +443,8 @@ export function registerSlotCheckoutRoutes(app: Express) {
       const known = new Set(((row.slot.addons ?? []) as SlotAddon[]).map((addon) => addon.id));
       const addonIds = slotAddonsFrom(input.addonIds.filter((id) => known.has(id)), [], (row.slot.addons ?? []) as SlotAddon[])
         .map((addon) => addon.id);
-      const experienceId = await ensureSlotEvent(row.slot, venue, input.day, { start: time.start, end: time.end });
+      // The slot as it is on that date: a changed date's own price, spots and time.
+      const experienceId = await ensureSlotEvent(check.date, venue, input.day, { start: time.start, end: time.end });
       res.json({
         experienceId,
         ticketSkuId: SLOT_TICKET_ID,

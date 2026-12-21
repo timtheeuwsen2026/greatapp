@@ -1,5 +1,16 @@
 import { eq } from "drizzle-orm";
 import { venueOpenSlots, venues } from "@shared/schema";
+import { DEFAULT_TIME_ZONE } from "@shared/eventTime";
+import {
+  formatSlotDay,
+  slotCutoffHours,
+  slotCutoffLine,
+  slotDatesBetween,
+  slotStartsAt,
+  slotTimes,
+  type SlotDateException,
+  type SlotSeries,
+} from "@shared/venueOpenSlots";
 import { db } from "./db";
 
 /**
@@ -46,4 +57,53 @@ export async function refuseSlotOnUnapprovedVenue(req: any, res: any): Promise<b
   if (!refusal) return false;
   res.status(409).json({ message: refusal });
   return true;
+}
+
+// ── Booking a time (points 122.2 and 122.3) ─────────────────────────────────
+
+type CityNow = { day: string; clock: string; at?: Date };
+
+/**
+ * Whether a time can still be booked: it has not started, and it starts more
+ * than the slot's booking cut-off from now ("no bookings in the last 2 hours").
+ * `now` is Barcelona's day and clock (cityNow), where the slots are.
+ */
+export function slotTimeStillOpen(
+  slot: { bookingCutoffHours?: number | null },
+  day: string,
+  start: string,
+  now: CityNow,
+  timeZone: string = DEFAULT_TIME_ZONE,
+): boolean {
+  if (day < now.day || (day === now.day && start <= now.clock)) return false;
+  const cutoff = slotCutoffHours(slot);
+  if (!cutoff) return true;
+  const at = now.at ?? new Date();
+  return slotStartsAt(day, start, timeZone).getTime() - cutoff * 60 * 60 * 1000 > at.getTime();
+}
+
+/**
+ * Why one time of a slot can't be booked now, in the participant's words, or
+ * null when it can. Checked wherever a time is booked or paid: free booking,
+ * the start of a paid checkout, and the payment itself.
+ *
+ * The date comes from the one date helper (slotDatesBetween): a day outside
+ * the slot's weeks or its rolling window has no date, a cancelled date can't
+ * be booked, a changed date has its own times.
+ */
+export function slotTimeRefusal(
+  slot: SlotSeries & { startTime: string; endTime: string; slotMinutes?: number | null; bookingCutoffHours?: number | null },
+  day: string,
+  start: string,
+  options: { exceptions?: SlotDateException[] | null; now: CityNow },
+): string | null {
+  const [date] = slotDatesBetween(slot, day, day, { today: options.now.day, exceptions: options.exceptions, includeCancelled: true });
+  if (!date || day < options.now.day) return "That day can't be booked. Pick another one.";
+  if (date.status === "cancelled") return `The venue cancelled ${formatSlotDay(day)}. Pick another date.`;
+  if (!slotTimes(date.slot).some((time) => time.start === start)) return "That time can't be booked. Pick another one.";
+  if (day === options.now.day && start <= options.now.clock) return "That time has started. Pick another one.";
+  if (!slotTimeStillOpen(date.slot, day, start, options.now)) {
+    return `${slotCutoffLine(date.slot) ?? "Bookings for this time are closed"}. Pick another time.`;
+  }
+  return null;
 }

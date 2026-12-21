@@ -95,12 +95,13 @@ describe("the hidden event of a slot time", () => {
 const TICKET = { id: "slot", ticketName: "13:00 to 14:00", pricingMode: "fixed", pricePerPerson: 10, depositPerPerson: 0, ticketCapacity: 10 };
 const found = { link: { slotId: "slot-1", day: "2026-12-14", startTime: "13:00", experienceId: "exp-1" }, slot: SLOT };
 
-function slotEventsFor(hold: boolean, outcome: any = { groupMet: false, justMet: false, count: 1, minimum: 4, deadline: null }) {
+function slotEventsFor(hold: boolean, outcome: any = { groupMet: false, justMet: false, count: 1, minimum: 4, deadline: null }, closed: string | null = null) {
   return {
     forExperience: vi.fn(async () => found),
     holdsCard: vi.fn(() => hold),
     afterBooking: vi.fn(async () => outcome),
     bookingMessage: vi.fn(() => "Reserved for Mon 14 Dec, 13:00. 1 of 4 people are in."),
+    closedMessage: vi.fn(async () => closed),
   };
 }
 
@@ -142,6 +143,20 @@ describe("create-payment-intent for a slot time", () => {
     await route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 1 } }, response);
     expect(response.body.cardHold).toBe(false);
     expect(create.mock.calls[0][0].capture_method).toBeUndefined();
+  });
+
+  // Points 122.2 and 122.3: a cancelled date or a time past the booking
+  // cut-off is refused before any money moves.
+  it("takes no payment once the time is closed", async () => {
+    const closed = "Bookings close 2 hours before the start. Pick another time.";
+    const slotEvents = slotEventsFor(false, undefined, closed);
+    const { route, create } = intentRoute(experience({ requireMinimumParticipants: false }), slotEvents);
+    const response = routeResponse();
+    await route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 1 } }, response);
+    expect(response.statusCode).toBe(409);
+    expect(response.body.message).toBe(closed);
+    expect(slotEvents.closedMessage).toHaveBeenCalledWith(found);
+    expect(create).not.toHaveBeenCalled();
   });
 });
 

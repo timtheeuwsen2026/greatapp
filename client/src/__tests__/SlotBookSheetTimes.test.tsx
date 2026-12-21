@@ -88,10 +88,10 @@ describe('Book a time on a slot', () => {
     invalidateQueries.mockReset();
   });
 
-  it('shows the times of the day with spots left, and Full ones disabled', async () => {
+  it('shows the times of the day with spots left, and sold out ones disabled (point 122.3)', async () => {
     renderSheet();
     const full = await screen.findByTestId('slot-time-18:00');
-    expect(full.textContent).toContain('Full');
+    expect(full.textContent).toContain('Sold out');
     expect((full as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('slot-time-17:00').textContent).toContain('3 left');
     expect(screen.getByTestId('slot-time-19:00').textContent).toContain('1 left');

@@ -9,7 +9,7 @@ import { sumBookingTicketQuantity } from '@shared/ticketDeduction';
 import { depositAfterDiscount } from '@shared/discountLinks';
 
 /** Not a venue's open slot time: the checkout runs as for any event. */
-const notASlot = { forExperience: async () => null, holdsCard: () => false, afterBooking: async () => null, bookingMessage: () => null };
+const notASlot = { forExperience: async () => null, holdsCard: () => false, afterBooking: async () => null, bookingMessage: () => null, closedMessage: async () => null };
 
 function harness() {
   const experience = { id: 'run', currency: 'eur', ticketPlatformFeePct: '5', addonPlatformFeePct: '0',

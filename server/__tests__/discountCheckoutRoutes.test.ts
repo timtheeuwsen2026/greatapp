@@ -13,7 +13,7 @@ import {
 } from '@shared/discountLinks';
 
 /** Not a venue's open slot time: the checkout runs as for any event. */
-const notASlot = { forExperience: async () => null, holdsCard: () => false, afterBooking: async () => null, bookingMessage: () => null };
+const notASlot = { forExperience: async () => null, holdsCard: () => false, afterBooking: async () => null, bookingMessage: () => null, closedMessage: async () => null };
 
 /**
  * A €35 ticket, a link that says "100% off", and €35 charged.

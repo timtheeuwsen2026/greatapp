@@ -8,6 +8,7 @@ import {
   platformSlotFeeSettings,
   resolveSlotFeeSettings,
   slotFeeFor,
+  slotGrossCents,
   venueSlotFeeInputSchema,
   type SlotFee,
   type SlotFeeBand,
@@ -133,7 +134,7 @@ export async function slotFeeForBooking(
   settingsOf: (venueId: string) => Promise<SlotFeeSettings> = venueSlotFees,
 ): Promise<{ platformFeeAmount: string; platformFeeRule: string }> {
   const stamped = slotFeeFromMetadata(input.metadata);
-  const grossCents = Math.max(0, Math.round(Number(input.pricePerSpot) * 100)) * Math.max(0, Math.floor(Number(input.spots) || 0));
+  const grossCents = slotGrossCents(input.pricePerSpot, input.spots);
   if (stamped) {
     const feeCents = Math.min(Math.round(stamped.fee * 100), grossCents);
     return { platformFeeAmount: (feeCents / 100).toFixed(2), platformFeeRule: stamped.rule };

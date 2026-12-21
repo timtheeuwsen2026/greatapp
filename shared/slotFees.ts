@@ -134,13 +134,23 @@ export interface SlotFee {
 }
 
 /**
+ * What a booking of `spots` people at `pricePerSpot` each costs, in cents,
+ * rounded once as the checkout charges it. Pay what you want shared by
+ * several people can be 0.333… each: €1.00 for three is 100 cents, not 3 × 33.
+ */
+export function slotGrossCents(pricePerSpot: number, spots: number): number {
+  const n = Math.max(0, Math.floor(Number(spots) || 0));
+  return Math.max(0, Math.round((Number(pricePerSpot) || 0) * n * 100));
+}
+
+/**
  * The fee on one booking of `spots` people at `pricePerSpot` each (the great
  * price, or for pay what you want the amount paid per person).
  */
 export function slotFeeFor(pricePerSpot: number, spots: number, settings: SlotFeeSettings): SlotFee {
   const n = Math.max(0, Math.floor(Number(spots) || 0));
   const priceC = Math.max(0, cents(Number(pricePerSpot) || 0));
-  const grossC = priceC * n;
+  const grossC = slotGrossCents(pricePerSpot, n);
   if (grossC === 0) return { gross: 0, fee: 0, venueAmount: 0, rule: "free" };
 
   let feeC: number;

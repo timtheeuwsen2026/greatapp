@@ -179,6 +179,13 @@ describe("the venue is paid the great price minus Great's fee (122.8)", () => {
     expect(result).toEqual({ transfers: [], feeCents: 100, grossCents: 100 });
   });
 
+  it("pay what you want, three people pay €1.00 together with €2 per booking: fee €1.00, the venue €0", async () => {
+    const together = await slotBooking(1 / 3, {}, { ...DEFAULT_SLOT_FEE_SETTINGS, unit: "booking" }, 3);
+    expect(together).toMatchObject({ amount: "1.00", platformFeeAmount: "1.00" });
+    const result = await payout(SLOT_EVENT, [together]).run();
+    expect(result).toEqual({ transfers: [], feeCents: 100, grossCents: 100 });
+  });
+
   it("takes no fee from the venue's add-ons: €20 spot plus a €3 coffee pays the venue €3 and €16", async () => {
     const withCoffee = await slotBooking(20, {
       amount: "23.00", totalPrice: "23.00", addonTotal: "3.00",
@@ -346,6 +353,16 @@ describe("the checkout of a slot writes Great's fee (122.1)", () => {
     const { route, create } = intentRoute(checkoutEvent(), found, VENUE_AT_20_PERCENT);
     await route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "slot-event", ticketSkuId: "slot", ticketQuantity: 2 } }, routeResponse());
     expect(create.mock.calls[0][0]).toMatchObject({ amount: 4000, metadata: { slotFeeAmount: "8.00", slotFeeRule: "percent 20%" } });
+  });
+
+  it("pay what you want, €1.00 for three people with €2 per booking: the fee is the €1.00 paid, not 3 × 33 cents", async () => {
+    const perBooking = { ...DEFAULT_SLOT_FEE_SETTINGS, unit: "booking" as const };
+    expect(await feeOf(1 / 3, 3, perBooking)).toMatchObject({ platformFeeAmount: "1.00" });
+    // The fee stamped on the payment is capped at the booking's real total too.
+    const stamped = await slotFees.slotFeeForBooking({
+      venueId: "reboot", pricePerSpot: 0.3333, spots: 3, metadata: { slotFeeAmount: "2.00", slotFeeRule: "bands 2.00/booking" },
+    }, async () => perBooking);
+    expect(stamped.platformFeeAmount).toBe("1.00");
   });
 
   it("pay what you want: €1 a spot gives a fee of €1, never more than was paid", async () => {

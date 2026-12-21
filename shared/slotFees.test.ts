@@ -57,6 +57,13 @@ describe("never more than paid", () => {
   it("pay what you want €1: the €2 band fee is capped at €1", () => {
     expect(slotFeeFor(1, 1, bands)).toMatchObject({ fee: 1, venueAmount: 0 });
   });
+  it("pay what you want, three people pay €1.00 together, €2 per booking: the fee is the whole €1.00", () => {
+    expect(slotFeeFor(1 / 3, 3, { ...bands, unit: "booking" })).toMatchObject({ gross: 1, fee: 1, venueAmount: 0 });
+    expect(slotFeeFor(0.3333, 3, { ...bands, unit: "booking" })).toMatchObject({ gross: 1, fee: 1, venueAmount: 0 });
+  });
+  it("a percentage of €1.00 shared by three is of the €1.00", () => {
+    expect(slotFeeFor(1 / 3, 3, { ...bands, type: "percent", percent: 50 })).toMatchObject({ gross: 1, fee: 0.5, venueAmount: 0.5 });
+  });
   it("fixed fee higher than the price is capped", () => {
     expect(slotFeeFor(3, 2, { ...bands, type: "fixed", fixed: 5 })).toMatchObject({ gross: 6, fee: 6, venueAmount: 0 });
   });

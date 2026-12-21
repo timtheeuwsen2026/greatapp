@@ -278,8 +278,13 @@ export async function slotTimesFor(slot: any, from: string, days: number, now: {
  * with the reason a time can't be booked, if it can't.
  */
 export async function slotDateCheck(slot: any, day: string, start: string, now: { day: string; clock: string; at?: Date } = cityNow()) {
-  const exceptions: SlotDateException[] = (await slotDateExceptions([slot.id], day, day)).get(slot.id) ?? [];
-  const refusal = slotTimeRefusal(slot, day, start, { exceptions, now });
+  const [exceptionsBySlot, blocked] = await Promise.all([
+    slotDateExceptions([slot.id], day, day),
+    DAY.test(day) ? blockedDays(slot.venueId, day, day) : Promise.resolve(new Set<string>()),
+  ]);
+  const exceptions: SlotDateException[] = exceptionsBySlot.get(slot.id) ?? [];
+  // A day the venue closed can't be booked or paid for, like a cancelled date.
+  const refusal = slotTimeRefusal(slot, day, start, { exceptions, now, blockedDays: blocked });
   const [date] = slotDatesBetween(slot, day, day, { today: now.day, exceptions });
   return { refusal, date: date?.slot ?? null };
 }

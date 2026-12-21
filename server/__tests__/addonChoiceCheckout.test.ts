@@ -7,6 +7,7 @@ import { getTicketAddon } from '@shared/ticketAddons';
 import { eventFeeRates, feeSnapshotFromMetadata } from '@shared/platformFees';
 import { sumBookingTicketQuantity } from '@shared/ticketDeduction';
 import { depositAfterDiscount } from '@shared/discountLinks';
+import { slotRouteDeps } from "../../tests/slotRouteDeps";
 
 /** Not a venue's open slot time: the checkout runs as for any event. */
 const notASlot = { forExperience: async () => null, holdsCard: () => false, afterBooking: async () => null, bookingMessage: () => null, closedMessage: async () => null };
@@ -16,7 +17,7 @@ function harness() {
     ticketSkus: [{ id: 'rsvp', pricingMode: 'free_rsvp', pricePerPerson: 0, addonEnabled: true,
       addons: [{ id: 'latte', addonName: 'Latte', addonVenuePrice: 7.45 }, { id: 'matcha', addonName: 'Matcha', addonVenuePrice: 7.75 }] }] };
   const create = vi.fn(async (_data: any) => ({ id: 'pi_quote', client_secret: 'pi_quote_secret' }));
-  const route = routeFunction('/api/create-payment-intent', { slotEvents: notASlot, bookingClosedMessage, getOrCreateStripeCustomer: vi.fn(async () => 'cus_buyer'), ...choices, getTicketAddon, eventFeeRates, depositAfterDiscount,
+  const route = routeFunction('/api/create-payment-intent', { ...slotRouteDeps, slotEvents: notASlot, bookingClosedMessage, getOrCreateStripeCustomer: vi.fn(async () => 'cus_buyer'), ...choices, getTicketAddon, eventFeeRates, depositAfterDiscount,
     stripe: { paymentIntents: { create } }, storage: { getExperience: async () => experience, getAcceptedVenueContractForExperience: async () => null },
     parseRequestedTicketQuantity: (v: unknown) => Number(v) || 1,
     hasExperiencePassed: () => false, getAvailableTicketQuantity: async () => 80,
@@ -60,7 +61,7 @@ it('finalizes the paid quote and frozen fees after prices and admin rates change
   const storage = { getBookingByPaymentIntent: async () => null, getExperience: async () => experience,
     getUser: async () => null, createBooking: vi.fn(async (data: any) => ({ id: 'booking', ...data })),
     getBookingsByExperience: async () => [], createExperienceMessage: async () => {} };
-  const finalize = routeFunction('createBookingForUser', { slotEvents: notASlot, bookingClosedMessage, countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise, remindPayoutAccountSetup: vi.fn(async () => 0), ...choices, eventFeeRates, feeSnapshotFromMetadata, depositAfterDiscount, storage,
+  const finalize = routeFunction('createBookingForUser', { ...slotRouteDeps, slotEvents: notASlot, bookingClosedMessage, countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise, remindPayoutAccountSetup: vi.fn(async () => 0), ...choices, eventFeeRates, feeSnapshotFromMetadata, depositAfterDiscount, storage,
     ensureBookingAccount: async (id: string) => id, parseRequestedTicketQuantity: () => 1,
     getAvailableTicketQuantity: async () => 80, getSoldAddonQuantity: async () => 0,
     resolveCheckoutDiscount: async () => ({ perTicket: 0, linkId: null, reason: null }),

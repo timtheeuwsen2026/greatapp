@@ -7,6 +7,7 @@ import * as choices from '@shared/addonChoices';
 import { eventFeeRates, feeSnapshotFromMetadata } from '@shared/platformFees';
 import { sumBookingTicketQuantity } from '@shared/ticketDeduction';
 import { depositAfterDiscount } from '@shared/discountLinks';
+import { slotRouteDeps } from "../../tests/slotRouteDeps";
 
 /**
  * Tim, 18 Dec: "When I book a class it gives me the same issues again, that it
@@ -43,7 +44,7 @@ function bookFree(testAccount: boolean) {
     getPromoterExperienceByShareToken: async () => null, getEventPartnerTracking: async () => null,
     getUserBookings: async () => [], getConfirmedBookings: async () => [],
   };
-  const book = routeFunction('createBookingForUser', {
+  const book = routeFunction('createBookingForUser', { ...slotRouteDeps,
     slotEvents: notASlot, bookingClosedMessage, countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise,
     remindPayoutAccountSetup: vi.fn(async () => 0),
     ...choices, eventFeeRates, feeSnapshotFromMetadata, depositAfterDiscount, storage, stripe,

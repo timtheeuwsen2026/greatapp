@@ -9,7 +9,14 @@ import { depositAfterDiscount } from "@shared/discountLinks";
 import { isMvgDeadlineDue } from "../mvgDeadlineRules";
 import { slotMinimum } from "@shared/venueOpenSlots";
 import { routeFunction, routeResponse } from "../../tests/routeHarness";
-import { slotBookingPolicy, slotCheckoutMetadata, slotCheckoutRefusal } from "@shared/slotRefundPolicy";
+import {
+  SLOT_DATE_CANCELLED_MESSAGE,
+  SLOT_TIME_GONE_MESSAGE,
+  slotBookingPolicy,
+  slotCheckoutMetadata,
+  slotCheckoutRefusal,
+} from "@shared/slotRefundPolicy";
+import { isSlotEventSlug } from "@shared/venueOpenSlots";
 
 /**
  * Paid open slot times are real bookings (Tim, 11 Dec): a hidden event per
@@ -122,6 +129,7 @@ function intentRoute(event: any, slotEvents: any) {
   const create = vi.fn(async (_data: any) => ({ id: "pi_1", client_secret: "pi_1_secret" }));
   const route = routeFunction("/api/create-payment-intent", {
     slotEvents, ...slotFeeDeps, bookingClosedMessage, getOrCreateStripeCustomer: vi.fn(async () => "cus_buyer"),
+    isSlotEventSlug, SLOT_TIME_GONE_MESSAGE, SLOT_DATE_CANCELLED_MESSAGE,
     ...choices, getTicketAddon, eventFeeRates, depositAfterDiscount,
     stripe: { paymentIntents: { create } },
     storage: { getExperience: async () => event, getAcceptedVenueContractForExperience: async () => null },
@@ -166,7 +174,7 @@ describe("create-payment-intent for a slot time", () => {
   });
 });
 
-function bookingFunction(event: any, slotEvents: any, intentStatus = "requires_capture") {
+function bookingFunction(event: any, slotEvents: any, intentStatus = "requires_capture", cancelEventAndRefund = vi.fn(async () => ({ ok: true, refunded: 1, freeCancelled: 0, failed: [] }))) {
   const createBooking = vi.fn(async (data: any) => ({ id: "booking-1", userId: "buyer", ...data }));
   const intent = {
     id: "pi_1", status: intentStatus, amount: 1000, currency: "eur",
@@ -196,8 +204,9 @@ function bookingFunction(event: any, slotEvents: any, intentStatus = "requires_c
     randomBytes: () => ({ toString: () => "qr-token" }), sumBookingTicketQuantity,
     sendBookingNotificationsAfterPayment: vi.fn(async () => {}), hasExperiencePassed: () => false,
     broadcastMVGUpdate: () => {}, recordAttendanceUnlocks: async () => {},
+    isSlotEventSlug, SLOT_TIME_GONE_MESSAGE, SLOT_DATE_CANCELLED_MESSAGE, cancelEventAndRefund,
   });
-  return { finalize, createBooking, stripe, completeMVGSuccess };
+  return { finalize, createBooking, stripe, completeMVGSuccess, cancelEventAndRefund };
 }
 
 const PAID = { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 1, paymentType: "full", amount: 10, stripePaymentIntentId: "pi_1" };
@@ -231,6 +240,56 @@ describe("a booking of a slot time", () => {
     const { finalize } = bookingFunction(experience(), slotEvents);
     const result = await finalize("buyer", PAID);
     expect(result.body.mvgResult).toMatchObject({ action: "mvg_confirmed", currentBookings: 4, mvgMin: 4 });
+  });
+});
+
+// ── A time that closed while the checkout was open (122.2, 122.3, 122.4) ──
+
+describe("a slot time that closed or was let go while someone was paying", () => {
+  const unlinked = () => ({ ...slotEventsFor(false), forExperience: vi.fn(async () => null) });
+
+  it("sets up no payment for a time the venue let go", async () => {
+    const { route, create } = intentRoute(experience({ slug: "slot-2026-12-14-1300-abcd", requireMinimumParticipants: false }), unlinked());
+    const response = routeResponse();
+    await route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 1, acceptSlotPolicy: true } }, response);
+    expect(response.statusCode).toBe(409);
+    expect(response.body.message).toBe("The venue no longer offers this time. Pick another one.");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("makes no booking without a payment once the time is closed (a day closed, the slot taken down, the cut-off)", async () => {
+    // Pay what you want at €0, or a booking sent straight to /api/bookings.
+    const closed = "The venue is closed on Mon 14 Dec. Pick another date.";
+    const slotEvents = slotEventsFor(false, undefined, closed);
+    const { finalize, createBooking } = bookingFunction(experience({ slug: "slot-2026-12-14-1300-abcd", requireMinimumParticipants: false }), slotEvents);
+    const result = await finalize("buyer", { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 1, paymentType: "full", amount: 0, acceptSlotPolicy: true });
+    expect(result).toMatchObject({ status: 409, body: { message: closed } });
+    expect(slotEvents.closedMessage).toHaveBeenCalledWith(found);
+    expect(createBooking).not.toHaveBeenCalled();
+  });
+
+  it("makes no booking without a payment on a date the venue cancelled", async () => {
+    const { finalize, createBooking } = bookingFunction(experience({ slug: "slot-2026-12-14-1300-abcd", status: "cancelled" }), slotEventsFor(false));
+    const result = await finalize("buyer", { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 1, paymentType: "full", amount: 0, acceptSlotPolicy: true });
+    expect(result).toMatchObject({ status: 409, body: { message: SLOT_DATE_CANCELLED_MESSAGE } });
+    expect(createBooking).not.toHaveBeenCalled();
+  });
+
+  it("refunds at once a payment that finished on a time the venue let go", async () => {
+    const event = experience({ slug: "slot-2026-12-14-1300-abcd", status: "cancelled", requireMinimumParticipants: false, cancellationReason: "The venue took this slot down" });
+    const { finalize, createBooking, cancelEventAndRefund } = bookingFunction(event, unlinked(), "succeeded");
+    const result = await finalize("buyer", PAID);
+    // The money is in, so the booking is made, then refunded with its event.
+    expect(createBooking).toHaveBeenCalled();
+    expect(cancelEventAndRefund).toHaveBeenCalledWith("exp-1", "The venue took this slot down");
+    expect(result.body.message).toBe("The venue no longer offers this time. Your booking is cancelled and refunded in full.");
+  });
+
+  it("leaves an ordinary event's booking alone", async () => {
+    const { finalize, cancelEventAndRefund } = bookingFunction(experience({ slug: "sunset-yoga", requireMinimumParticipants: false }), unlinked(), "succeeded");
+    const result = await finalize("buyer", PAID);
+    expect(result.status).toBe(200);
+    expect(cancelEventAndRefund).not.toHaveBeenCalled();
   });
 });
 

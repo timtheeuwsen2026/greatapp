@@ -88,6 +88,13 @@ vi.mock("../db", () => {
         return result(() => [{ ...row }]);
       },
     }),
+    delete: (table: any) => ({
+      where: (pred: any) => {
+        const kept = rowsOf(table).filter((row) => !test(pred, row));
+        memory.tables.set(table, kept);
+        return result(() => []);
+      },
+    }),
     transaction: async (run: any) => run(db),
   };
   return { db };
@@ -300,6 +307,47 @@ describe("taking a slot down with people booked", () => {
     memory.tables.set(schema.venueSlotBookings, []);
     expect(await withdrawSlotGuard("slot-1", "venue-owner", false)).toBeNull();
     expect(rows(schema.venueOpenSlotDates)).toEqual([]);
+  });
+});
+
+describe("hidden events of times nobody is booked on, when the slot is taken down or the day closed", () => {
+  // A checkout was opened for the 7th and not paid (yet): its hidden event exists, nobody holds a spot.
+  function openCheckout() {
+    rows(schema.venueSlotEvents).push({ id: "link-07", slotId: "slot-1", day: "2027-01-07", startTime: "18:00", experienceId: "exp-07" });
+    memory.tables.set(schema.experiences, [
+      { id: "exp-07", status: "approved", cancelledAt: null, archivedAt: null },
+      { id: "exp-24", status: "approved", cancelledAt: null, archivedAt: null },
+    ]);
+  }
+  const event = (id: string) => rows(schema.experiences).find((row) => row.id === id);
+
+  it("lets them go and cancels them, so a payment that still finishes is refunded", async () => {
+    openCheckout();
+    expect(await withdrawSlotGuard("slot-1", "venue-owner", true)).toBeNull();
+    expect(rows(schema.venueSlotEvents).find((row) => row.id === "link-07")).toBeUndefined();
+    expect(event("exp-07")).toMatchObject({ status: "cancelled", cancellationReason: "The venue took this slot down", archivedAt: expect.any(Date) });
+    // The dates with people were cancelled with their refunds, and keep their link for the guest list.
+    expect(rows(schema.venueSlotEvents).find((row) => row.id === "link-24")).toBeTruthy();
+  });
+
+  it("does so too when nobody at all is booked", async () => {
+    memory.tables.set(schema.bookings, []);
+    memory.tables.set(schema.venueSlotBookings, []);
+    openCheckout();
+    expect(await withdrawSlotGuard("slot-1", "venue-owner", false)).toBeNull();
+    expect(event("exp-07")?.status).toBe("cancelled");
+    expect(refunds.calls).toEqual([]);
+  });
+
+  it("only on the days closed, and not before the venue confirms who is cancelled", async () => {
+    openCheckout();
+    const unconfirmed = await blockDaysGuard("reboot", new Date("2026-12-24T00:00:00Z"), new Date("2027-01-07T00:00:00Z"), "venue-owner", false);
+    expect(unconfirmed?.status).toBe(409);
+    expect(event("exp-07")?.status).toBe("approved");
+    // Closing only the 7th: its empty time goes, the 24th is not touched.
+    expect(await blockDaysGuard("reboot", new Date("2027-01-07T00:00:00Z"), new Date("2027-01-07T00:00:00Z"), "venue-owner", false)).toBeNull();
+    expect(event("exp-07")).toMatchObject({ status: "cancelled", cancellationReason: "The venue closed this day" });
+    expect(event("exp-24")?.status).toBe("approved");
   });
 });
 

@@ -15,6 +15,7 @@ import {
 } from "@shared/slotRefundPolicy";
 import { routeFunction, routeResponse } from "../../tests/routeHarness";
 import { DEFAULT_SLOT_FEE_SETTINGS } from "@shared/slotFees";
+import { slotRouteDeps } from "../../tests/slotRouteDeps";
 
 vi.mock("../db", () => ({ db: {} }));
 const slotFees = await import("../slotFeeSettings");
@@ -70,7 +71,7 @@ function event(overrides: Record<string, unknown> = {}) {
 
 function intentRoute(slotEvents: any) {
   const create = vi.fn(async (_data: any) => ({ id: "pi_1", client_secret: "pi_1_secret" }));
-  const route = routeFunction("/api/create-payment-intent", {
+  const route = routeFunction("/api/create-payment-intent", { ...slotRouteDeps,
     slotEvents, ...feeDeps, bookingClosedMessage, getOrCreateStripeCustomer: vi.fn(async () => "cus_buyer"),
     ...choices, getTicketAddon, eventFeeRates, depositAfterDiscount,
     stripe: { paymentIntents: { create } },
@@ -118,7 +119,7 @@ function bookingFunction(slotEvents: any, metadata: Record<string, string>) {
     createExperienceMessage: async () => {}, getExperiencePartner: async () => null,
     getPromoterExperienceByShareToken: async () => null, getEventPartnerTracking: async () => null,
   };
-  const finalize = routeFunction("createBookingForUser", {
+  const finalize = routeFunction("createBookingForUser", { ...slotRouteDeps,
     slotEvents, ...feeDeps, bookingClosedMessage, countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise,
     remindPayoutAccountSetup: vi.fn(async () => 0), completeMVGSuccess: vi.fn(),
     ...choices, eventFeeRates, feeSnapshotFromMetadata, depositAfterDiscount, storage, stripe,

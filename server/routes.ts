@@ -223,6 +223,7 @@ import { adminDraftItems } from "./adminDrafts";
 import { summariseVenueSales } from "@shared/venueSales";
 import { slotBookingMoney, slotMoneyTotals, slotOrdersWithMoney } from "@shared/slotPayout";
 import { isSlotEventSlug } from "@shared/venueOpenSlots";
+import { SLOT_DATE_CANCELLED_MESSAGE, SLOT_TIME_GONE_MESSAGE } from "@shared/slotRefundPolicy";
 import { listPaymentDifferences, runPaymentCheck } from "./paymentCheck";
 import { countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise } from "@shared/groupCount";
 import { describeInviteHold, invitedSlotHold, invitesSomeoneSpecific, openPartnerTypes } from "@shared/invitedSlotHold";
@@ -6054,6 +6055,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const slotEvent = await slotEvents.forExperience(experienceId);
       const holdForGroup = slotEvents.holdsCard(slotEvent, experience);
       let cardHeldForGroup = false;
+      // Nothing paid yet (pay what you want at €0, or a booking sent without a
+      // payment): the same checks as before a payment is set up. The slot was
+      // taken down, its date cancelled or closed, or bookings closed (122.2,
+      // 122.3). With a payment the money is in, and a time that closed
+      // meanwhile is refunded after the booking is made.
+      if (!stripePaymentIntentId && isSlotEventSlug(experience.slug)) {
+        const closed = !slotEvent
+          ? `${SLOT_TIME_GONE_MESSAGE} Pick another one.`
+          : experience.status === "cancelled"
+            ? SLOT_DATE_CANCELLED_MESSAGE
+            : await slotEvents.closedMessage(slotEvent);
+        if (closed) return { status: 409, body: { message: closed } };
+      }
 
       // PROMOTER ATTRIBUTION - Priority order:
       // 1. Provided values from session/local storage (client sends with booking)
@@ -6674,6 +6688,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
+      // A payment that finished for a slot time the venue no longer offers:
+      // the time was taken out of its date, or the slot taken down or the day
+      // closed, while this checkout was open. Its hidden event was let go and
+      // cancelled, so no slot knows this booking: it is refunded at once
+      // instead of standing on a time that does not happen (122.2, 122.4).
+      let slotTimeGone = false;
+      if (!slotEvent && booking?.id && isSlotEventSlug(experience.slug) && experience.status === "cancelled") {
+        slotTimeGone = true;
+        await cancelEventAndRefund(experienceId, (experience as any).cancellationReason || "This time is no longer offered").catch((error: any) =>
+          console.error(`[Booking] CRITICAL: late payment on the let-go slot time ${experienceId} (booking ${booking.id}) was not refunded:`, error?.message || error));
+      }
+
       if (paymentReadyForNotifications) {
         await sendBookingNotificationsAfterPayment(booking.id, {
           sendParticipant: mvgCheckResult?.action !== "mvg_confirmed",
@@ -6742,6 +6768,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       if (slotEvent && paymentReadyForNotifications) {
         message = slotEvents.bookingMessage(slotEvent, slotOutcome, cardHeldForGroup) ?? message;
+      }
+      if (slotTimeGone) {
+        message = `${SLOT_TIME_GONE_MESSAGE} Your booking is cancelled and refunded in full.`;
       }
 
       return {
@@ -9366,6 +9395,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // cut-off (122.2, 122.3), and the refund policy and house rules must be
       // accepted with the tick box first (122.4).
       const slotEvent = await slotEvents.forExperience(experienceId);
+      // A slot time the venue let go (taken out of its date, the slot taken
+      // down or the day closed) while this checkout was open.
+      if (!slotEvent && isSlotEventSlug(experience.slug)) {
+        return res.status(409).json({ message: `${SLOT_TIME_GONE_MESSAGE} Pick another one.` });
+      }
       const slotClosed = await slotEvents.closedMessage(slotEvent);
       if (slotClosed) return res.status(409).json({ message: slotClosed });
       const slotRefusal = slotEvent ? slotEvents.checkoutRefusal(slotEvent, experience, req.body) : null;

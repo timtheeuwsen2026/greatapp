@@ -32,6 +32,9 @@ export const SLOT_POLICY_REQUIRED_MESSAGE =
 /** Said when the date of a slot was cancelled by the venue. */
 export const SLOT_DATE_CANCELLED_MESSAGE = "The venue cancelled this date, so it can't be booked. Pick another date.";
 
+/** Said when the venue no longer offers a time (moved out of its date, slot taken down, day closed). */
+export const SLOT_TIME_GONE_MESSAGE = "The venue no longer offers this time.";
+
 /** A stored policy as one of the two. Anything else is non-refundable, the column's default. */
 export function slotRefundPolicyOf(value: unknown): SlotRefundPolicy {
   return value === "flexible" ? "flexible" : "non_refundable";

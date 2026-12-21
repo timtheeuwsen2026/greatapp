@@ -56,6 +56,13 @@ describe("booking a time (122.2, 122.3)", () => {
       .toBe("That time has started. Pick another one.");
   });
 
+  it("never books or takes payment for a day the venue closed", () => {
+    const blockedDays = new Set(["2026-12-29"]);
+    expect(slotTimeRefusal(reboot, "2026-12-29", "18:00", { now: at("2026-12-22", "10:00"), blockedDays }))
+      .toBe("The venue is closed on Tue 29 Dec. Pick another date.");
+    expect(slotTimeRefusal(reboot, "2027-01-05", "18:00", { now: at("2026-12-22", "10:00"), blockedDays })).toBeNull();
+  });
+
   it("never books a cancelled date", () => {
     const exceptions = [{ day: "2026-12-29", status: "cancelled" }];
     expect(slotTimeRefusal(reboot, "2026-12-29", "18:00", { exceptions, now: at("2026-12-22", "10:00") }))
@@ -174,5 +181,21 @@ describe("changing a date or the series under bookings (122.2)", () => {
     // bookings, at check-in and on the order sheet) says the new time.
     expect(calls.find((call) => call.table === bookings)?.values).toEqual({ ticketName: "19:00 to 20:00" });
     expect(plan.moves[0].date).toMatchObject(changedDate);
+  });
+
+  it("cancels the hidden event of a time it lets go, so a payment still on its way is refunded", async () => {
+    // Nobody holds a spot on Tue 29 Dec, but a checkout for it may still be open.
+    const toThursday = { ...reboot, weekdays: ["thu"] };
+    const plan = planSeriesChange({ series: reboot, exceptions: [] }, { series: toThursday, exceptions: [] }, [booked("2026-12-29", "18:00", 0)], now);
+    const calls: Array<{ op: string; table: unknown; values?: any }> = [];
+    const tx: any = {
+      select: () => ({ from: () => { const query: any = { where: () => query, limit: async () => [] }; return query; } }),
+      update: (table: unknown) => ({ set: (values: any) => ({ where: async () => { calls.push({ op: "update", table, values }); } }) }),
+      delete: (table: unknown) => ({ where: async () => { calls.push({ op: "delete", table }); } }),
+    };
+    await applySeriesPlan(tx, "reboot", plan, { name: "Reboot Bruc", coverImageUrl: null });
+    expect(calls.find((call) => call.op === "delete")?.table).toBe(venueSlotEvents);
+    const event = calls.find((call) => call.table === experiences)?.values;
+    expect(event).toMatchObject({ status: "cancelled", cancelledAt: expect.any(Date), archivedAt: expect.any(Date) });
   });
 });

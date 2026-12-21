@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { db } from "./db";
-import { bookings, users, venueOpenSlotDates, venueOpenSlots, venueSlotBookings, venueSlotEvents, venues, experiences } from "@shared/schema";
+import { bookings, users, venueOpenSlotDates, venueOpenSlots, venueSlotBookings, venueSlotEvents, venues } from "@shared/schema";
 import {
   applySlotDate,
   formatSlotDay,
@@ -19,6 +19,7 @@ import { refuseSlotOnUnapprovedVenue } from "./venueSlotGate";
 import { cityNow, heldSpot } from "./slotBookings";
 import { slotDateExceptionOut } from "./slotDates";
 import { SLOT_TICKET_ID, slotTicketName, syncSlotEvent } from "./slotCheckout";
+import { retireSlotEvent } from "./slotEventRetire";
 import { storage } from "./storage";
 
 /**
@@ -197,10 +198,11 @@ export async function applySeriesPlan(
 ): Promise<void> {
   for (const drop of plan.drops) {
     if (!drop.link) continue;
-    await tx.delete(venueSlotEvents).where(eq(venueSlotEvents.id, drop.link.id));
-    // An event nobody ever booked is put away; one with old (cancelled) bookings stays as their record.
-    const [anyBooking] = await tx.select({ id: bookings.id }).from(bookings).where(eq(bookings.experienceId, drop.link.experienceId)).limit(1);
-    if (!anyBooking) await tx.update(experiences).set({ archivedAt: new Date() }).where(eq(experiences.id, drop.link.experienceId));
+    // Nobody holds a spot on it. It is cancelled as well as let go, so a
+    // payment from a checkout still open on it is refunded, not left as a
+    // booking on a time that no longer exists. An event nobody ever booked is
+    // put away; one with old (cancelled) bookings stays as their record.
+    await retireSlotEvent(tx, drop.link, "The venue changed this date, so this time is no longer offered");
   }
   const moving = plan.moves.filter((move) => move.to.start !== move.start || (move.was && move.was.end !== move.to.end));
   // The rows of each moving time, read before any of them moves.

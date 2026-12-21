@@ -19,6 +19,7 @@ import { isAuthenticated } from "./supabaseAuth";
 import { storage } from "./storage";
 import { cancelEventAndRefund } from "./eventCancellation";
 import { cityNow } from "./slotBookings";
+import { retireSlotEvent } from "./slotEventRetire";
 import {
   sendSlotDateCancelledParticipantEmail,
   sendSlotDateCancelledVenueEmail,
@@ -479,18 +480,59 @@ async function guardDates(
   return null;
 }
 
+/**
+ * The hidden events of coming times nobody is booked on, from `range.from`
+ * (or today) to `range.to`: made by a checkout that was opened and not paid
+ * (yet). Taking the slot down or closing the day lets them go and cancels
+ * them (retireSlotEvent), so a payment that still finishes is refunded
+ * instead of landing on a slot that was taken down or a day that was closed.
+ * Dates with people were cancelled with their refunds first (`handled`); a
+ * time that has begun is left alone.
+ */
+async function retireEmptySlotTimes(
+  slotIds: string[],
+  range: { from?: string; to?: string },
+  handled: AffectedDate[],
+  reason: string,
+  now: Date = new Date(),
+): Promise<number> {
+  if (!slotIds.length) return 0;
+  const today = cityNow(now).day;
+  const from = range.from && range.from > today ? range.from : today;
+  const done = new Set(handled.map((date) => `${date.slotId}|${date.day}`));
+  const links = await db
+    .select()
+    .from(venueSlotEvents)
+    .where(and(inArray(venueSlotEvents.slotId, slotIds), gte(venueSlotEvents.day, from), range.to ? lte(venueSlotEvents.day, range.to) : undefined));
+  let retired = 0;
+  for (const link of links) {
+    const day = String(link.day).slice(0, 10);
+    if (done.has(`${link.slotId}|${day}`) || hasStarted(day, link.startTime, now)) continue;
+    // Someone booked it meanwhile: their date is the guard's to cancel, never let go here.
+    const held = (await db.select().from(bookings).where(eq(bookings.experienceId, link.experienceId)))
+      .some((booking) => countsTowardsGroup(booking) || keptPayment(booking));
+    if (held) continue;
+    await retireSlotEvent(db, link, reason, now);
+    retired += 1;
+  }
+  return retired;
+}
+
 /** Taking a slot down (status withdrawn) with people booked on its coming dates. */
 export async function withdrawSlotGuard(slotId: string, actorId: string | null, confirmed: boolean): Promise<GuardAnswer> {
   const [slot] = await db.select().from(venueOpenSlots).where(eq(venueOpenSlots.id, slotId)).limit(1);
   if (!slot) return null;
   const affected = await affectedDates([slot]);
-  return guardDates(
+  const answer = await guardDates(
     affected,
     confirmed,
     actorId,
     "withdrawn",
     "People are booked on this slot. Taking it down cancels their bookings and refunds them in full.",
   );
+  if (answer) return answer;
+  await retireEmptySlotTimes([slot.id], {}, affected, "The venue took this slot down");
+  return null;
 }
 
 /** Blocking whole days with people booked on a slot of the venue those days. */
@@ -505,13 +547,16 @@ export async function blockDaysGuard(
   const to = new Date(endDate).toISOString().slice(0, 10);
   const slots = await db.select().from(venueOpenSlots).where(eq(venueOpenSlots.venueId, venueId));
   const affected = await affectedDates(slots, { from, to });
-  return guardDates(
+  const answer = await guardDates(
     affected,
     confirmed,
     actorId,
     "blocked",
     "People are booked on this day. Blocking it cancels their bookings and refunds them in full.",
   );
+  if (answer) return answer;
+  await retireEmptySlotTimes(slots.map((slot) => slot.id), { from, to }, affected, "The venue closed this day");
+  return null;
 }
 
 // ── Late bookings on a date the venue cancelled ────────────────────────────

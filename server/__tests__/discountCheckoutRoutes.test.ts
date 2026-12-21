@@ -11,6 +11,7 @@ import {
   discountAmountForUnitPrice,
   resolveDiscountLink,
 } from '@shared/discountLinks';
+import { slotRouteDeps } from "../../tests/slotRouteDeps";
 
 /** Not a venue's open slot time: the checkout runs as for any event. */
 const notASlot = { forExperience: async () => null, holdsCard: () => false, afterBooking: async () => null, bookingMessage: () => null, closedMessage: async () => null };
@@ -54,7 +55,7 @@ function resolverFor(
 function intentRoute(experience: any, resolveCheckoutDiscount: any, getDepositSchedule?: any) {
   const create = vi.fn(async (_data: any) => ({ id: 'pi_1', client_secret: 'pi_1_secret' }));
   const depositSchedule = getDepositSchedule ?? vi.fn(() => ({ available: false }));
-  const route = routeFunction('/api/create-payment-intent', { slotEvents: notASlot, bookingClosedMessage, getOrCreateStripeCustomer: vi.fn(async () => 'cus_buyer'),
+  const route = routeFunction('/api/create-payment-intent', { ...slotRouteDeps, slotEvents: notASlot, bookingClosedMessage, getOrCreateStripeCustomer: vi.fn(async () => 'cus_buyer'),
     ...choices, getTicketAddon, eventFeeRates, depositAfterDiscount,
     stripe: { paymentIntents: { create } },
     storage: { getExperience: async () => experience, getAcceptedVenueContractForExperience: async () => null },
@@ -212,7 +213,7 @@ function bookingFunction(experience: any, resolveCheckoutDiscount: any) {
     getPromoterExperienceByShareToken: async () => null, getEventPartnerTracking: async () => null,
     getUserBookings: async () => [], getConfirmedBookings: async () => [],
   };
-  const finalize = routeFunction('createBookingForUser', { slotEvents: notASlot, bookingClosedMessage, countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise, remindPayoutAccountSetup: vi.fn(async () => 0),
+  const finalize = routeFunction('createBookingForUser', { ...slotRouteDeps, slotEvents: notASlot, bookingClosedMessage, countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise, remindPayoutAccountSetup: vi.fn(async () => 0),
     ...choices, eventFeeRates, feeSnapshotFromMetadata, depositAfterDiscount, storage, stripe,
     ensureBookingAccount: async (id: string) => id, parseRequestedTicketQuantity: (v: unknown) => Number(v) || 1,
     getAvailableTicketQuantity: async () => 80, getSoldAddonQuantity: async () => 0,

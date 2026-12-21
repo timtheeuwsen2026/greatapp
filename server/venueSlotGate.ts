@@ -89,17 +89,20 @@ export function slotTimeStillOpen(
  *
  * The date comes from the one date helper (slotDatesBetween): a day outside
  * the slot's weeks or its rolling window has no date, a cancelled date can't
- * be booked, a changed date has its own times.
+ * be booked, a changed date has its own times. `blockedDays`: the days the
+ * venue closed, which can't be booked either.
  */
 export function slotTimeRefusal(
   slot: SlotSeries & { startTime: string; endTime: string; slotMinutes?: number | null; bookingCutoffHours?: number | null },
   day: string,
   start: string,
-  options: { exceptions?: SlotDateException[] | null; now: CityNow },
+  options: { exceptions?: SlotDateException[] | null; now: CityNow; blockedDays?: ReadonlySet<string> | null },
 ): string | null {
   const [date] = slotDatesBetween(slot, day, day, { today: options.now.day, exceptions: options.exceptions, includeCancelled: true });
   if (!date || day < options.now.day) return "That day can't be booked. Pick another one.";
   if (date.status === "cancelled") return `The venue cancelled ${formatSlotDay(day)}. Pick another date.`;
+  // A whole day the venue closed (Full day blocked, or busy in its own calendar).
+  if (options.blockedDays?.has(day)) return `The venue is closed on ${formatSlotDay(day)}. Pick another date.`;
   if (!slotTimes(date.slot).some((time) => time.start === start)) return "That time can't be booked. Pick another one.";
   if (day === options.now.day && start <= options.now.clock) return "That time has started. Pick another one.";
   if (!slotTimeStillOpen(date.slot, day, start, options.now)) {

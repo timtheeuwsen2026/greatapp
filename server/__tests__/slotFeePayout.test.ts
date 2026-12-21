@@ -25,6 +25,7 @@ import {
   sumVenuePricedAddonCents,
 } from "../payoutRules";
 import { summarizeCreatorEarnings } from "../creatorEarnings";
+import { slotRouteDeps } from "../../tests/slotRouteDeps";
 
 /**
  * Great's fee on venue slots (Tim, 122.1 and 122.8), end to end with Stripe
@@ -292,7 +293,7 @@ const feeDeps = (settings: SlotFeeSettings = DEFAULT_SLOT_FEE_SETTINGS) => ({
 
 function intentRoute(event: any, slot: any, settings?: SlotFeeSettings) {
   const create = vi.fn(async (_data: any) => ({ id: "pi_1", client_secret: "pi_1_secret" }));
-  const route = routeFunction("/api/create-payment-intent", {
+  const route = routeFunction("/api/create-payment-intent", { ...slotRouteDeps,
     slotEvents: slotEventsOf(slot), ...feeDeps(settings), bookingClosedMessage, getOrCreateStripeCustomer: vi.fn(async () => "cus_buyer"),
     ...choices, getTicketAddon, eventFeeRates, depositAfterDiscount,
     stripe: { paymentIntents: { create } },
@@ -315,7 +316,7 @@ function bookingFunction(event: any, slot: any, metadata: Record<string, string>
     createExperienceMessage: async () => {}, getExperiencePartner: async () => null,
     getPromoterExperienceByShareToken: async () => null, getEventPartnerTracking: async () => null,
   };
-  const finalize = routeFunction("createBookingForUser", {
+  const finalize = routeFunction("createBookingForUser", { ...slotRouteDeps,
     slotEvents: slotEventsOf(slot), ...feeDeps(settings), bookingClosedMessage, countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise,
     remindPayoutAccountSetup: vi.fn(async () => 0), completeMVGSuccess: vi.fn(async () => {}),
     ...choices, eventFeeRates, feeSnapshotFromMetadata, depositAfterDiscount, storage, stripe,

@@ -114,9 +114,9 @@ export function buildProfileMenu(input: {
       roleItems.push({ key: "deals", label: "Deals", description: "Chats, offers and agreements in one list", href: "/deals", icon: Briefcase });
     }
     roleItems.push(
-      // "Collab ideas" (Tim, point 79): ideas posted by other partners. They
-      // open in Match, the B2B tab with the Collab board.
-      { key: "collab", label: "Collab ideas", description: "Ideas from other partners looking for a match", href: "/match", icon: Handshake },
+      // Match (Tim, 14 Dec: "Collab board" is called Match everywhere a user
+      // sees it): venues, partners and ideas from other partners, the B2B tab.
+      { key: "collab", label: "Match", description: "Venues, partners and ideas looking for a match", href: "/match", icon: Handshake },
       { key: "create", label: "Create an event", description: "Idea flow or builder", href: "/create-experience", icon: Plus },
     );
   }

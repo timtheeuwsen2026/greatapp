@@ -93,7 +93,7 @@ export default function SponsorProfileSetup() {
         title: "Sponsor profile saved",
         description: "Organisers looking for a brand partner in your categories can find you now.",
       });
-      setLocation("/collab-opportunities");
+      setLocation("/match");
     },
     onError: (error: Error) => {
       toast({ title: "Could not save that", description: error.message, variant: "destructive" });

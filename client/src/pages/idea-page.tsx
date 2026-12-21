@@ -198,7 +198,7 @@ export default function IdeaPage() {
             <div className={`grid gap-3 ${canHost ? "grid-cols-2" : "grid-cols-1"}`}>
               {canHost && (
                 <Button variant="outline" className="h-12 rounded-2xl" asChild>
-                  <Link href="/collab-opportunities">Find a host or venue</Link>
+                  <Link href="/match" data-testid="idea-find-host">Find a host or venue</Link>
                 </Button>
               )}
               <Button variant="outline" className="h-12 rounded-2xl" onClick={share} data-testid="idea-share">

@@ -170,6 +170,7 @@ export default function SwipePage() {
         slot: entry.slot,
         day: entry.day,
         days: entry.days,
+        times: entry.times,
         venue: entry.slot.venueId,
         at: eventStartsAt({ startDate: entry.day, startTime: entry.slot.startTime, city: entry.slot.venueCity })?.getTime() ?? far,
       })),

@@ -3,6 +3,7 @@ import { NON_REFUNDABLE_TEXT, slotPolicySnapshot, slotPolicyText } from "./slotR
 import {
   formatSlotDay,
   formatSlotPrice,
+  formatSlotTime,
   formatSlotPriceWithUnit,
   liveSlotOccurrences,
   SLOT_SOLD_OUT,
@@ -45,8 +46,13 @@ export type SlotExtras = {
 /** How many coming dates a series card names. */
 export const SERIES_DAYS_ON_CARD = 3;
 
-/** A slot series as one card or row: its next dates, soonest first. `day` is the first. */
-export type SlotSeries<S extends OpenSlot = OpenSlot> = { key: string; slot: S; day: string; days: string[] };
+/**
+ * A slot series as one card or row: its next dates, soonest first. `day` is
+ * the first, and `slot` is the slot as it is on that day. `times` has each
+ * date's own "18:00 to 19:00", in the order of `days`: a date the venue
+ * changed (point 122.2) can differ from the first.
+ */
+export type SlotSeries<S extends OpenSlot = OpenSlot> = { key: string; slot: S; day: string; days: string[]; times: string[] };
 
 /**
  * The coming dates of each live slot, one entry per slot, soonest first.
@@ -66,8 +72,11 @@ export function slotSeries<S extends OpenSlot>(
   for (const entry of liveSlotOccurrences(slots, today, { perSlot: per, nowTime: options.nowTime ?? null })) {
     if (options.keep && !options.keep(entry.slot, entry.day)) continue;
     const found = bySlot.get(entry.slot.id);
-    if (found) found.days.push(entry.day);
-    else bySlot.set(entry.slot.id, { key: entry.key, slot: entry.slot, day: entry.day, days: [entry.day] });
+    const time = formatSlotTime(entry.slot);
+    if (found) {
+      found.days.push(entry.day);
+      found.times.push(time);
+    } else bySlot.set(entry.slot.id, { key: entry.key, slot: entry.slot, day: entry.day, days: [entry.day], times: [time] });
   }
   return Array.from(bySlot.values()).sort((a, b) =>
     a.day === b.day ? a.slot.startTime.localeCompare(b.slot.startTime) : a.day.localeCompare(b.day));
@@ -76,13 +85,24 @@ export function slotSeries<S extends OpenSlot>(
 /**
  * "Thu 8, Thu 15, Thu 22 Jan"; across months "Wed 30 Dec, Wed 6, Wed 13 Jan".
  * The month is said once per run of dates in the same month.
+ *
+ * With `times` (each date's own time, as SlotSeries has them), a date whose
+ * time differs from the first date's says its own, because the card or row
+ * shows the first date's time for all of them (point 122.2):
+ * "Wed 23 Dec, Wed 6 Jan (17:00 to 18:00), Wed 13 Jan".
  */
-export function formatSeriesDays(days: string[]): string {
-  const parts = days.map((day) => formatSlotDay(day).split(" ")).filter((part) => part.length === 3);
+export function formatSeriesDays(days: string[], times?: string[] | null): string {
+  const parts = days
+    .map((day, index) => ({ words: formatSlotDay(day).split(" "), time: times?.[index] ?? null }))
+    .filter((part) => part.words.length === 3);
+  const first = parts[0]?.time ?? null;
+  const own = (part: (typeof parts)[number]) => !!part.time && !!first && part.time !== first;
   return parts
-    .map(([weekday, date, month], index) => {
+    .map((part, index) => {
+      const [weekday, date, month] = part.words;
+      if (own(part)) return `${weekday} ${date} ${month} (${part.time})`;
       const next = parts[index + 1];
-      return next && next[2] === month ? `${weekday} ${date}` : `${weekday} ${date} ${month}`;
+      return next && next.words[2] === month && !own(next) ? `${weekday} ${date}` : `${weekday} ${date} ${month}`;
     })
     .join(", ");
 }

@@ -199,7 +199,7 @@ export function slotBookLine(slot: ListedOpenSlot): string {
  * with its coming dates (point 121), and the great price with the walk-in
  * price crossed out (point 122; events keep Free, Paid or Pay what you want).
  */
-export function SlotRow({ slot, day, days }: { slot: ListedOpenSlot & SlotExtras; day: string; days?: string[] }) {
+export function SlotRow({ slot, day, days, times }: { slot: ListedOpenSlot & SlotExtras; day: string; days?: string[]; times?: string[] }) {
   const href = slotHref(slot, day);
   const cover = slotCover(slot);
   const dates = days && days.length > 1 ? days : null;
@@ -224,7 +224,8 @@ export function SlotRow({ slot, day, days }: { slot: ListedOpenSlot & SlotExtras
           {dates && (
             // Two lines on a phone: the dates must stay readable.
             <span className="line-clamp-2 text-sm text-gray-500" data-testid={`slot-row-dates-${slot.id}`}>
-              Next: {formatSeriesDays(dates)}
+              {/* A date the venue moved says its own time (122.2). */}
+              Next: {formatSeriesDays(dates, days && times && times.length === days.length ? times : null)}
             </span>
           )}
           <SlotPrice

@@ -184,6 +184,17 @@ describe('Swipe tab', () => {
     expect(within(screen.getAllByTestId(/^deck-card-/)[0]).getByTestId('idea-card')).toBeTruthy();
   });
 
+  it('says the own time of a date the venue moved on the slot card (122.2)', async () => {
+    data['/api/venue-open-slots'] = [{
+      ...gym,
+      dateExceptions: [{ day: localDay(8), status: 'changed', startTime: '11:00', endTime: '14:00' }],
+    }];
+    renderSwipe();
+    const when = within(await screen.findByTestId(/^deck-card-slot:gym\|/)).getByTestId('card-when').textContent;
+    expect(when).toContain(`${formatSlotDay(localDay(8))} (11:00 to 14:00)`);
+    expect(when).toContain('10:00 to 13:00');
+  });
+
   it('shows the ticket type on events and the amount on a venue slot; an idea shows no price', async () => {
     renderSwipe();
     const slotCard = within(await screen.findByTestId(/^deck-card-slot:gym\|/));

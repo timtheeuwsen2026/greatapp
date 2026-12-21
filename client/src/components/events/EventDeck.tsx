@@ -65,7 +65,7 @@ export type DeckItem =
   | { kind: "idea"; id: string; idea: IdeaForCard & { id: string; joinedByMe?: boolean; mine?: boolean } }
   // A venue's open slot (Tim, 7 Dec; board SW1b): one card per series (point
   // 121), `day` its next date and `days` the coming dates the detail offers.
-  | { kind: "slot"; id: string; slot: ListedOpenSlot & SlotExtras; day: string; days?: string[] };
+  | { kind: "slot"; id: string; slot: ListedOpenSlot & SlotExtras; day: string; days?: string[]; times?: string[] };
 
 /** Where a card's detail is: the event page, the idea page, or the venue page with the slot. */
 export function deckItemHref(item: DeckItem): string {
@@ -130,7 +130,7 @@ function eventFace(event: any, going = false, testBooking = false): Face {
   };
 }
 
-function slotFace(slot: ListedOpenSlot & SlotExtras, day: string, days: string[] = [day]): Face {
+function slotFace(slot: ListedOpenSlot & SlotExtras, day: string, days: string[] = [day], dateTimes?: string[]): Face {
   const dates = days.length ? days : [day];
   const times = slotTimesWithSpots(slot, day, slot.booked || {});
   // "2 of 4 needed" (Tim, 11 Dec). Slots without a minimum, or a list that
@@ -146,7 +146,8 @@ function slotFace(slot: ListedOpenSlot & SlotExtras, day: string, days: string[]
     cover: slotCover(slot),
     backdrop: "bg-gradient-to-b from-amber-600 to-amber-950",
     // The series' next dates on one card (point 121): "Thu 8, Thu 15, Thu 22 Jan · 18:00 to 19:00".
-    when: [dates.length > 1 ? formatSeriesDays(dates.slice(0, SERIES_DAYS_ON_CARD)) : formatSlotDay(day), formatSlotTime(slot)]
+    // A date the venue moved says its own time (122.2).
+    when: [dates.length > 1 ? formatSeriesDays(dates.slice(0, SERIES_DAYS_ON_CARD), dateTimes?.slice(0, SERIES_DAYS_ON_CARD)) : formatSlotDay(day), formatSlotTime(slot)]
       .filter(Boolean)
       .join(" · "),
     label: "Open slot",
@@ -184,7 +185,7 @@ function ideaFace(idea: IdeaForCard & { id: string }): Face {
 
 function faceOf(item: DeckItem): Face {
   if (item.kind === "event") return eventFace(item.event, item.going, item.testBooking);
-  if (item.kind === "slot") return slotFace(item.slot, item.day, item.days);
+  if (item.kind === "slot") return slotFace(item.slot, item.day, item.days, item.times);
   return ideaFace(item.idea);
 }
 

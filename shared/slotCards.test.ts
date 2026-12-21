@@ -61,6 +61,17 @@ describe("one card per slot series (point 121)", () => {
     expect(formatSeriesDays(["2026-12-30", "2027-01-06", "2027-01-13"])).toBe("Wed 30 Dec, Wed 6, Wed 13 Jan");
     expect(formatSeriesDays(["2027-01-07"])).toBe("Thu 7 Jan");
   });
+
+  it("says the own time of a date the venue moved, since the card shows the first date's time (122.2)", () => {
+    const moved = slot({ dateExceptions: [{ day: "2027-01-14", status: "changed", startTime: "17:00", endTime: "18:00" }] });
+    const [series] = slotSeries([moved], "2027-01-06", { days: 3 });
+    expect(series.days).toEqual(["2027-01-07", "2027-01-14", "2027-01-21"]);
+    expect(series.times).toEqual(["18:00 to 19:00", "17:00 to 18:00", "18:00 to 19:00"]);
+    expect(formatSeriesDays(series.days, series.times)).toBe("Thu 7 Jan, Thu 14 Jan (17:00 to 18:00), Thu 21 Jan");
+    // All at the same time: as before.
+    expect(formatSeriesDays(["2026-12-30", "2027-01-06", "2027-01-13"], ["18:00 to 19:00", "18:00 to 19:00", "18:00 to 19:00"]))
+      .toBe("Wed 30 Dec, Wed 6, Wed 13 Jan");
+  });
 });
 
 describe("the order of the stack (point 121)", () => {

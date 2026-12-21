@@ -641,7 +641,7 @@ export default function Experiences() {
                   <ul className="space-y-3">
                     {items.map((item) => item.kind === "event"
                       ? <EventRow key={item.key} event={item.event} going={isGoing(item.event.id)} ticket />
-                      : <SlotRow key={item.key} slot={item.entry.slot} day={item.entry.day} days={item.entry.days} />)}
+                      : <SlotRow key={item.key} slot={item.entry.slot} day={item.entry.day} days={item.entry.days} times={item.entry.times} />)}
                   </ul>
                 </div>
               ))}

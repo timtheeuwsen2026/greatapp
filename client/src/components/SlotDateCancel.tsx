@@ -87,7 +87,10 @@ export function SlotDateCancel({ slotId, slotTitle, day }: { slotId: string; slo
     },
   });
 
-  if (!data) return null;
+  // Only a real answer for this date (another query may share the cache shape).
+  if (!data || typeof data !== "object" || !data.when) return null;
+  const people = Array.isArray(data.people) ? data.people : [];
+  const booked = Number(data.booked) || 0;
 
   if (data.status === "cancelled") {
     return (
@@ -103,7 +106,7 @@ export function SlotDateCancel({ slotId, slotTitle, day }: { slotId: string; slo
     <div className="space-y-2 rounded-xl border border-gray-200 px-3 py-2 text-xs" data-testid="slot-date-actions">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>
-          <b>This date:</b> {data.when} · {data.booked > 0 ? `${peopleLabel(data.booked)} booked` : "nobody booked yet"}
+          <b>This date:</b> {data.when} · {booked > 0 ? `${peopleLabel(booked)} booked` : "nobody booked yet"}
         </span>
         <button
           type="button"
@@ -114,9 +117,9 @@ export function SlotDateCancel({ slotId, slotTitle, day }: { slotId: string; slo
           Cancel this date
         </button>
       </div>
-      {data.people.length > 0 && (
+      {people.length > 0 && (
         <ul className="space-y-0.5 text-gray-600" data-testid="slot-date-people">
-          {data.people.map((person, index) => (
+          {people.map((person, index) => (
             <li key={`${person.name}-${index}`}>
               {person.startTime} · {person.name}{person.people > 1 ? ` (${person.people})` : ""}{person.paid ? ` · paid ${person.amountLabel}` : ""}
             </li>
@@ -129,8 +132,8 @@ export function SlotDateCancel({ slotId, slotTitle, day }: { slotId: string; slo
           <AlertDialogHeader className="text-left">
             <AlertDialogTitle>Cancel {slotTitle} on {data.when}?</AlertDialogTitle>
             <AlertDialogDescription data-testid="text-cancel-slot-date">
-              {data.booked > 0
-                ? `${peopleLabel(data.booked)} ${data.booked === 1 ? "is booked and gets" : "are booked. All of them get"} a full refund, whatever the refund policy, and we tell ${data.booked === 1 ? "them" : "everyone"} by email. Nothing is paid out to you for this date.`
+              {booked > 0
+                ? `${peopleLabel(booked)} ${booked === 1 ? "is booked and gets" : "are booked. All of them get"} a full refund, whatever the refund policy, and we tell ${booked === 1 ? "them" : "everyone"} by email. Nothing is paid out to you for this date.`
                 : "Nobody has booked this date yet. It will no longer show in Events."}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -153,7 +156,7 @@ export function SlotDateCancel({ slotId, slotTitle, day }: { slotId: string; slo
               className="bg-red-600 hover:bg-red-700"
               data-testid="slot-date-cancel-confirm"
             >
-              {cancelDate.isPending ? "Cancelling…" : data.booked > 0 ? "Cancel and refund everyone" : "Cancel this date"}
+              {cancelDate.isPending ? "Cancelling…" : booked > 0 ? "Cancel and refund everyone" : "Cancel this date"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

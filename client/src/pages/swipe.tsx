@@ -262,7 +262,11 @@ export default function SwipePage() {
 
   const openItem = (item: DeckItem) => {
     if (item.kind === "slot") {
-      setDetail({ slot: item.slot, day: item.day, days: item.days?.length ? item.days : [item.day] });
+      // The card's slot is the series as it is on its first date. The detail
+      // gets the series as saved, so each date it offers shows its own time,
+      // spots and price (122.2).
+      const series = (Array.isArray(openSlots) ? openSlots : []).find((entry) => entry.id === item.slot.id) ?? item.slot;
+      setDetail({ slot: series, day: item.day, days: item.days?.length ? item.days : [item.day] });
       setDetailOpen(true);
       return;
     }

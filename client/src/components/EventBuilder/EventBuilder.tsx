@@ -5783,16 +5783,18 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
       {venueDealMode !== 'none' && (
         <Card data-testid="venue-deal-row">
           <CardContent className="pt-6">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
+            {/* The same phone layout as the partner rows below: the text gets
+                the full width and the button sits under it, inside the card. */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
                 <span
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-base dark:bg-indigo-950/50"
                   aria-hidden="true"
                 >
                   🏠
                 </span>
-                <div>
-                  <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-semibold text-gray-900 dark:text-white">
                     Venue{venueName ? ` — ${venueName}` : ''}{' '}
                     {venueDealChosen && (
                       <span className="font-normal text-xs text-gray-400">
@@ -5800,7 +5802,7 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
                       </span>
                     )}
                   </p>
-                  <p className="text-xs text-gray-600 dark:text-gray-400">
+                  <p className="break-words text-xs text-gray-600 dark:text-gray-400">
                     Brings: {isDaytimeDeal ? 'the space' : 'the location'}
                     {venueDealSummary ? ` · ${venueDealSummary}` : ' · no deal set yet'}
                   </p>
@@ -5810,7 +5812,7 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
                 type="button"
                 variant="outline"
                 size="sm"
-                className="shrink-0"
+                className="shrink-0 self-end sm:self-auto"
                 onClick={() => setVenueDealOpen((open) => !open)}
                 data-testid="button-edit-venue-deal"
               >

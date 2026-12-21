@@ -278,7 +278,7 @@ export default function PublicVenuePage() {
                   title={`${formatSlotDay(entry.day)} · ${formatSlotTime(entry.slot)}`}
                   sub={[entry.slot.title, slotDaySummary(entry.slot as ListedOpenSlot, entry.day)].filter(Boolean).join(" · ")}
                   // The great price, the walk-in price crossed out where both are set (point 122).
-                  price={<SlotPrice price={slotPriceView(entry.slot)} className="justify-end text-right" testId={`book-row-price-${key}`} />}
+                  price={<SlotPrice price={slotPriceView(entry.slot)} stacked className="text-right" testId={`book-row-price-${key}`} />}
                   action={
                     <button type="button" className={smallButton} onClick={() => book(key)}>
                       Book

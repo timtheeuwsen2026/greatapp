@@ -222,7 +222,8 @@ export function SlotRow({ slot, day, days }: { slot: ListedOpenSlot & SlotExtras
             {[formatSlotTime(slot), slot.venueName, slotSpotsText(slot, day)].filter(Boolean).join(" · ")}
           </span>
           {dates && (
-            <span className="block truncate text-sm text-gray-500" data-testid={`slot-row-dates-${slot.id}`}>
+            // Two lines on a phone: the dates must stay readable.
+            <span className="line-clamp-2 text-sm text-gray-500" data-testid={`slot-row-dates-${slot.id}`}>
               Next: {formatSeriesDays(dates)}
             </span>
           )}

@@ -18,6 +18,7 @@ import { isAuthenticated } from "./supabaseAuth";
 import { refuseSlotOnUnapprovedVenue } from "./venueSlotGate";
 import { bookedBySlot, cityNow, registerSlotBookingRoutes, slotAsInput, slotColumns } from "./slotBookings";
 import { registerSlotCheckoutRoutes } from "./slotCheckout";
+import { registerSlotDateCancellationRoutes, withdrawSlotGuard } from "./slotDateCancellation";
 import { registerSavedSlotRoutes } from "./savedSlots";
 
 /**
@@ -370,6 +371,12 @@ export function registerProfileAndSlotRoutes(app: Express) {
       if (row.ownerId !== userId && !(await isAdmin(userId))) {
         return res.status(403).json({ message: "Only the venue can change this slot" });
       }
+      // Taken down with people booked: the venue sees who first, and on
+      // confirming their dates are cancelled and refunded in full (122.4).
+      if (status === "withdrawn") {
+        const guard = await withdrawSlotGuard(row.slot.id, userId, req.body?.cancelBookings === true);
+        if (guard) return res.status(guard.status).json(guard.body);
+      }
       const [updated] = await db
         .update(venueOpenSlots)
         .set({ status, updatedAt: new Date() })
@@ -386,6 +393,7 @@ export function registerProfileAndSlotRoutes(app: Express) {
   // times through the event checkout and saved slots (Tim, 11 Dec).
   registerSlotBookingRoutes(app);
   registerSlotCheckoutRoutes(app);
+  registerSlotDateCancellationRoutes(app);
   registerSavedSlotRoutes(app);
 
   // ── Communities ───────────────────────────────────────────────────────────

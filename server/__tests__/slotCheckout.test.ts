@@ -23,6 +23,7 @@ vi.mock("../supabaseAuth", () => ({ isAuthenticated: () => undefined }));
 vi.mock("../slotBookings", () => ({ cityNow: () => ({}), liveSlot: async () => null, slotAddonsFrom: () => [], slotTimesFor: async () => [] }));
 vi.mock("../slotGroups", () => ({ groupEventIds: async () => [], peopleInEvents: async () => 0, slotEventForExperience: async () => null }));
 vi.mock("../mvg-scheduler", () => ({ processMVGSuccess: async () => {} }));
+vi.mock("../slotDateCancellation", () => ({ refundIfDateCancelled: async () => false }));
 
 const { slotEventValues, slotTicket, slotCheckoutHref, SLOT_TICKET_ID } = await import("../slotCheckout");
 
@@ -267,6 +268,7 @@ function afterBookingRun(count: number, pendingEvents: string[]) {
     db, venueSlotBookings: {}, experiences: {}, and: () => ({}), eq: () => ({}), inArray: () => ({}),
     slotMinimum, timeOf: () => ({ start: "13:00", end: "14:00" }),
     groupEventIds: async () => ["exp-1", "exp-2"], peopleInEvents: async () => count, processMVGSuccess,
+    refundIfDateCancelled: async () => false,
   }, undefined, "server/slotCheckout.ts");
   return { run, inserted, processMVGSuccess };
 }

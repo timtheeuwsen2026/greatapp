@@ -57,6 +57,28 @@ describe("cancelling an event", () => {
     expect(result).toMatchObject({ ok: true, refunded: 0, failed: [{ bookingId: "paid", message: "Stripe is down" }] });
   });
 
+  it("also refunds a venue slot booking cancelled earlier without a refund, and lets the caller word the email", async () => {
+    storage.getBookingsByExperience.mockResolvedValueOnce([
+      { id: "booked", status: "fully_paid", amount: "16.00", stripePaymentIntentId: "pi_1", userId: "u1" },
+      // Cancelled by the participant under a non-refundable policy (122.4): money kept for the venue.
+      { id: "kept", status: "cancelled", cancelledAt: new Date(), keepPaymentOnCancel: true, depositStatus: null, amount: "16.00", stripePaymentIntentId: "pi_2", userId: "u2" },
+      // Already refunded under a flexible policy: nothing more to do.
+      { id: "refunded", status: "cancelled", cancelledAt: new Date(), keepPaymentOnCancel: false, depositStatus: "refunded", amount: "16.00", stripePaymentIntentId: "pi_3", userId: "u3" },
+      // A card hold for a minimum not reached: released.
+      { id: "held", status: "pending", amount: "16.00", stripePaymentIntentId: "pi_4", userId: "u4" },
+    ]);
+    const notifyBuyer = vi.fn(async () => {});
+    const result = await cancelEventAndRefund("e1", "Cancelled by the venue", { notifyBuyer });
+    expect(result).toMatchObject({ ok: true, refunded: 3, failed: [] });
+    expect(returnBookingMoney.mock.calls.map((call: any[]) => call[0].id)).toEqual(["booked", "kept", "held"]);
+    expect(notifyBuyer.mock.calls.map((call: any[]) => [call[0].booking.id, call[0].paid, call[0].held])).toEqual([
+      ["booked", true, false],
+      ["kept", true, false],
+      ["held", true, true],
+    ]);
+    expect(sendBookingCancelledEmail).not.toHaveBeenCalled();
+  });
+
   it("refuses once the payout has gone out", async () => {
     state.paidOut = [{ id: "p1" }];
     const result = await cancelEventAndRefund("e1", "Venue closed");

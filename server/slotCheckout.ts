@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
-import { experiences, venueSlotBookings, venueSlotEvents, venues } from "@shared/schema";
+import { experiences, venueOpenSlotDates, venueSlotBookings, venueSlotEvents, venues } from "@shared/schema";
 import {
   formatSlotDay,
   slotHoldLine,
@@ -20,10 +20,21 @@ import {
   type SlotAddon,
   type SlotTime,
 } from "@shared/venueOpenSlots";
+import {
+  SLOT_DATE_CANCELLED_MESSAGE,
+} from "@shared/slotRefundPolicy";
 import { isAuthenticated } from "./supabaseAuth";
 import { cityNow, liveSlot, slotAddonsFrom, slotTimesFor } from "./slotBookings";
 import { groupEventIds, peopleInEvents, slotEventForExperience, type SlotOfEvent } from "./slotGroups";
 import { processMVGSuccess } from "./mvg-scheduler";
+import { refundIfDateCancelled } from "./slotDateCancellation";
+
+/** The venue cancelled this date of the slot (122.4): it can't be booked. */
+export class SlotDateCancelledError extends Error {
+  constructor() {
+    super(SLOT_DATE_CANCELLED_MESSAGE);
+  }
+}
 
 /**
  * Paid open slots are real bookings (Tim, 11 Dec, point 3; Sultan's design).
@@ -167,6 +178,14 @@ function timeOf(slot: any, start: string): SlotTime | null {
 export async function ensureSlotEvent(slot: any, venue: VenueForEvent, day: string, time: SlotTime): Promise<string> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM venue_open_slots WHERE id = ${slot.id} FOR UPDATE`);
+    // A date the venue cancelled takes no bookings; checked under the same
+    // lock the cancellation takes, so the two can't cross (122.4).
+    const [dateRow] = await tx
+      .select({ status: venueOpenSlotDates.status })
+      .from(venueOpenSlotDates)
+      .where(and(eq(venueOpenSlotDates.slotId, slot.id), eq(venueOpenSlotDates.day, day)))
+      .limit(1);
+    if (dateRow?.status === "cancelled") throw new SlotDateCancelledError();
     const [existing] = await tx
       .select({ experienceId: venueSlotEvents.experienceId })
       .from(venueSlotEvents)
@@ -214,7 +233,15 @@ function holdsCard(found: SlotOfEvent | null, experience: any): boolean {
   return !!experience?.requireMinimumParticipants && experience?.mvgStatus !== "met";
 }
 
-export type SlotBookingOutcome = { groupMet: boolean; justMet: boolean; count: number; minimum: number | null; deadline: string | null };
+export type SlotBookingOutcome = {
+  groupMet: boolean;
+  justMet: boolean;
+  count: number;
+  minimum: number | null;
+  deadline: string | null;
+  /** The venue cancelled the date while this person was paying: refunded at once. */
+  dateCancelled?: boolean;
+};
 
 /**
  * After an event booking of a slot time: the spot is written to
@@ -225,6 +252,11 @@ export type SlotBookingOutcome = { groupMet: boolean; justMet: boolean; count: n
  */
 async function afterBooking(found: SlotOfEvent, booking: any, experience: any): Promise<SlotBookingOutcome> {
   const { slot, link } = found;
+  // Paid after the venue cancelled this date (the checkout was open while it
+  // did): refunded at once, like everyone else's on the date (122.4).
+  if (await refundIfDateCancelled(link.experienceId)) {
+    return { groupMet: false, justMet: false, count: 0, minimum: null, deadline: null, dateCancelled: true };
+  }
   const time = timeOf(slot, link.startTime);
   const held = ["pending", "deposit_authorized"].includes(String(booking.status));
   await db
@@ -278,6 +310,9 @@ async function afterBooking(found: SlotOfEvent, booking: any, experience: any): 
 
 /** What the person who just booked is told. */
 function bookingMessage(found: SlotOfEvent, outcome: SlotBookingOutcome | null, heldForGroup: boolean): string | null {
+  if (outcome?.dateCancelled) {
+    return "The venue cancelled this date while you were paying, so your booking is cancelled and refunded in full.";
+  }
   if (!outcome?.minimum) return null;
   const when = `${formatSlotDay(found.link.day)}, ${found.link.startTime}`;
   if (outcome.justMet) return `It's on: ${outcome.minimum} people are in for ${when}. Your payment is confirmed.`;
@@ -357,7 +392,13 @@ export function registerSlotCheckoutRoutes(app: Express) {
       const known = new Set(((row.slot.addons ?? []) as SlotAddon[]).map((addon) => addon.id));
       const addonIds = slotAddonsFrom(input.addonIds.filter((id) => known.has(id)), [], (row.slot.addons ?? []) as SlotAddon[])
         .map((addon) => addon.id);
-      const experienceId = await ensureSlotEvent(row.slot, venue, input.day, { start: time.start, end: time.end });
+      let experienceId: string;
+      try {
+        experienceId = await ensureSlotEvent(row.slot, venue, input.day, { start: time.start, end: time.end });
+      } catch (error) {
+        if (error instanceof SlotDateCancelledError) return res.status(409).json({ message: error.message });
+        throw error;
+      }
       res.json({
         experienceId,
         ticketSkuId: SLOT_TICKET_ID,

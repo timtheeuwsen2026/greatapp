@@ -222,6 +222,7 @@ import { remindPayoutAccountSetup } from "./payoutSetupReminders";
 import { buildPayoutOverview } from "./payoutOverview";
 import { resolvePartnerPayoutAccount } from "./partnerPayoutAccount";
 import { cancelEventAndRefund } from "./eventCancellation";
+import { blockDaysGuard } from "./slotDateCancellation";
 import { eventPayoutStage } from "@shared/payoutStage";
 import { isPublicExperienceListable } from "@shared/publicExperienceVisibility";
 import {
@@ -12186,6 +12187,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ...req.body,
         venueId: req.params.venueId,
       });
+
+      // A day closed while people are booked on one of the venue's slots: the
+      // venue sees who first, and on confirming those dates are cancelled and
+      // refunded in full (122.4). Never a paid booking left on a closed day.
+      if (validatedData.status === "blocked") {
+        const guard = await blockDaysGuard(venue.id, validatedData.startDate, validatedData.endDate, userId, req.body?.cancelBookings === true);
+        if (guard) return res.status(guard.status).json(guard.body);
+      }
 
       // The route decides the source, not the caller. A block labelled
       // ical_import would be deleted as an orphan by the next sync.

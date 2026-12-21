@@ -457,3 +457,44 @@ describe('A called-off event', () => {
     expect(screen.queryByTestId('refund-info')).toBeNull();
   });
 });
+
+// A test account's bookings are left out of the counts (Tim, 29 Nov), so right
+// after booking the page said "0 / 10 participants" with no word on why. My
+// bookings says why (Tim, 18 Dec); this page now says the same.
+describe('Booking confirmation of a test account', () => {
+  const forming = { ...experience, requireMinimumParticipants: true, minimumParticipants: 10, currentParticipants: 0, maxParticipants: 10 };
+
+  function serve(booking: Record<string, unknown>) {
+    window.history.replaceState({}, '', '/booking-success?experience=exp-1&booking=bk-1');
+    global.fetch = vi.fn(async (input: any) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.includes('/api/bookings/bk-1')) return { ok: true, json: async () => booking } as any;
+      if (url.includes('/api/experiences/exp-1')) return { ok: true, json: async () => forming } as any;
+      if (url.includes('/api/participant-profile/status')) return { ok: true, json: async () => ({ hasProfile: true }) } as any;
+      return { ok: true, json: async () => ({}) } as any;
+    }) as any;
+  }
+
+  beforeEach(() => {
+    mockAuth = { isAuthenticated: true, isLoading: false, user: { id: 'user-1' } };
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('says the booking is not counted in the 0 of 10', async () => {
+    serve({ ...rebuiltBooking, testPayment: true });
+    renderPage();
+    expect(await screen.findByTestId('text-booking-success-test')).toHaveTextContent(
+      "Test booking: your account is a test account, so this booking isn't counted in the 0 of 10.",
+    );
+  });
+
+  it('says nothing for a real booking', async () => {
+    serve({ ...rebuiltBooking, testPayment: false });
+    renderPage();
+    await screen.findByTestId('participants-info');
+    expect(screen.queryByTestId('text-booking-success-test')).not.toBeInTheDocument();
+  });
+});

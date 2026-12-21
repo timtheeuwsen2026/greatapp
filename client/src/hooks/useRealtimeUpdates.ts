@@ -243,6 +243,10 @@ export function useRealtimeMVGUpdates(tripId: string | 'all') {
   }, [scheduleFlush]);
 
   useEffect(() => {
+    // No id yet (the event page is still loading its event): nothing to
+    // follow. A subscribe without one is refused ("Invalid tripId"), again on
+    // every reconnect.
+    if (!tripId) return;
     shouldReconnectRef.current = true;
     connect();
 

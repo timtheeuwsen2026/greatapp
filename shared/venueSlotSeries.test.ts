@@ -7,6 +7,7 @@ import {
   liveSlotOccurrences,
   moveSlotTime,
   nextOccurrences,
+  nextSlotDateFrom,
   openSlotInputSchema,
   overlappingSlots,
   slotCutoffLine,
@@ -282,5 +283,31 @@ describe("a day the venue closed, in the public lists", () => {
     expect(days).toEqual([["2026-12-22", "18:00"], ["2027-01-05", "19:00"], ["2027-01-12", "18:00"]]);
     // Nothing closed: the slot as it was.
     expect(withClosedDays(slot, [])).toBe(slot);
+  });
+});
+
+describe("the next date of a slot in the venue's Schedule list", () => {
+  it("is today only while today's class is still to come", () => {
+    // A Monday 12:00 lunch, Mon 21 Dec 2026.
+    const lunch = reboot({ weekdays: ["mon"], startTime: "12:00", endTime: "13:00", startsOn: "2026-12-07" });
+    expect(nextSlotDateFrom(lunch, "2026-12-21", "11:59")?.day).toBe("2026-12-21");
+    expect(nextSlotDateFrom(lunch, "2026-12-21", "12:00")?.day).toBe("2026-12-28");
+    expect(nextSlotDateFrom(lunch, "2026-12-21", "13:30")?.day).toBe("2026-12-28");
+  });
+
+  it("keeps today while a later time of the day can still be booked", () => {
+    const gym = reboot({ weekdays: ["mon"], startTime: "10:00", endTime: "17:00", slotMinutes: 60, startsOn: "2026-12-07" });
+    expect(nextSlotDateFrom(gym, "2026-12-21", "15:30")?.day).toBe("2026-12-21");
+    expect(nextSlotDateFrom(gym, "2026-12-21", "16:00")?.day).toBe("2026-12-28");
+  });
+
+  it("goes by a moved date's own time", () => {
+    const moved = reboot({
+      weekdays: ["mon"], startTime: "12:00", endTime: "13:00", startsOn: "2026-12-07",
+      dateExceptions: [{ day: "2026-12-21", status: "changed", startTime: "18:00", endTime: "19:00" }],
+    });
+    const next = nextSlotDateFrom(moved, "2026-12-21", "13:00");
+    expect(next?.day).toBe("2026-12-21");
+    expect(next?.slot.startTime).toBe("18:00");
   });
 });

@@ -224,6 +224,22 @@ describe('Schedule: paid venue slots (point 122)', () => {
     expect(apiRequest.mock.calls[0][2]).toMatchObject({ startTime: '19:00', endTime: '20:00', spots: '9', pricePerPerson: '20' });
   });
 
+  it('lists the next date as next week once today\'s class has begun', async () => {
+    // Monday 21 Dec 2026, 13:00 on the reader's clock; the lunch is Mondays at 12:00.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 21, 13, 0));
+    try {
+      const lunch = { ...series, id: 'lunch', title: 'Lunch table', weekdays: ['mon'], startTime: '12:00', endTime: '13:00', startsOn: '2026-12-07', dateExceptions: [] };
+      renderSchedule([lunch]);
+      await screen.findAllByText('Lunch table');
+      fireEvent.click(screen.getByTestId('schedule-view-list'));
+      const row = await screen.findByTestId('schedule-row');
+      expect(row.textContent).toContain('next Mon 28 Dec 12:00');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('opens the date a link asks for, with Cancel this date (a bell notice about a closed day)', async () => {
     const day = addDays(first, 14 + 7);
     const dateInfo = {

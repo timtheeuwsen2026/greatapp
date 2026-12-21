@@ -46,9 +46,10 @@ import {
   formatSlotPriceWithUnit,
   formatWeekRange,
   isSlotEventSlug,
+  localClock,
   localToday,
   minutesClock,
-  nextOccurrences,
+  nextSlotDateFrom,
   openSlotInputSchema,
   slotCutoffLine,
   overlappingSlots,
@@ -781,10 +782,12 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   const chosenAddons = catalog.filter((item) => form.addonIds.includes(item.id));
   const hours = Array.from({ length: END_HOUR - START_HOUR }, (_, index) => START_HOUR + index);
 
+  // A date whose class already began today is not "next": the clock counts too.
+  const clock = localClock();
   const listRows = [
     ...slots.filter((slot) => slot.status !== "withdrawn").map((slot) => {
-      const next = nextOccurrences(slot, today, 1)[0] ?? slot.startsOn;
-      return { key: slot.id, sort: `${next} ${slot.startTime}`, slot, event: null as VenueEventSales | null };
+      const next = nextSlotDateFrom(slot, today, clock);
+      return { key: slot.id, sort: next ? `${next.day} ${next.slot.startTime}` : `${slot.startsOn} ${slot.startTime}`, slot, event: null as VenueEventSales | null };
     }),
     ...venueEvents.map((event) => ({ key: event.experienceId, sort: event.startDate ?? "", slot: null as MySlot | null, event })),
   ].sort((a, b) => a.sort.localeCompare(b.sort));
@@ -1766,13 +1769,13 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                   }
                   if (!slot) return null;
                   const status = slotStatusLabel(slot);
-                  const next = nextOccurrences(slot, today, 1)[0];
+                  const next = nextSlotDateFrom(slot, today, clock);
                   const expires = slotExpiresOn(slot);
                   const expiringSoon = slot.status === "published" && !!expires && expires <= addDays(today, 7);
                   return (
                     <tr key={key} className="border-t" data-testid="schedule-row">
                       <td className="py-2">
-                        {slotIsSingleDate(slot) ? formatSlotDay(slot.startsOn) : `${formatSlotDays(slot.weekdays)}${next ? `, next ${formatSlotDay(next)}` : ""}`} {slot.startTime}
+                        {slotIsSingleDate(slot) ? formatSlotDay(slot.startsOn) : `${formatSlotDays(slot.weekdays)}${next ? `, next ${formatSlotDay(next.day)}` : ""}`} {next && !slotIsSingleDate(slot) ? next.slot.startTime : slot.startTime}
                         {slot.repeatForever && <span className="block text-[11px] text-gray-500">{formatRepeat(1, true)}</span>}
                       </td>
                       <td className="py-2">
@@ -1810,7 +1813,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                             Open
                           </button>
                         )}
-                        <button type="button" onClick={() => editSlot(slot, next ?? slot.startsOn)} className="text-xs font-extrabold text-primary">
+                        <button type="button" onClick={() => editSlot(slot, next?.day ?? slot.startsOn)} className="text-xs font-extrabold text-primary">
                           Edit
                         </button>
                       </td>

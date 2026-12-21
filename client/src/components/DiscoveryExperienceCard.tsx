@@ -10,6 +10,7 @@ import { ProgressiveImage } from "@/components/ProgressiveImage";
 import { normalizeImageUrl } from "@/lib/utils";
 import { ExperienceParticipantSocialProof } from "@/components/ExperienceParticipantSocialProof";
 import { GoingBadge } from "@/components/events/GoingBadge";
+import { zeroPriceLabel } from "@/components/events/eventBits";
 
 interface DiscoveryExperienceCardProps {
   experience: any;
@@ -195,7 +196,7 @@ export function DiscoveryExperienceCard({
                 checkout (point 53), so the card never talks of a deposit. */}
             <div className="mb-3 border-t border-gray-100 pt-3 dark:border-gray-700">
               <p className="text-lg font-bold text-gray-900 dark:text-white" data-testid={`card-price-${experience.id}`}>
-                {formatPricePerPerson(price)}
+                {price === 0 ? zeroPriceLabel(experience) : formatPricePerPerson(price)}
               </p>
             </div>
 

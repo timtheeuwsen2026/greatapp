@@ -51,6 +51,7 @@ import { readableCode } from "@shared/readableCode";
 import { isSlotEventSlug } from "@shared/venueOpenSlots";
 import { isSlotTerms, type SlotCheckoutTermsData } from "@/components/SlotCheckoutTerms";
 import { bookingReassurance } from "@/lib/bookingReassurance";
+import { zeroPriceLabel } from "@/components/events/eventBits";
 import { 
   ExperienceWithStats, 
   ConvertReservationResponse, 
@@ -734,7 +735,11 @@ export default function ExperienceDetails() {
                             >
                               <div className="flex justify-between items-start mb-2">
                                 <span className="font-semibold text-gray-900 dark:text-white">{ticket.ticketName}</span>
-                                <span className="text-lg font-bold text-primary">{formatCurrency(ticket.pricePerPerson || 0, experience.currency)}</span>
+                                <span className="text-lg font-bold text-primary" data-testid={`ticket-price-${index}`}>
+                                  {Number(ticket.pricePerPerson || 0) === 0
+                                    ? zeroPriceLabel({ ticketSkus: [ticket] })
+                                    : formatCurrency(ticket.pricePerPerson || 0, experience.currency)}
+                                </span>
                               </div>
                               <div className="text-xs text-gray-500 mb-3">per person</div>
                               <div className="flex items-center justify-between mb-3">
@@ -1006,7 +1011,7 @@ export default function ExperienceDetails() {
     <div className="flex items-baseline gap-1" data-testid="text-price-line">
       {hasPriceRange && <span className="text-sm text-gray-500">From</span>}
       <span className="text-2xl font-bold text-gray-900" data-testid="text-price-per-person">
-        {formatCurrency(effectivePrice, experience.currency)}
+        {effectivePrice === 0 ? zeroPriceLabel(experience) : formatCurrency(effectivePrice, experience.currency)}
       </span>
       {effectivePrice > 0 && <span className="text-sm text-gray-500">per person</span>}
     </div>

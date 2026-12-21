@@ -111,6 +111,17 @@ export function eventTicketLabel(event: any): string {
   return TICKET_TYPE_LABEL[eventTicketType(event)];
 }
 
+/**
+ * What a price of 0 says where an amount is shown (the event page, its ticket
+ * cards, the homepage card): "Free", or "Pay what you want" when the way in
+ * is pay what you want with no minimum, as the Events list says. A free
+ * ticket next to it still makes the event Free. Pass one ticket as
+ * { ticketSkus: [ticket] }.
+ */
+export function zeroPriceLabel(event: any): string {
+  return eventTicketType(event) === "pwyw" ? TICKET_TYPE_LABEL.pwyw : TICKET_TYPE_LABEL.free;
+}
+
 /** The same for a venue's open slot. */
 export function slotTicketLabel(slot: Parameters<typeof slotTicketType>[0]): string {
   return TICKET_TYPE_LABEL[slotTicketType(slot)];

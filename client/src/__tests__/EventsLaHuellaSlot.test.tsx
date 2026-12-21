@@ -79,17 +79,18 @@ describe("Events: La Huella's slot (10 Dec)", () => {
     window.history.replaceState(null, '', '/experiences');
   });
 
-  it('lists the slot on its Mondays', async () => {
+  it('lists the slot once, with its Mondays', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 11, 10, 15, 20));
     renderEvents([laHuella]);
 
     const row = await screen.findByTestId(`slot-row-${laHuella.id}-2026-12-14`);
     expect(row.textContent).toContain('La Huella Workout Club Gran Via');
-    // The list says the ticket type (Tim, 14 Dec); the amount is on the venue's sheet.
-    expect(row.textContent).toContain('Paid · Book');
-    expect(row.textContent).not.toContain('€');
-    expect(screen.getAllByTestId(new RegExp(`^slot-row-${laHuella.id}-`))).toHaveLength(4);
+    // A venue slot shows its amount (point 122).
+    expect(screen.getByTestId(`slot-row-price-${laHuella.id}`).textContent).toBe('€10 per hour');
+    // One row for the series (point 121), naming its next Mondays.
+    expect(screen.getAllByTestId(new RegExp(`^slot-row-${laHuella.id}-\\d`))).toHaveLength(1);
+    expect(screen.getByTestId(`slot-row-dates-${laHuella.id}`).textContent).toBe('Next: Mon 14, Mon 21, Mon 28 Dec, Mon 4 Jan');
   });
 
   it('has nothing to show while the venue is not approved: the public list leaves the slot out', async () => {

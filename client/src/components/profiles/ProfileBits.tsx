@@ -155,7 +155,8 @@ export function BookRow({
 }: {
   title: string;
   sub?: string;
-  price?: string;
+  /** Words, or a slot's price with the walk-in price crossed out (SlotPrice). */
+  price?: ReactNode;
   action?: ReactNode;
   testId?: string;
 }) {

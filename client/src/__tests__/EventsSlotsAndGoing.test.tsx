@@ -93,19 +93,21 @@ describe('Events: open slots and Going', () => {
     navigate.mockReset();
   });
 
-  it('lists each coming day of a Live slot in the city with Book, and Going on a booked event', async () => {
+  it('lists a Live slot in the city once, with its coming days and Book, and Going on a booked event', async () => {
     renderEvents();
 
     const row = await screen.findByTestId(`slot-row-casa-${tomorrow}`);
     expect(row.textContent).toContain('La Casa Coffee');
     expect(row.textContent).toContain('12:00 to 13:00');
     expect(row.textContent).toContain('4 left');
-    // Free, Paid or Pay what you want, as on the Swipe cards (Tim, 14 Dec), not the amount.
-    expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).textContent).toBe('Paid · Book');
+    // A venue slot shows its amount (point 122); events keep the ticket type.
+    expect(within(row).getByTestId('slot-row-price-casa').textContent).toBe('€10 per person');
+    expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).textContent).toBe('Book');
     expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).getAttribute('href'))
       .toBe(`/v/la-casa-coffee?slot=casa&date=${tomorrow}`);
-    // Weekly for 4 weeks: four days, and only this city's published slots.
-    expect(screen.getAllByTestId(/^slot-row-casa-/)).toHaveLength(4);
+    // Weekly for 4 weeks: one row with its four days (point 121), and only this city's published slots.
+    expect(screen.getAllByTestId(/^slot-row-casa-\d/)).toHaveLength(1);
+    expect(within(row).getByTestId('slot-row-dates-casa').textContent!.split(',')).toHaveLength(4);
     expect(screen.queryByTestId(/^slot-row-ams-/)).toBeNull();
     expect(screen.queryByTestId(/^slot-row-draft-/)).toBeNull();
 
@@ -122,6 +124,22 @@ describe('Events: open slots and Going', () => {
     expect(screen.getByTestId('event-row-e1')).toBeTruthy();
   });
 
+  it('crosses out the walk-in price next to the great price on a slot row (point 122)', async () => {
+    data['/api/venue-open-slots'] = [{ ...laCasa, pricePerPerson: '20.00', walkInPrice: '25.00' }];
+    try {
+      renderEvents();
+      const row = await screen.findByTestId(`slot-row-casa-${tomorrow}`);
+      expect(within(row).getByTestId('slot-row-price-casa-amount').textContent).toBe('€20 per person');
+      expect(within(row).getByTestId('slot-row-price-casa-walk-in').textContent).toBe('€25');
+    } finally {
+      data['/api/venue-open-slots'] = [
+        laCasa,
+        { ...laCasa, id: 'ams', venueName: 'Amsterdam Cafe', venueSlug: 'ams-cafe', venueCity: 'Amsterdam' },
+        { ...laCasa, id: 'draft', status: 'draft' },
+      ];
+    }
+  });
+
   it('says Free, Paid or Pay what you want on each event, never the amount (Tim, 14 Dec)', async () => {
     data['/api/experiences?includeParticipants=true'] = [
       event('e1', 'Sunday 5K', 3),
@@ -133,7 +151,7 @@ describe('Events: open slots and Going', () => {
       expect((await screen.findByTestId('event-ticket-type-e1')).textContent).toBe('Free');
       expect(screen.getByTestId('event-ticket-type-e2').textContent).toBe('Paid');
       expect(screen.getByTestId('event-ticket-type-e3').textContent).toBe('Pay what you want');
-      expect(screen.getByTestId('events-list').textContent).not.toContain('€');
+      expect(screen.getByTestId('event-row-e2').textContent).not.toContain('€');
     } finally {
       data['/api/experiences?includeParticipants=true'] = [event('e1', 'Sunday 5K', 3), event('e2', 'Track night', 4)];
     }

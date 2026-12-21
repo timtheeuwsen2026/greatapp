@@ -2,7 +2,9 @@ import { Link } from "wouter";
 import { activityById, currentCategory, eventCategoryLabel, type EventCategoryId } from "@shared/eventCategories";
 import { eventStartsAt, eventTimeZone, formatInZone, parseClockTime } from "@shared/eventTime";
 import { formatSlotTime, formatSpotsLeft, slotBookHref, slotIsFree, slotTicketType, slotTimesWithSpots, type ListedOpenSlot, slotBookingLine, slotDaySummary } from "@shared/venueOpenSlots";
+import { formatSeriesDays, slotPriceView, type SlotExtras } from "@shared/slotCards";
 import { GoingBadge } from "./GoingBadge";
+import { SlotPrice } from "./SlotPrice";
 import { CoverImage } from "@/components/CoverImage";
 
 /**
@@ -192,14 +194,15 @@ export function slotBookLine(slot: ListedOpenSlot): string {
 }
 
 /**
- * A venue's open slot on one day, as a row among the events of that day
- * (Tim, 7 Dec): the venue, the time, the spots it opened, and Book with the
- * ticket type (Free, Paid, Pay what you want; Tim, 14 Dec). The amount is on
- * the venue's Book a spot sheet.
+ * A venue's open slot as a row among the events of its next day (Tim, 7 Dec):
+ * the venue, the time, the spots it opened, and Book. One row per slot series
+ * with its coming dates (point 121), and the great price with the walk-in
+ * price crossed out (point 122; events keep Free, Paid or Pay what you want).
  */
-export function SlotRow({ slot, day }: { slot: ListedOpenSlot; day: string }) {
+export function SlotRow({ slot, day, days }: { slot: ListedOpenSlot & SlotExtras; day: string; days?: string[] }) {
   const href = slotHref(slot, day);
   const cover = slotCover(slot);
+  const dates = days && days.length > 1 ? days : null;
   return (
     <li className="flex items-center gap-3 rounded-2xl border bg-white p-3 dark:bg-gray-900" data-testid={`slot-row-${slot.id}-${day}`}>
       <Link href={href} className="flex min-w-0 flex-1 items-center gap-3">
@@ -218,6 +221,16 @@ export function SlotRow({ slot, day }: { slot: ListedOpenSlot; day: string }) {
           <span className="block truncate text-sm text-gray-500">
             {[formatSlotTime(slot), slot.venueName, slotSpotsText(slot, day)].filter(Boolean).join(" · ")}
           </span>
+          {dates && (
+            <span className="block truncate text-sm text-gray-500" data-testid={`slot-row-dates-${slot.id}`}>
+              Next: {formatSeriesDays(dates)}
+            </span>
+          )}
+          <SlotPrice
+            price={slotPriceView(slot)}
+            className="text-sm font-bold text-gray-950 dark:text-white"
+            testId={`slot-row-price-${slot.id}`}
+          />
         </span>
       </Link>
       <Link
@@ -225,7 +238,7 @@ export function SlotRow({ slot, day }: { slot: ListedOpenSlot; day: string }) {
         className="shrink-0 rounded-xl bg-gray-950 px-3 py-2.5 text-sm font-bold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-950"
         data-testid={`slot-book-${slot.id}-${day}`}
       >
-        {slotTicketLabel(slot)} · Book
+        Book
       </Link>
     </li>
   );

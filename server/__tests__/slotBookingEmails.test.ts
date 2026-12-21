@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 /**
  * House rules and the refund policy in the participant's emails of a venue
@@ -141,10 +141,24 @@ describe("booking confirmation of a venue slot", () => {
   });
 
   it("gives the free-cancellation deadline the participant accepted", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+    onTestFinished(() => vi.useRealTimers());
     const sent = captureSentEmail();
     const { notificationService } = await import("../notifications");
     await notificationService.sendBookingCreatedEmail("ana", SLOT_EVENT, { ...BOOKING, id: "booking-2", refundPolicy: "flexible", refundHours: 24 });
     expect(sent[0].text).toContain("Flexible: free cancellation until Thu 7 Jan, 18:00. After that, no refund, also if you don't show up.");
+  });
+
+  it("says there is no refund any more when booked after the free-cancellation time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-07T20:00:00Z"));
+    onTestFinished(() => vi.useRealTimers());
+    const sent = captureSentEmail();
+    const { notificationService } = await import("../notifications");
+    await notificationService.sendBookingCreatedEmail("ana", SLOT_EVENT, { ...BOOKING, id: "booking-late", refundPolicy: "flexible", refundHours: 24 });
+    expect(sent[0].text).toContain("Free cancellation ended Thu 7 Jan, 18:00: no refund any more if you cancel or don't show up.");
+    expect(sent[0].text).not.toContain("free cancellation until");
   });
 
   it("leaves the rules out when neither the slot nor the venue has any", async () => {

@@ -45,7 +45,7 @@ describe("the policy of a slot", () => {
 
   it("says the policy in plain words, with the deadline in the city's time", () => {
     expect(slotPolicyText(FINAL, START)).toBe("Non-refundable: no refund if you cancel or don't show up.");
-    expect(slotPolicyText(FLEX, START, "Europe/Madrid")).toBe(
+    expect(slotPolicyText(FLEX, START, "Europe/Madrid", new Date("2026-12-21T12:00:00Z"))).toBe(
       "Flexible: free cancellation until Wed 23 Dec, 18:00. After that, no refund, also if you don't show up.",
     );
     expect(slotPolicyText(FLEX, null)).toBe(
@@ -53,6 +53,14 @@ describe("the policy of a slot", () => {
     );
     expect(slotPolicyText({ refundPolicy: "flexible", refundHours: null }, null)).toBe(
       "Flexible: free cancellation until the start. After that, no refund, also if you don't show up.",
+    );
+  });
+
+  it("says there is no refund any more once the free cancellation time has passed", () => {
+    // Up to and at the deadline: still free.
+    expect(slotPolicyText(FLEX, START, "Europe/Madrid", new Date("2026-12-23T17:00:00Z"))).toMatch(/^Flexible: free cancellation until Wed 23 Dec, 18:00\./);
+    expect(slotPolicyText(FLEX, START, "Europe/Madrid", new Date("2026-12-23T17:01:00Z"))).toBe(
+      "Free cancellation ended Wed 23 Dec, 18:00: no refund any more if you cancel or don't show up.",
     );
   });
 

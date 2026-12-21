@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   bookingRefundPolicy,
   formatSlotWhen,
@@ -32,6 +32,9 @@ describe("the refund policy line (122.4)", () => {
   });
 
   it("gives the last moment of free cancellation in the venue's city", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+    onTestFinished(() => vi.useRealTimers());
     const line = slotRefundPolicyLine({ policy: "flexible", hours: 24, day: "2027-01-08", startTime: "18:00", city: "Barcelona" });
     expect(line).toBe(
       "Flexible: free cancellation until Thu 7 Jan, 18:00. After that, no refund, also if you don't show up."

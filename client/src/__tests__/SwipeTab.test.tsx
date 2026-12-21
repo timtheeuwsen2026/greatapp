@@ -449,13 +449,24 @@ describe('Swipe tab', () => {
 
   it('the detail says until when a flexible slot can be cancelled for free', async () => {
     data['/api/venue-open-slots'] = [{
-      ...gym, id: 'flex', slotMinutes: null, minPeople: null, booked: {}, refundPolicy: 'flexible', refundHours: 24,
+      ...gym, id: 'flex', slotMinutes: null, minPeople: null, booked: {}, refundPolicy: 'flexible', refundHours: 1,
     }];
     renderSwipe();
     fireEvent.keyDown(await screen.findByTestId(/^deck-card-slot:flex\|/), { key: 'Enter' });
     const policy = (await screen.findByTestId('slot-detail-policy')).textContent;
-    // 24 hours before tomorrow 10:00 is today at 10:00.
-    expect(policy).toBe(`Flexible: free cancellation until ${formatSlotDay(localDay(0))}, 10:00. After that, no refund, also if you don't show up.`);
+    // An hour before tomorrow 10:00.
+    expect(policy).toBe(`Flexible: free cancellation until ${formatSlotDay(tomorrow)}, 09:00. After that, no refund, also if you don't show up.`);
+  });
+
+  it('the detail says there is no refund any more once the free cancellation time has passed', async () => {
+    data['/api/venue-open-slots'] = [{
+      ...gym, id: 'flex', slotMinutes: null, minPeople: null, booked: {}, refundPolicy: 'flexible', refundHours: 48,
+    }];
+    renderSwipe();
+    fireEvent.keyDown(await screen.findByTestId(/^deck-card-slot:flex\|/), { key: 'Enter' });
+    const policy = (await screen.findByTestId('slot-detail-policy')).textContent;
+    // 48 hours before tomorrow 10:00 is yesterday at 10:00: gone.
+    expect(policy).toBe(`Free cancellation ended ${formatSlotDay(localDay(-1))}, 10:00: no refund any more if you cancel or don't show up.`);
   });
 
   it('tapping an event opens the event page', async () => {

@@ -84,12 +84,15 @@ const AFTER_FREE_CANCELLATION = "After that, no refund, also if you don't show u
  * The policy in plain words: the one sentence the slot page, the checkout,
  * the cancellation and the booking emails all say (each place puts its own
  * layout around it). With a start, the last moment of free cancellation in
- * the slot's city; without one (a day with several times), the hours.
+ * the slot's city; without one (a day with several times), the hours. Once
+ * that moment has passed (booked late, or read later), it says there is no
+ * refund any more, never a free cancellation that can't be had.
  */
 export function slotPolicyText(
   snapshot: SlotPolicySnapshot,
   startsAt: Date | null | undefined,
   timeZone: string = DEFAULT_TIME_ZONE,
+  now: Date = new Date(),
 ): string {
   if (snapshot.refundPolicy !== "flexible") return NON_REFUNDABLE_TEXT;
   const deadline = slotRefundDeadline(snapshot, startsAt);
@@ -97,6 +100,9 @@ export function slotPolicyText(
     const hours = snapshot.refundHours ?? 0;
     const until = hours > 0 ? `${hours} ${hours === 1 ? "hour" : "hours"} before the start` : "the start";
     return `Flexible: free cancellation until ${until}. ${AFTER_FREE_CANCELLATION}`;
+  }
+  if (!slotRefundAllowed(snapshot, startsAt, now)) {
+    return `Free cancellation ended ${formatMoment(deadline, timeZone)}: no refund any more if you cancel or don't show up.`;
   }
   return `Flexible: free cancellation until ${formatMoment(deadline, timeZone)}. ${AFTER_FREE_CANCELLATION}`;
 }

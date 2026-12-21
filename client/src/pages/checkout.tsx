@@ -17,7 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, readableError } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { MapPin, Calendar, Users, Lock, Clock, Shield, AlertCircle, CheckCircle, Heart } from "lucide-react";
@@ -587,7 +587,9 @@ export default function Checkout() {
         setPaymentMode('full');
       }
     } catch (error: any) {
-      const message = error?.message || "Failed to initialize payment. Please try again.";
+      // The server's own sentence ("This time is sold out. Pick another one."),
+      // not "409: {...}" with the JSON around it.
+      const message = readableError(error, "Failed to initialize payment. Please try again.");
       // A stale or missing ticket reference is recoverable — drop back to the
       // picker instead of dead-ending on "Select a ticket before checkout".
       if (/Selected ticket was not found|Select a ticket before checkout/i.test(message)) {

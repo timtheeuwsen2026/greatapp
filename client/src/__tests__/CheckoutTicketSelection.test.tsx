@@ -141,4 +141,24 @@ describe('Checkout ticket selection', () => {
       });
     });
   });
+
+  it("says the server's sentence when payment setup is refused, not the status and JSON", async () => {
+    const plain = global.fetch as any;
+    global.fetch = vi.fn(async (input: any, init?: any) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.includes('/api/create-payment-intent')) {
+        const body = JSON.stringify({ message: 'This time is sold out. Pick another one.', availableTickets: 0 });
+        return { ok: false, status: 409, statusText: 'Conflict', text: async () => body, json: async () => JSON.parse(body) } as any;
+      }
+      return plain(input, init);
+    }) as any;
+    const user = userEvent.setup();
+    renderCheckout();
+
+    await screen.findByText('Choose your ticket');
+    await user.click(screen.getByTestId('checkout-select-ticket-0'));
+
+    expect((await screen.findAllByText('This time is sold out. Pick another one.')).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/409:/)).not.toBeInTheDocument();
+  });
 });

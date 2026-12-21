@@ -10311,7 +10311,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // scheduler. Notification service records successful sends per booking,
     // so this remains safe when a later scheduler pass sees the same event.
     try {
-      await notificationService.sendMVGConfirmedNotification(experience, confirmedBookings);
+      // A spot cancelled without a refund is paid out but is nobody's place any more.
+      await notificationService.sendMVGConfirmedNotification(
+        experience, confirmedBookings.filter((booking: any) => booking.status !== "cancelled"),
+      );
     } catch (error) {
       console.error(`Failed to send MVG confirmation emails for ${experienceId}:`, error);
     }

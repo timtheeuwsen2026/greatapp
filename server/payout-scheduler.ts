@@ -128,10 +128,13 @@ export async function scheduleMissingPayouts(now: Date = new Date()): Promise<nu
           lt(experiences.endDate, now),
           // Money actually collected, not merely a paid-looking status: a free
           // RSVP is stored as `fully_paid` at €0, and a free event has nothing
-          // to pay out.
+          // to pay out. A slot spot cancelled without a refund is money kept
+          // (isPayoutBooking), so a date whose only such spots are those still
+          // gets its payout.
           sql`EXISTS (SELECT 1 FROM ${bookings}
                        WHERE ${bookings.experienceId} = ${experiences.id}
-                         AND ${bookings.status} IN ('confirmed', 'fully_paid', 'deposit_paid')
+                         AND (${bookings.status} IN ('confirmed', 'fully_paid', 'deposit_paid')
+                              OR (${bookings.status} = 'cancelled' AND ${bookings.keepPaymentOnCancel} = true))
                          AND (${bookings.amount} > 0 OR ${bookings.totalPrice} > 0))`,
           sql`NOT EXISTS (SELECT 1 FROM ${scheduledPayouts}
                            WHERE ${scheduledPayouts.experienceId} = ${experiences.id})`,

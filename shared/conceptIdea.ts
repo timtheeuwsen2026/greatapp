@@ -21,7 +21,7 @@
 
 import { ACTIVITIES, EVENT_CATEGORIES, activityLabel, currentCategory, isActivity } from "./eventCategories";
 import { toCalendarDateISO } from "./calendarDates";
-import { defaultEndTime, endTimeFor } from "./defaultEndTime";
+import { endTimeFor, oneDayEndFits } from "./defaultEndTime";
 import { EVENT_TITLE_MAX, titleProblem } from "./eventTextRules";
 import {
   DATE_OPTIONS_MAX,
@@ -486,11 +486,11 @@ export function validateIdeaBasics(input: IdeaInput, today: string = localToday(
     }
     if (input.startTime && !TIME.test(input.startTime)) errors.startTime = "Use a time like 18:30.";
     if (input.endTime && !TIME.test(input.endTime)) errors.endTime = "Use a time like 21:00.";
-    // On one day the end comes after the start; a trip ends on a later day, so any time is fine.
-    // The default end of a late start runs past midnight (23:30 gives 01:30): that one is fine too.
+    // On one day the end comes after the start, or runs past midnight for at most 12 hours
+    // (23:30 to 00:30), the same rule the event builder uses; a trip ends on a later day, so
+    // any time is fine.
     const oneDay = !input.exactEnd || input.exactEnd === input.exactStart;
-    const pastMidnightDefault = input.endTime === defaultEndTime(input.startTime);
-    if (!errors.startTime && !errors.endTime && oneDay && input.startTime && input.endTime && input.endTime <= input.startTime && !pastMidnightDefault) {
+    if (!errors.startTime && !errors.endTime && oneDay && input.startTime && input.endTime && !oneDayEndFits(input.startTime, input.endTime)) {
       errors.endTime = "The end time is before the start.";
     }
   }

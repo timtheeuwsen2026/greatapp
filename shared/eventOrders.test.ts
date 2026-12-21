@@ -63,6 +63,12 @@ describe("buildEventOrders (58.1, 58.2)", () => {
     expect(withTest.find((row) => row.bookingId === "test-1")?.test).toBe(true);
   });
 
+  it("marks a booking disputed with the bank", () => {
+    const rows = buildEventOrders([...bookings, { ...bookings[0], id: "disputed-1", disputedAt: "2026-11-10T09:00:00Z" }], people, "venue");
+    expect(rows.find((row) => row.bookingId === "disputed-1")?.disputed).toBe(true);
+    expect(rows.find((row) => row.bookingId === "b1")?.disputed).toBeUndefined();
+  });
+
   it("exports the sheet as CSV with euro amounts", () => {
     const csv = eventOrdersCsv(buildEventOrders(bookings, people, "venue"), "venue").split("\n");
     expect(csv[0]).toBe("Person,Ticket,Tickets,Add-ons,Paid (EUR),Status,Checked in,Add-on handed out");

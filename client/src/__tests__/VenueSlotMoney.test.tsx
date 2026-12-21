@@ -130,6 +130,8 @@ describe('the order sheet of a slot time: money per booking (122.8)', () => {
         // Cancelled without a refund: still the venue's.
         row('b3', 'Marta S.', { paid: 20, fee: 4, venueAmount: 16, addons: 0, spots: 1, counts: true, feeFrom: 'checkout' }, { status: 'cancelled' }),
         row('b4', 'Test B.', { paid: 20, fee: 4, venueAmount: 16, addons: 0, spots: 1, counts: false, feeFrom: 'checkout' }, { test: true }),
+        // Disputed with the bank: held out of the payout, and the venue is told why.
+        row('b5', 'Pau M.', { paid: 20, fee: 4, venueAmount: 16, addons: 0, spots: 1, counts: false, feeFrom: 'checkout' }, { disputed: true }),
       ], { paid: 60, fee: 11, venueAmount: 49, addons: 0, spots: 3, bookings: 3 }),
     }, <VenueOrderSheet />);
     const b1 = within(await screen.findByTestId('order-row-b1'));
@@ -141,6 +143,7 @@ describe('the order sheet of a slot time: money per booking (122.8)', () => {
     expect(screen.getByTestId('order-row-b3').className).not.toContain('line-through');
     expect(screen.getByTestId('order-paid-b3').textContent).toContain('Cancelled without refund: still paid to you');
     expect(screen.getByTestId('order-paid-b4').textContent).toContain('Test booking, not paid out');
+    expect(screen.getByTestId('order-paid-b5').textContent).toContain('Disputed with the bank, not paid out');
     expect(screen.getByTestId('order-sheet-money-receive').textContent).toBe('€49.00');
     expect(screen.getByTestId('order-sheet-money-line').textContent).toBe('Great price €60 · Great\'s fee €11 · You receive €49');
   });

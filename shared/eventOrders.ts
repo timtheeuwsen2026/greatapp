@@ -62,6 +62,8 @@ export type EventOrderRow = {
   bookedAt: string | null;
   /** A test payment: listed, but not counted in the organiser's numbers. */
   test?: boolean;
+  /** Disputed with the bank: held out of the payout until the dispute is won. */
+  disputed?: boolean;
 };
 
 export type EventOrderTotals = {
@@ -166,6 +168,7 @@ export function buildEventOrders(
       handedOutAt: iso(booking.addonRedeemedAt),
       bookedAt: iso(booking.createdAt ?? booking.bookingDate),
       ...(booking.testPayment ? { test: true } : {}),
+      ...(booking.disputedAt ? { disputed: true } : {}),
     });
   }
   // Going ahead first, then by booking time; cancelled and refunded at the end.

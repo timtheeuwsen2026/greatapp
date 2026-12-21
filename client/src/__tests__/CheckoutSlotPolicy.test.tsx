@@ -142,6 +142,8 @@ describe('the checkout of a venue slot (122.4)', () => {
     expect(screen.getByTestId('slot-checkout-walk-in')).toHaveTextContent('€20.00');
     // No generic "free cancellation" promise for a slot.
     expect(screen.queryByText(/Free cancellation up to 24 hours/)).toBeNull();
+    expect(screen.getByTestId('slot-checkout-accept-label')).toHaveTextContent('I accept the refund policy and the house rules');
+    expect(screen.getByTestId('slot-pay-locked')).toHaveTextContent('Tick the box above to accept the refund policy and the house rules.');
 
     expect(screen.getByTestId('button-complete-booking')).toBeDisabled();
     expect(intentBodies).toHaveLength(0);
@@ -192,6 +194,20 @@ describe('the checkout of a venue slot (122.4)', () => {
     expect(intentBodies[0]).toMatchObject({ userPrice: 5, ticketQuantity: 2, acceptSlotPolicy: true });
     // While the payment is set up, the summary already says what is charged: €5 for each of the two.
     expect((await screen.findByText('Total')).parentElement!).toHaveTextContent('€10.00');
+  });
+
+  it('asks to accept the refund policy only when neither the slot nor the venue has house rules', async () => {
+    terms.houseRules = null as any;
+    try {
+      renderCheckout();
+      const label = await screen.findByTestId('slot-checkout-accept-label');
+      expect(label.textContent).toBe('I accept the refund policy');
+      expect(screen.queryByTestId('slot-checkout-house-rules')).toBeNull();
+      expect(screen.getByTestId('slot-pay-locked')).toHaveTextContent('Tick the box above to accept the refund policy. Then you can pay.');
+      expect(screen.getByTestId('slot-pay-locked').textContent).not.toContain('house rules');
+    } finally {
+      terms.houseRules = 'Arrive 10 minutes early. Late arrivals cannot join the class.';
+    }
   });
 
   it('says so, and offers no box, when the venue cancelled the date', async () => {

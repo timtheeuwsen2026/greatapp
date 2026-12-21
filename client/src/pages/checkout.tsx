@@ -26,6 +26,7 @@ import { getAttribution, clearAttribution } from "@/hooks/usePromoterAttribution
 import { ensurePostCheckoutReferral } from "@/lib/postCheckoutReferral";
 import { formatGroupNumbers } from "@/lib/participantCounts";
 import { SlotCheckoutTerms, SlotPayLocked, isSlotTerms, type SlotCheckoutTermsData } from "@/components/SlotCheckoutTerms";
+import { slotPayBlockedLine } from "@shared/slotRefundPolicy";
 
 type Experience = {
   id: string;
@@ -78,11 +79,13 @@ const stripePromise = stripePublishableKey
   ? loadStripe(stripePublishableKey)
   : Promise.resolve(null);
 
-const CheckoutForm = ({ experience, paymentInfo, paymentMode, payBlocked = false }: {
+const CheckoutForm = ({ experience, paymentInfo, paymentMode, payBlocked = false, slotHouseRules = false }: {
   experience: Experience;
   paymentMode: 'deposit' | 'full';
   /** A venue slot whose refund policy and house rules are not ticked (122.4): Pay stays off. */
   payBlocked?: boolean;
+  /** The slot or its venue has house rules, so the tick covers them too. */
+  slotHouseRules?: boolean;
   paymentInfo: {
     isMVGExperience: boolean;
     isDepositPayment: boolean;
@@ -309,7 +312,7 @@ const CheckoutForm = ({ experience, paymentInfo, paymentMode, payBlocked = false
       
       {payBlocked && (
         <p className="text-sm text-amber-700" data-testid="text-slot-pay-blocked">
-          Tick the box above to accept the refund policy and the house rules. Then you can pay.
+          {slotPayBlockedLine(slotHouseRules)}
         </p>
       )}
 
@@ -1431,10 +1434,11 @@ export default function Checkout() {
                     paymentInfo={paymentInfo}
                     paymentMode={paymentMode}
                     payBlocked={!!slotTerms && !slotAccepted}
+                    slotHouseRules={!!slotTerms?.houseRules}
                   />
                 </Elements>
               ) : (
-                <SlotPayLocked loading={paymentIntentLoading} />
+                <SlotPayLocked loading={paymentIntentLoading} houseRules={!!slotTerms?.houseRules} />
               )}
             </CardContent>
           </Card>

@@ -22,12 +22,22 @@ export type SlotRefundPolicy = (typeof SLOT_REFUND_POLICIES)[number];
 
 export type SlotPolicySnapshot = { refundPolicy: SlotRefundPolicy; refundHours: number | null };
 
-/** The tick box at checkout. */
-export const SLOT_POLICY_ACCEPT_LABEL = "I accept the refund policy and the house rules";
+/**
+ * The tick box at checkout. It names the house rules only when there are
+ * some (the slot's, else the venue's): a box can't ask to accept rules the
+ * checkout never showed.
+ */
+export function slotPolicyAcceptLabel(hasHouseRules: boolean): string {
+  return hasHouseRules ? "I accept the refund policy and the house rules" : "I accept the refund policy";
+}
+
+/** Beside Pay while the box is not ticked. */
+export function slotPayBlockedLine(hasHouseRules: boolean): string {
+  return `Tick the box above to accept the refund policy${hasHouseRules ? " and the house rules" : ""}. Then you can pay.`;
+}
 
 /** What the server answers when a slot is paid for without the tick. */
-export const SLOT_POLICY_REQUIRED_MESSAGE =
-  "Please tick the box to accept the refund policy and the house rules before you pay.";
+export const SLOT_POLICY_REQUIRED_MESSAGE = "Please tick the box to accept the refund policy before you pay.";
 
 /** Said when the date of a slot was cancelled by the venue. */
 export const SLOT_DATE_CANCELLED_MESSAGE = "The venue cancelled this date, so it can't be booked. Pick another date.";

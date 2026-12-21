@@ -117,11 +117,19 @@ export function orderAddons(booking: OrderBookingLike): EventOrderAddon[] {
     : [];
 }
 
+// Any letter, accented or not. Built from a string because the project's
+// TypeScript target refuses the u flag in a regex literal.
+const FIRST_LETTER = new RegExp("^\\p{L}", "u");
+
 function personName(person: OrderPerson | undefined, viewer: "venue" | "organiser"): string {
   const first = String(person?.firstName || "").trim();
   const last = String(person?.lastName || "").trim();
   if (!first && !last) return "Guest";
-  if (viewer === "venue") return [first || last, first && last ? `${last[0].toUpperCase()}.` : ""].filter(Boolean).join(" ");
+  if (viewer === "venue") {
+    // The initial only from a last name that starts with a letter: "Tim (test)" reads "Tim", not "Tim (.".
+    const letter = first ? FIRST_LETTER.exec(last)?.[0] : undefined;
+    return [first || last, letter ? `${letter.toUpperCase()}.` : ""].filter(Boolean).join(" ");
+  }
   return [first, last].filter(Boolean).join(" ");
 }
 

@@ -25,6 +25,18 @@ describe("buildEventOrders (58.1, 58.2)", () => {
     expect(rows[2].status).toBe("refunded");
   });
 
+  it("gives the venue no initial from a last name that does not start with a letter", () => {
+    const named = (lastName: string) => buildEventOrders(
+      [{ id: "b", userId: "u", status: "fully_paid" }],
+      new Map([["u", { firstName: "Tim", lastName }]]),
+      "venue",
+    )[0].person;
+    expect(named("(test)")).toBe("Tim");
+    expect(named("123")).toBe("Tim");
+    expect(named("-")).toBe("Tim");
+    expect(named("öztürk")).toBe("Tim Ö.");
+  });
+
   it("gives the organiser full names and email", () => {
     expect(buildEventOrders(bookings, people, "organiser")[0]).toMatchObject({ person: "Koper Een", email: "koper1@example.test" });
   });

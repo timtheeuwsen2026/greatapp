@@ -386,7 +386,7 @@ describe('Swipe tab', () => {
     fireEvent.keyDown(await screen.findByTestId(/^deck-card-slot:flex\|/), { key: 'Enter' });
     const policy = (await screen.findByTestId('slot-detail-policy')).textContent;
     // 24 hours before tomorrow 10:00 is today at 10:00.
-    expect(policy).toBe(`Free cancellation until ${formatSlotDay(localDay(0))}, 10:00.`);
+    expect(policy).toBe(`Flexible: free cancellation until ${formatSlotDay(localDay(0))}, 10:00. After that, no refund, also if you don't show up.`);
   });
 
   it('tapping an event opens the event page', async () => {

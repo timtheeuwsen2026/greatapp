@@ -12,6 +12,9 @@ import {
   slotRefundPolicyLine,
   venueTimeZone,
 } from "./slotBookingNotes";
+import { slotCancellationTerms } from "./bookingCancellation";
+import { slotPolicyText } from "./slotRefundPolicy";
+import { slotRefundLine, slotTimeStartsAt } from "./slotCards";
 
 describe("house rules of a slot booking (122.5)", () => {
   it("are the slot's own, else the venue's, else none", () => {
@@ -30,15 +33,44 @@ describe("the refund policy line (122.4)", () => {
 
   it("gives the last moment of free cancellation in the venue's city", () => {
     const line = slotRefundPolicyLine({ policy: "flexible", hours: 24, day: "2027-01-08", startTime: "18:00", city: "Barcelona" });
-    expect(line).toContain("Free cancellation until Thu 7 Jan 2027, 18:00 (Barcelona time).");
+    expect(line).toBe(
+      "Flexible: free cancellation until Thu 7 Jan, 18:00. After that, no refund, also if you don't show up."
+      + " If the venue cancels this date, you get a full refund automatically.",
+    );
     const amsterdam = slotRefundPolicyLine({ policy: "flexible", hours: 3, day: "2027-07-08", startTime: "09:30", city: "Amsterdam" });
-    expect(amsterdam).toContain("Free cancellation until Thu 8 Jul 2027, 06:30 (Amsterdam time).");
+    expect(amsterdam).toContain("Flexible: free cancellation until Thu 8 Jul, 06:30.");
   });
 
   it("uses the policy accepted at checkout over a later change of the slot", () => {
     expect(bookingRefundPolicy({ refundPolicy: "flexible", refundHours: 12 }, { refundPolicy: "non_refundable" })).toEqual({ policy: "flexible", hours: 12 });
-    expect(bookingRefundPolicy({ refundPolicy: null }, { refundPolicy: "flexible", refundHours: 48 })).toEqual({ policy: "flexible", hours: 48 });
     expect(bookingRefundPolicy(null, null)).toEqual({ policy: "non_refundable", hours: 0 });
+  });
+
+  it("reads a booking without a copy as non-refundable, as cancelling it does", () => {
+    // Cancelling such a booking never refunds it (slotCancellationTerms), so
+    // its emails must not promise free cancellation from the slot's policy.
+    expect(bookingRefundPolicy({ refundPolicy: null }, { refundPolicy: "flexible", refundHours: 48 })).toEqual({ policy: "non_refundable", hours: 0 });
+    const terms = slotCancellationTerms({ refundPolicy: null, refundHours: null }, { slug: "slot-2027-01-08-1800-abcd", startDate: "2027-01-08T12:00:00Z", startTime: "18:00", city: "Barcelona" } as any);
+    expect(terms?.refundPolicy).toBe("non_refundable");
+    // No booking at all (nothing was sold yet): the slot's policy.
+    expect(bookingRefundPolicy(undefined, { refundPolicy: "flexible", refundHours: 48 })).toEqual({ policy: "flexible", hours: 48 });
+  });
+});
+
+describe("one wording of the refund policy everywhere (122.4)", () => {
+  it("is the same sentence on the slot detail, at checkout and in the emails", () => {
+    for (const slot of [
+      { refundPolicy: "non_refundable", refundHours: null },
+      { refundPolicy: "flexible", refundHours: 24 },
+      { refundPolicy: "flexible", refundHours: 3 },
+    ] as const) {
+      const start = slotTimeStartsAt({ venueCity: "Barcelona" }, "2027-01-08", "18:00");
+      const checkout = slotPolicyText({ refundPolicy: slot.refundPolicy, refundHours: slot.refundHours }, start, "Europe/Madrid");
+      const detail = slotRefundLine({ ...slot, venueCity: "Barcelona" }, start);
+      const email = slotRefundPolicyLine({ policy: slot.refundPolicy, hours: slot.refundHours ?? 0, day: "2027-01-08", startTime: "18:00", city: "Barcelona" });
+      expect(detail).toBe(checkout);
+      expect(email.startsWith(`${checkout} `)).toBe(true);
+    }
   });
 });
 

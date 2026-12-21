@@ -128,7 +128,7 @@ describe("booking confirmation of a venue slot", () => {
     const sent = captureSentEmail();
     const { notificationService } = await import("../notifications");
     await notificationService.sendBookingCreatedEmail("ana", SLOT_EVENT, { ...BOOKING, id: "booking-2", refundPolicy: "flexible", refundHours: 24 });
-    expect(sent[0].text).toContain("Free cancellation until Thu 7 Jan 2027, 18:00 (Barcelona time).");
+    expect(sent[0].text).toContain("Flexible: free cancellation until Thu 7 Jan, 18:00. After that, no refund, also if you don't show up.");
   });
 
   it("leaves the rules out when neither the slot nor the venue has any", async () => {

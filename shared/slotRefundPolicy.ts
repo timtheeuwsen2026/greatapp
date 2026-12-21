@@ -71,26 +71,31 @@ function formatMoment(moment: Date, timeZone: string): string {
   return formatInZone(moment, timeZone, { year: false });
 }
 
+/** What a non-refundable slot says, wherever the policy is shown. */
+export const NON_REFUNDABLE_TEXT = "Non-refundable: no refund if you cancel or don't show up.";
+
+/** Said after the free cancellation time of a flexible slot. */
+const AFTER_FREE_CANCELLATION = "After that, no refund, also if you don't show up.";
+
 /**
- * The policy in plain words, as the slot page, the checkout and the emails
- * say it.
+ * The policy in plain words: the one sentence the slot page, the checkout,
+ * the cancellation and the booking emails all say (each place puts its own
+ * layout around it). With a start, the last moment of free cancellation in
+ * the slot's city; without one (a day with several times), the hours.
  */
 export function slotPolicyText(
   snapshot: SlotPolicySnapshot,
   startsAt: Date | null | undefined,
   timeZone: string = DEFAULT_TIME_ZONE,
 ): string {
-  if (snapshot.refundPolicy !== "flexible") {
-    return "Non-refundable: if you cancel or don't show up, you don't get your money back.";
-  }
+  if (snapshot.refundPolicy !== "flexible") return NON_REFUNDABLE_TEXT;
   const deadline = slotRefundDeadline(snapshot, startsAt);
   if (!deadline) {
     const hours = snapshot.refundHours ?? 0;
-    return hours > 0
-      ? `Flexible: free cancellation until ${hours} ${hours === 1 ? "hour" : "hours"} before the start; after that no refund.`
-      : "Flexible: free cancellation until the start; after that no refund.";
+    const until = hours > 0 ? `${hours} ${hours === 1 ? "hour" : "hours"} before the start` : "the start";
+    return `Flexible: free cancellation until ${until}. ${AFTER_FREE_CANCELLATION}`;
   }
-  return `Flexible: free cancellation until ${formatMoment(deadline, timeZone)}; after that no refund.`;
+  return `Flexible: free cancellation until ${formatMoment(deadline, timeZone)}. ${AFTER_FREE_CANCELLATION}`;
 }
 
 /** The house rules that apply: the slot's own, else the venue's. Null when neither has any. */

@@ -157,9 +157,10 @@ describe("refund policy and cut-off on the detail (122.3, 122.4)", () => {
 
   it("flexible says until when, in the venue's city", () => {
     const start = slotTimeStartsAt({ venueCity: "Barcelona" }, "2027-01-07", "18:00");
-    expect(slotRefundLine({ refundPolicy: "flexible", refundHours: 24, venueCity: "Barcelona" }, start)).toBe("Free cancellation until Wed 6 Jan, 18:00.");
-    expect(slotRefundLine({ refundPolicy: "flexible", refundHours: 2 })).toBe("Free cancellation until 2 hours before your time.");
-    expect(slotRefundLine({ refundPolicy: "flexible", refundHours: null })).toBe("Free cancellation until the start.");
+    const after = "After that, no refund, also if you don't show up.";
+    expect(slotRefundLine({ refundPolicy: "flexible", refundHours: 24, venueCity: "Barcelona" }, start)).toBe(`Flexible: free cancellation until Wed 6 Jan, 18:00. ${after}`);
+    expect(slotRefundLine({ refundPolicy: "flexible", refundHours: 2 })).toBe(`Flexible: free cancellation until 2 hours before the start. ${after}`);
+    expect(slotRefundLine({ refundPolicy: "flexible", refundHours: null })).toBe(`Flexible: free cancellation until the start. ${after}`);
   });
 
   it("says the cut-off only when there is one", () => {

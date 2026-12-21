@@ -44,9 +44,16 @@ describe("the policy of a slot", () => {
   });
 
   it("says the policy in plain words, with the deadline in the city's time", () => {
-    expect(slotPolicyText(FINAL, START)).toBe("Non-refundable: if you cancel or don't show up, you don't get your money back.");
-    expect(slotPolicyText(FLEX, START, "Europe/Madrid")).toBe("Flexible: free cancellation until Wed 23 Dec, 18:00; after that no refund.");
-    expect(slotPolicyText(FLEX, null)).toBe("Flexible: free cancellation until 24 hours before the start; after that no refund.");
+    expect(slotPolicyText(FINAL, START)).toBe("Non-refundable: no refund if you cancel or don't show up.");
+    expect(slotPolicyText(FLEX, START, "Europe/Madrid")).toBe(
+      "Flexible: free cancellation until Wed 23 Dec, 18:00. After that, no refund, also if you don't show up.",
+    );
+    expect(slotPolicyText(FLEX, null)).toBe(
+      "Flexible: free cancellation until 24 hours before the start. After that, no refund, also if you don't show up.",
+    );
+    expect(slotPolicyText({ refundPolicy: "flexible", refundHours: null }, null)).toBe(
+      "Flexible: free cancellation until the start. After that, no refund, also if you don't show up.",
+    );
   });
 
   it("takes the slot's own house rules, else the venue's", () => {

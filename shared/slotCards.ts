@@ -1,4 +1,5 @@
-import { eventTimeZone, formatInZone } from "./eventTime";
+import { eventTimeZone } from "./eventTime";
+import { NON_REFUNDABLE_TEXT, slotPolicySnapshot, slotPolicyText } from "./slotRefundPolicy";
 import {
   formatSlotDay,
   formatSlotPrice,
@@ -203,7 +204,8 @@ export function houseRulesTeaser(rules: string | null | undefined, max = RULES_T
 
 // ── Refund policy and cut-off (122.3, 122.4) ────────────────────────────────
 
-export const NON_REFUNDABLE_LINE = "Non-refundable: no refund if you cancel or don't show up.";
+/** What a non-refundable slot says (the one wording, @shared/slotRefundPolicy). */
+export const NON_REFUNDABLE_LINE = NON_REFUNDABLE_TEXT;
 
 /** The time zone of a slot's clock times: its venue's city. */
 export function slotTimeZone(slot: SlotExtras): string {
@@ -211,19 +213,13 @@ export function slotTimeZone(slot: SlotExtras): string {
 }
 
 /**
- * The refund policy in one line (122.4). Flexible with a start: "Free
- * cancellation until Thu 8 Jan, 16:00." Without one (a day with several
- * times): "Free cancellation until 24 hours before your time."
+ * The refund policy in one line (122.4), worded as the checkout and the
+ * emails say it (slotPolicyText). Flexible with a start: "Flexible: free
+ * cancellation until Thu 8 Jan, 16:00. …". Without one (a day with several
+ * times): "… until 24 hours before the start. …".
  */
 export function slotRefundLine(slot: SlotExtras, startsAt?: Date | null): string {
-  if (slot.refundPolicy !== "flexible") return NON_REFUNDABLE_LINE;
-  const hours = Math.max(0, Math.floor(Number(slot.refundHours) || 0));
-  if (startsAt && !Number.isNaN(startsAt.getTime())) {
-    const until = new Date(startsAt.getTime() - hours * 60 * 60 * 1000);
-    return `Free cancellation until ${formatInZone(until, slotTimeZone(slot), { year: false })}.`;
-  }
-  if (!hours) return "Free cancellation until the start.";
-  return `Free cancellation until ${hours} ${hours === 1 ? "hour" : "hours"} before your time.`;
+  return slotPolicyText(slotPolicySnapshot(slot), startsAt && !Number.isNaN(startsAt.getTime()) ? startsAt : null, slotTimeZone(slot));
 }
 
 /** When one time of a slot starts, in its venue's city. */

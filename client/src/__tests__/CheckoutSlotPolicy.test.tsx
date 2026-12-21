@@ -67,7 +67,7 @@ const terms = {
   refundPolicy: 'non_refundable',
   refundHours: null,
   refundUntil: null,
-  policyText: "Non-refundable: if you cancel or don't show up, you don't get your money back.",
+  policyText: "Non-refundable: no refund if you cancel or don't show up.",
   houseRules: 'Arrive 10 minutes early. Late arrivals cannot join the class.',
   dateCancelled: false,
 };
@@ -125,7 +125,7 @@ describe('the checkout of a venue slot (122.4)', () => {
   it('shows the price, the policy and the house rules, and keeps Pay off until the box is ticked', async () => {
     renderCheckout();
 
-    expect(await screen.findByTestId('slot-checkout-policy')).toHaveTextContent("Non-refundable: if you cancel or don't show up");
+    expect(await screen.findByTestId('slot-checkout-policy')).toHaveTextContent("Non-refundable: no refund if you cancel or don't show up.");
     expect(screen.getByTestId('slot-checkout-house-rules')).toHaveTextContent('Arrive 10 minutes early.');
     expect(screen.getByTestId('slot-checkout-price')).toHaveTextContent('€16.00');
     expect(screen.getByTestId('slot-checkout-walk-in')).toHaveTextContent('€20.00');

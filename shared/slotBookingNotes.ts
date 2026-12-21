@@ -14,8 +14,9 @@
 import { liveCityByName } from "./cities";
 import { DEFAULT_TIME_ZONE, formatInZone } from "./eventTime";
 import { slotStartsAt } from "./venueOpenSlots";
+import { slotPolicyText, slotRefundHoursOf, slotRefundPolicyOf, type SlotRefundPolicy } from "./slotRefundPolicy";
 
-export type SlotRefundPolicy = "non_refundable" | "flexible";
+export type { SlotRefundPolicy };
 
 /** The slot's house rules when it has its own, else the venue's. Null when neither has any. */
 export function slotHouseRules(slotRules: string | null | undefined, venueRules: string | null | undefined): string | null {
@@ -36,22 +37,29 @@ export function cityTimeLabel(city: string | null | undefined): string | null {
   return live ? `${live.name} time` : null;
 }
 
-/** The policy a booking was sold under: what was accepted at checkout, else the slot's. */
+/**
+ * The policy a booking was sold under: the copy written on it at checkout. A
+ * booking without a copy (made before policies existed) is non-refundable,
+ * the same rule cancelling it follows (slotCancellationTerms), so an email
+ * never promises a refund that cancelling would not give. Without a booking
+ * at all, the slot's own policy.
+ */
 export function bookingRefundPolicy(
   booking: { refundPolicy?: string | null; refundHours?: number | null } | null | undefined,
   slot: { refundPolicy?: string | null; refundHours?: number | null } | null | undefined,
 ): { policy: SlotRefundPolicy; hours: number } {
-  const fromBooking = booking?.refundPolicy === "flexible" || booking?.refundPolicy === "non_refundable";
-  const source = fromBooking ? booking! : slot;
-  const policy: SlotRefundPolicy = source?.refundPolicy === "flexible" ? "flexible" : "non_refundable";
-  const hours = Math.max(0, Math.floor(Number(source?.refundHours) || 0));
+  const source = booking ?? slot;
+  const policy = slotRefundPolicyOf(source?.refundPolicy);
+  const hours = policy === "flexible" ? slotRefundHoursOf(source?.refundHours) ?? 0 : 0;
   return { policy, hours };
 }
 
 /**
- * The refund policy in a participant's email:
- *   "Non-refundable: no refund if you cancel or don't show up. …"
- *   "Free cancellation until Thu 7 Jan 2027, 18:00 (Barcelona time). …"
+ * The refund policy in a participant's email: the policy as every other place
+ * says it (@shared/slotRefundPolicy), then that a venue cancellation is
+ * refunded.
+ *   "Non-refundable: no refund if you cancel or don't show up. If the venue …"
+ *   "Flexible: free cancellation until Thu 7 Jan, 18:00. After that, … If the venue …"
  */
 export function slotRefundPolicyLine(opts: {
   policy: SlotRefundPolicy;
@@ -61,14 +69,14 @@ export function slotRefundPolicyLine(opts: {
   city?: string | null;
 }): string {
   const venueCancels = "If the venue cancels this date, you get a full refund automatically.";
-  if (opts.policy !== "flexible") {
-    return `Non-refundable: no refund if you cancel or don't show up. ${venueCancels}`;
-  }
   const zone = venueTimeZone(opts.city);
-  const start = slotStartsAt(opts.day, opts.startTime, zone);
-  const until = new Date(start.getTime() - opts.hours * 60 * 60 * 1000);
-  const label = cityTimeLabel(opts.city);
-  return `Free cancellation until ${formatInZone(until, zone)}${label ? ` (${label})` : ""}. After that, no refund, also if you don't show up. ${venueCancels}`;
+  const flexible = opts.policy === "flexible";
+  const text = slotPolicyText(
+    { refundPolicy: flexible ? "flexible" : "non_refundable", refundHours: flexible ? Math.max(0, Math.floor(Number(opts.hours) || 0)) : null },
+    slotStartsAt(opts.day, opts.startTime, zone),
+    zone,
+  );
+  return `${text} ${venueCancels}`;
 }
 
 /** "Thu 8 Jan 2027, 18:00 – 19:00": a slot time in its city, end on the same day or the next. */

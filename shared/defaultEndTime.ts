@@ -39,16 +39,38 @@ export function defaultEndTime(start: string): string {
 }
 
 /**
+ * How long a one-day event may run past midnight. An end at or before the
+ * start is read as the next day (the same as eventEndsAt does) only while the
+ * event then lasts no more than this: 22:00 to 00:15 is a late night, 18:00 to
+ * 17:00 (23 hours) is a typo.
+ */
+export const MAX_PAST_MIDNIGHT_HOURS = 12;
+
+/**
+ * True when this end can be right for this start on a one-day event: later
+ * the same day, or at or before the start and so the next day, as long as the
+ * event then lasts no more than 12 hours (22:00 to 00:15, 23:30 to 00:30, and
+ * the wrapped default 23:30 to 01:30). False when either is not a clock time.
+ * The event builder and the idea builder both ask this, so an end that one of
+ * them takes is never refused or replaced by the other.
+ */
+export function oneDayEndFits(start: string | null | undefined, end: string | null | undefined): boolean {
+  const from = minutesOf(start);
+  const to = minutesOf(end);
+  if (from === null || to === null) return false;
+  if (to > from) return true;
+  return to + 24 * 60 - from <= MAX_PAST_MIDNIGHT_HOURS * 60;
+}
+
+/**
  * An end that cannot be right for this start: not a clock time, or on a
- * one-day event at or before the start. The wrapped default itself (start
- * 23:30, end 01:30) is the one end that is allowed to be "before" the start.
+ * one-day event at or before the start by more than a night out (see
+ * oneDayEndFits).
  */
 function endIsWrong(start: string, end: string, sameDay: boolean): boolean {
-  const to = minutesOf(end);
-  if (to === null) return true;
-  const from = minutesOf(start);
-  if (from === null || !sameDay) return false;
-  return to <= from && end.slice(0, 5) !== defaultEndTime(start);
+  if (minutesOf(end) === null) return true;
+  if (minutesOf(start) === null || !sameDay) return false;
+  return !oneDayEndFits(start, end);
 }
 
 /**

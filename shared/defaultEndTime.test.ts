@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultEndTime, endTimeFor, isClockTime } from "./defaultEndTime";
+import { defaultEndTime, endTimeFor, isClockTime, oneDayEndFits } from "./defaultEndTime";
 
 describe("defaultEndTime", () => {
   it("adds two hours", () => {
@@ -35,6 +35,31 @@ describe("isClockTime", () => {
   });
 });
 
+describe("oneDayEndFits", () => {
+  it("takes an end later the same day", () => {
+    expect(oneDayEndFits("18:00", "21:30")).toBe(true);
+    expect(oneDayEndFits("08:00", "23:00")).toBe(true);
+  });
+
+  it("reads an end at or before the start as the next day for a night of up to 12 hours", () => {
+    expect(oneDayEndFits("22:00", "00:15")).toBe(true);
+    expect(oneDayEndFits("23:30", "00:30")).toBe(true);
+    expect(oneDayEndFits("23:30", "01:30")).toBe(true);
+    expect(oneDayEndFits("20:00", "08:00")).toBe(true);
+  });
+
+  it("refuses an end that would make the event longer than 12 hours", () => {
+    expect(oneDayEndFits("18:00", "17:00")).toBe(false);
+    expect(oneDayEndFits("18:00", "18:00")).toBe(false);
+    expect(oneDayEndFits("20:00", "08:01")).toBe(false);
+  });
+
+  it("is false without two clock times", () => {
+    expect(oneDayEndFits("", "20:00")).toBe(false);
+    expect(oneDayEndFits("18:00", "soon")).toBe(false);
+  });
+});
+
 describe("endTimeFor", () => {
   it("fills the end when the start is first set", () => {
     expect(endTimeFor({ start: "18:00", end: "", previousStart: "", sameDay: true })).toBe("20:00");
@@ -61,6 +86,12 @@ describe("endTimeFor", () => {
     expect(endTimeFor({ start: "23:30", end: "", previousStart: "", sameDay: true })).toBe("01:30");
     expect(endTimeFor({ start: "23:30", end: "01:30", sameDay: true })).toBe("01:30");
     expect(endTimeFor({ start: "23:45", end: "01:30", previousStart: "23:30", sameDay: true })).toBe("01:45");
+  });
+
+  it("keeps a loaded end past midnight, the event builder used to replace it with the default", () => {
+    expect(endTimeFor({ start: "22:00", end: "00:15", sameDay: true })).toBe("00:15");
+    expect(endTimeFor({ start: "23:30", end: "00:30", sameDay: true })).toBe("00:30");
+    expect(endTimeFor({ start: "22:00:00", end: "00:15:00", sameDay: true })).toBe("00:15:00");
   });
 
   it("fills a loaded draft that has a start but no end", () => {

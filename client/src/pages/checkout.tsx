@@ -25,6 +25,7 @@ import { normalizeImageUrl, getBaseUrl } from "@/lib/utils";
 import { getAttribution, clearAttribution } from "@/hooks/usePromoterAttribution";
 import { ensurePostCheckoutReferral } from "@/lib/postCheckoutReferral";
 import { formatGroupNumbers } from "@/lib/participantCounts";
+import { SlotCheckoutTerms, SlotPayLocked, isSlotTerms, type SlotCheckoutTermsData } from "@/components/SlotCheckoutTerms";
 
 type Experience = {
   id: string;
@@ -77,9 +78,11 @@ const stripePromise = stripePublishableKey
   ? loadStripe(stripePublishableKey)
   : Promise.resolve(null);
 
-const CheckoutForm = ({ experience, paymentInfo, paymentMode }: {
+const CheckoutForm = ({ experience, paymentInfo, paymentMode, payBlocked = false }: {
   experience: Experience;
   paymentMode: 'deposit' | 'full';
+  /** A venue slot whose refund policy and house rules are not ticked (122.4): Pay stays off. */
+  payBlocked?: boolean;
   paymentInfo: {
     isMVGExperience: boolean;
     isDepositPayment: boolean;
@@ -117,7 +120,7 @@ const CheckoutForm = ({ experience, paymentInfo, paymentMode }: {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!stripe || !elements) {
+    if (!stripe || !elements || payBlocked) {
       return;
     }
 
@@ -304,9 +307,15 @@ const CheckoutForm = ({ experience, paymentInfo, paymentMode }: {
         </div>
       )}
       
+      {payBlocked && (
+        <p className="text-sm text-amber-700" data-testid="text-slot-pay-blocked">
+          Tick the box above to accept the refund policy and the house rules. Then you can pay.
+        </p>
+      )}
+
       <Button
         type="submit"
-        disabled={isSubmitting}
+        disabled={isSubmitting || payBlocked}
         className="w-full bg-gradient-to-br from-blue-600 to-purple-600 text-white font-semibold hover:from-blue-700 hover:to-purple-700 disabled:from-gray-300 disabled:to-gray-300 disabled:text-gray-500 disabled:opacity-100 transition-all shadow-md hover:shadow-lg"
         size="lg"
         data-testid="button-complete-booking"
@@ -451,6 +460,18 @@ export default function Checkout() {
     enabled: !!experienceId && isAuthenticated,
   });
 
+  // A venue slot time (Tim, 122.4): its refund policy and house rules are
+  // shown here, and the participant ticks a box before a payment is set up.
+  // Any other event answers isSlot: false and nothing changes.
+  const { data: slotTermsData, isLoading: slotTermsLoading } = useQuery<SlotCheckoutTermsData>({
+    queryKey: ["/api/slot-checkout", experienceId],
+    enabled: !!experienceId && isAuthenticated,
+  });
+  const slotTerms = isSlotTerms(slotTermsData) ? slotTermsData : null;
+  const [slotAccepted, setSlotAccepted] = useState(false);
+  // Read when the payment is set up, which can run from an effect.
+  const slotAcceptedRef = useRef(false);
+
   // No separate booking count here (Tim, 8 Dec): booking-stats counted test
   // bookings too, so it said 3 where the group progress said 2. The group
   // progress and the event's own count are the one count.
@@ -487,6 +508,7 @@ export default function Checkout() {
       };
       if (discountToken) body.discountToken = discountToken;
       if (userPrice !== undefined) body.userPrice = userPrice;
+      if (slotAcceptedRef.current) body.acceptSlotPolicy = true;
 
       const res = await apiRequest("POST", "/api/create-payment-intent", body);
       const data = await res.json();
@@ -604,6 +626,8 @@ export default function Checkout() {
       // Several ticket types and none picked yet — show the picker instead of
       // asking the server to guess (it answers "Select a ticket before checkout").
       if (!ticketSkuId && ticketSkus.length > 1) return;
+      // Whether this is a venue slot decides whether the payment waits for the tick.
+      if (slotTermsLoading) return;
 
       // Check if the selected ticket is PWYW before auto-creating the PaymentIntent
       const selectedTicket = ticketSkuId
@@ -616,11 +640,21 @@ export default function Checkout() {
         setPwywMin(min);
         setPwywPrice(suggested);
         setPwywReady(true); // Show the price input UI — don't auto-create PI yet
-      } else {
+      } else if (!slotTerms || slotAcceptedRef.current) {
+        // A venue slot sets up its payment once the box is ticked.
         createPaymentIntent(paymentMode);
       }
     }
-  }, [experience, experienceId, isAuthenticated, authLoading, toast, pwywReady, pwywSubmitted, ticketSkuId]);
+  }, [experience, experienceId, isAuthenticated, authLoading, toast, pwywReady, pwywSubmitted, ticketSkuId, slotTermsLoading, !!slotTerms]);
+
+  /** The slot's tick box. The first tick sets up the payment; unticking turns Pay off again. */
+  const handleSlotAccepted = (next: boolean) => {
+    setSlotAccepted(next);
+    slotAcceptedRef.current = next;
+    if (next && experience && !clientSecret && !paymentIntentLoading && !freeRsvpInfo && !pwywReady) {
+      createPaymentIntent(paymentMode);
+    }
+  };
 
   // Once PWYW user has submitted their price, create the PaymentIntent with it
   useEffect(() => {
@@ -667,6 +701,8 @@ export default function Checkout() {
         // link: the server prices this request on its own, and without the token
         // it priced the ticket at the full amount while the buyer was told 100% off.
         discountToken: discountToken || undefined,
+        // A venue slot (122.4): the tick given on this page.
+        ...(slotAcceptedRef.current ? { acceptSlotPolicy: true } : {}),
       });
       const data = await response.json();
       clearAttribution();
@@ -1049,10 +1085,14 @@ export default function Checkout() {
                 ))}
               </div>
 
+              {slotTerms && (
+                <SlotCheckoutTerms terms={slotTerms} accepted={slotAccepted} onAcceptedChange={handleSlotAccepted} />
+              )}
+
               <Button
                 className="w-full"
                 onClick={handlePwywSubmit}
-                disabled={pwywPrice < pwywMin || isUnchargeable}
+                disabled={pwywPrice < pwywMin || isUnchargeable || (!!slotTerms && !slotAccepted)}
               >
                 {pwywPrice === 0 && pwywMin === 0
                   ? 'Confirm Free RSVP'
@@ -1065,7 +1105,10 @@ export default function Checkout() {
     );
   }
 
-  if (!clientSecret || paymentIntentLoading) {
+  // A venue slot shows its booking page, policy and tick box before any
+  // payment exists; the payment form follows the tick.
+  const awaitingSlotTick = !!slotTerms && !clientSecret && !freeRsvpInfo;
+  if (!awaitingSlotTick && (!clientSecret || paymentIntentLoading)) {
     return (
       <div className="min-h-screen bg-gray-50">
         <Navigation />
@@ -1316,7 +1359,8 @@ export default function Checkout() {
                 </div>
 
                 <div className="text-xs text-gray-500">
-                  {experience.requireMinimumParticipants && experience.escrowEnabled ? (
+                  {/* A venue slot says its own refund policy beside Pay; no generic promise here. */}
+                  {slotTerms || (experience.requireMinimumParticipants && experience.escrowEnabled) ? (
                     <p>• Secure payment processing with Stripe</p>
                   ) : (
                     <>
@@ -1335,9 +1379,28 @@ export default function Checkout() {
               <CardTitle>Payment Details</CardTitle>
             </CardHeader>
             <CardContent>
-              <Elements stripe={stripePromise} options={{ clientSecret }} key={clientSecret}>
-                <CheckoutForm experience={experience} paymentInfo={paymentInfo} paymentMode={paymentMode} />
-              </Elements>
+              {slotTerms && (
+                <div className="mb-4">
+                  <SlotCheckoutTerms
+                    terms={slotTerms}
+                    accepted={slotAccepted}
+                    onAcceptedChange={handleSlotAccepted}
+                    disabled={paymentIntentLoading}
+                  />
+                </div>
+              )}
+              {clientSecret ? (
+                <Elements stripe={stripePromise} options={{ clientSecret }} key={clientSecret}>
+                  <CheckoutForm
+                    experience={experience}
+                    paymentInfo={paymentInfo}
+                    paymentMode={paymentMode}
+                    payBlocked={!!slotTerms && !slotAccepted}
+                  />
+                </Elements>
+              ) : (
+                <SlotPayLocked loading={paymentIntentLoading} />
+              )}
             </CardContent>
           </Card>
         </div>

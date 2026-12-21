@@ -5927,6 +5927,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     discountToken?: string | null;
     /** Set only when rebuilding a booking for a payment Stripe has already taken. */
     paymentAlreadyCaptured?: boolean;
+    /** A venue slot time: the participant ticked the refund policy and house rules (122.4). */
+    acceptSlotPolicy?: boolean;
     /** The buyer's email from their auth session — used to self-heal a missing users row. */
     buyerEmail?: string | null;
   };
@@ -6251,6 +6253,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const addonOptions = getTicketAddons(selectedTicket);
       const paidIntent = stripePaymentIntentId && !stripePaymentIntentId.startsWith('pi_sandbox_')
         ? await stripe.paymentIntents.retrieve(stripePaymentIntentId) : null;
+      // A venue slot time (122.4): the refund policy accepted at checkout is
+      // copied onto the booking, and cancelling reads that copy.
+      let slotPolicyFields = {};
+      if (slotEvent) {
+        const slotPolicy = slotEvents.bookingPolicy(slotEvent, {
+          intentMetadata: paidIntent?.metadata ?? null,
+          accepted: input.acceptSlotPolicy === true,
+          hasPayment: !!stripePaymentIntentId,
+        });
+        if (!slotPolicy.ok) return { status: slotPolicy.status, body: { message: slotPolicy.message, code: slotPolicy.code } };
+        slotPolicyFields = slotPolicy.fields;
+      }
       const purchasedAddons = paidIntent ? addonItemsFromMetadata(paidIntent.metadata) : null;
       let addonItems;
       try {
@@ -6524,6 +6538,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // moment it exists: it is what gets scanned at the door and at the
           // counter, and a booking without one cannot be checked in.
           qrToken: randomBytes(32).toString("hex"),
+          ...slotPolicyFields,
         }, { paymentInFlight });
       } catch (insertError: any) {
         if (insertError instanceof BookingCapacityError) {
@@ -9259,6 +9274,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (bookingClosedMessage(experience)) {
         return res.status(409).json({ message: bookingClosedMessage(experience) });
       }
+      // A venue slot time (122.4): the refund policy and house rules must be
+      // accepted with the tick box first, and a date the venue cancelled
+      // can't be paid for.
+      const slotEvent = await slotEvents.forExperience(experienceId);
+      const slotRefusal = slotEvent ? slotEvents.checkoutRefusal(slotEvent, experience, req.body) : null;
+      if (slotRefusal) return res.status(slotRefusal.status).json({ message: slotRefusal.message, code: slotRefusal.code });
       const isMVGExperience = experience.requireMinimumParticipants;
       const ticketSkus = experience.ticketSkus as any[] || [];
 
@@ -9520,8 +9541,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // A paid open slot time whose minimum is not reached yet (Tim, 11 Dec):
       // the card is only held. The minimum-group engine charges it once the
       // minimum is reached, and releases it when it is not.
-      const cardHold = slotEvents.holdsCard(await slotEvents.forExperience(experienceId), experience);
+      const cardHold = slotEvents.holdsCard(slotEvent, experience);
       if (cardHold) paymentIntentData.capture_method = "manual";
+      // The policy the participant just accepted, so the booking keeps it
+      // even when it is rebuilt from the payment alone.
+      if (slotEvent) Object.assign(paymentIntentData.metadata, slotEvents.checkoutMetadata(slotEvent));
 
       const paymentIntent = await stripe.paymentIntents.create(paymentIntentData);
       res.json({

@@ -18,6 +18,7 @@ import { isAuthenticated } from "./supabaseAuth";
 import { refuseSlotOnUnapprovedVenue } from "./venueSlotGate";
 import { bookedBySlot, cityNow, registerSlotBookingRoutes, slotAsInput, slotColumns } from "./slotBookings";
 import { registerSlotCheckoutRoutes } from "./slotCheckout";
+import { registerSlotCheckoutTermsRoutes } from "./slotCheckoutTerms";
 import { registerSlotDateCancellationRoutes, withdrawSlotGuard } from "./slotDateCancellation";
 import { registerSavedSlotRoutes } from "./savedSlots";
 
@@ -393,6 +394,8 @@ export function registerProfileAndSlotRoutes(app: Express) {
   // times through the event checkout and saved slots (Tim, 11 Dec).
   registerSlotBookingRoutes(app);
   registerSlotCheckoutRoutes(app);
+  // The checkout's refund policy and house rules, and the venue cancelling a date (122.4).
+  registerSlotCheckoutTermsRoutes(app);
   registerSlotDateCancellationRoutes(app);
   registerSavedSlotRoutes(app);
 

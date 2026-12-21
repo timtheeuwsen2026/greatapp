@@ -9,6 +9,7 @@ import { depositAfterDiscount } from "@shared/discountLinks";
 import { isMvgDeadlineDue } from "../mvgDeadlineRules";
 import { slotMinimum } from "@shared/venueOpenSlots";
 import { routeFunction, routeResponse } from "../../tests/routeHarness";
+import { slotBookingPolicy, slotCheckoutMetadata, slotCheckoutRefusal } from "@shared/slotRefundPolicy";
 
 /**
  * Paid open slot times are real bookings (Tim, 11 Dec): a hidden event per
@@ -93,6 +94,10 @@ function slotEventsFor(hold: boolean, outcome: any = { groupMet: false, justMet:
     holdsCard: vi.fn(() => hold),
     afterBooking: vi.fn(async () => outcome),
     bookingMessage: vi.fn(() => "Reserved for Mon 14 Dec, 13:00. 1 of 4 people are in."),
+    // The real refund-policy hooks (122.4).
+    checkoutRefusal: slotCheckoutRefusal,
+    checkoutMetadata: slotCheckoutMetadata,
+    bookingPolicy: slotBookingPolicy,
   };
 }
 
@@ -122,7 +127,7 @@ describe("create-payment-intent for a slot time", () => {
   it("only holds the card while the minimum is not reached", async () => {
     const { route, create } = intentRoute(experience(), slotEventsFor(true));
     const response = routeResponse();
-    await route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 2 } }, response);
+    await route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 2, acceptSlotPolicy: true } }, response);
     expect(response.statusCode).toBe(200);
     expect(response.body).toMatchObject({ cardHold: true, fullPrice: 20 });
     expect(create.mock.calls[0][0]).toMatchObject({ amount: 2000, capture_method: "manual" });
@@ -131,7 +136,7 @@ describe("create-payment-intent for a slot time", () => {
   it("charges at once when there is no minimum to wait for", async () => {
     const { route, create } = intentRoute(experience({ requireMinimumParticipants: false }), slotEventsFor(false));
     const response = routeResponse();
-    await route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 1 } }, response);
+    await route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 1, acceptSlotPolicy: true } }, response);
     expect(response.body.cardHold).toBe(false);
     expect(create.mock.calls[0][0].capture_method).toBeUndefined();
   });

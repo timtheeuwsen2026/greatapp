@@ -22,6 +22,9 @@ import {
 } from "@shared/venueOpenSlots";
 import {
   SLOT_DATE_CANCELLED_MESSAGE,
+  slotBookingPolicy,
+  slotCheckoutMetadata,
+  slotCheckoutRefusal,
 } from "@shared/slotRefundPolicy";
 import { isAuthenticated } from "./supabaseAuth";
 import { cityNow, liveSlot, slotAddonsFrom, slotTimesFor } from "./slotBookings";
@@ -326,6 +329,12 @@ export const slotEvents = {
   holdsCard,
   afterBooking,
   bookingMessage,
+  // The refund policy and house rules, accepted with the tick box (122.4):
+  // asked before a payment is set up, stamped on the PaymentIntent, copied
+  // onto the booking (@shared/slotRefundPolicy).
+  checkoutRefusal: slotCheckoutRefusal,
+  checkoutMetadata: slotCheckoutMetadata,
+  bookingPolicy: slotBookingPolicy,
 };
 
 // ── Book a paid time ────────────────────────────────────────────────────────

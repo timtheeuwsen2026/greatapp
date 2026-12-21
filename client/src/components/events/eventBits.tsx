@@ -203,6 +203,7 @@ export function SlotRow({ slot, day, days, times }: { slot: ListedOpenSlot & Slo
   const href = slotHref(slot, day);
   const cover = slotCover(slot);
   const dates = days && days.length > 1 ? days : null;
+  const spots = slotSpotsText(slot, day);
   return (
     <li className="flex items-center gap-3 rounded-2xl border bg-white p-3 dark:bg-gray-900" data-testid={`slot-row-${slot.id}-${day}`}>
       <Link href={href} className="flex min-w-0 flex-1 items-center gap-3">
@@ -218,8 +219,11 @@ export function SlotRow({ slot, day, days, times }: { slot: ListedOpenSlot & Slo
           </span>
           <span className="block truncate font-bold text-gray-950 dark:text-white">{slot.title}</span>
           {slot.description && <span className="block truncate text-sm text-gray-700 dark:text-gray-300">{slot.description}</span>}
-          <span className="block truncate text-sm text-gray-500">
-            {[formatSlotTime(slot), slot.venueName, slotSpotsText(slot, day)].filter(Boolean).join(" · ")}
+          {/* The venue is named on the first line already. The spots wrap
+              instead of being cut off: they must stay readable on a phone. */}
+          <span className="block text-sm text-gray-500">
+            {formatSlotTime(slot)}
+            {spots && <> · <span data-testid={`slot-row-spots-${slot.id}`}>{spots}</span></>}
           </span>
           {dates && (
             // Two lines on a phone: the dates must stay readable.

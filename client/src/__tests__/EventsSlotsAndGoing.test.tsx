@@ -99,7 +99,7 @@ describe('Events: open slots and Going', () => {
     const row = await screen.findByTestId(`slot-row-casa-${tomorrow}`);
     expect(row.textContent).toContain('La Casa Coffee');
     expect(row.textContent).toContain('12:00 to 13:00');
-    expect(row.textContent).toContain('4 left');
+    expect(within(row).getByTestId('slot-row-spots-casa').textContent).toBe('4 left');
     // A venue slot shows its amount (point 122); events keep the ticket type.
     expect(within(row).getByTestId('slot-row-price-casa').textContent).toBe('€10 per person');
     expect(within(row).getByTestId(`slot-book-casa-${tomorrow}`).textContent).toBe('Book');
@@ -131,6 +131,25 @@ describe('Events: open slots and Going', () => {
       const row = await screen.findByTestId(`slot-row-casa-${tomorrow}`);
       expect(within(row).getByTestId('slot-row-price-casa-amount').textContent).toBe('€20 per person');
       expect(within(row).getByTestId('slot-row-price-casa-walk-in').textContent).toBe('€25');
+    } finally {
+      data['/api/venue-open-slots'] = [
+        laCasa,
+        { ...laCasa, id: 'ams', venueName: 'Amsterdam Cafe', venueSlug: 'ams-cafe', venueCity: 'Amsterdam' },
+        { ...laCasa, id: 'draft', status: 'draft' },
+      ];
+    }
+  });
+
+  it('shows the spots on a line that wraps, so Sold out stays readable on a phone', async () => {
+    data['/api/venue-open-slots'] = [{ ...laCasa, repeatWeeks: 1, booked: { [`${tomorrow}|12:00`]: 4 } }];
+    try {
+      renderEvents();
+      const row = await screen.findByTestId(`slot-row-casa-${tomorrow}`);
+      const spots = within(row).getByTestId('slot-row-spots-casa');
+      expect(spots.textContent).toBe('Sold out');
+      // No line that cuts its end off holds the spots, and the venue named on the first line is not said again.
+      expect(spots.closest('.truncate')).toBeNull();
+      expect(spots.parentElement!.textContent).toBe('12:00 to 13:00 · Sold out');
     } finally {
       data['/api/venue-open-slots'] = [
         laCasa,

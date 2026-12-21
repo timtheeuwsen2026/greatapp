@@ -1,7 +1,7 @@
 import { Link } from "wouter";
 import { activityById, currentCategory, eventCategoryLabel, type EventCategoryId } from "@shared/eventCategories";
 import { eventStartsAt, eventTimeZone, formatInZone, parseClockTime } from "@shared/eventTime";
-import { formatSlotTime, formatSpotsLeft, slotBookHref, slotIsFree, slotTicketType, slotTimesWithSpots, type ListedOpenSlot, slotBookingLine, slotDaySummary } from "@shared/venueOpenSlots";
+import { formatSlotDay, formatSlotTime, formatSpotsLeft, slotBookHref, slotIsFree, slotTicketType, slotTimesWithSpots, type ListedOpenSlot, slotBookingLine, slotDaySummary, SLOT_SOLD_OUT } from "@shared/venueOpenSlots";
 import { formatSeriesDays, slotPriceView, type SlotExtras } from "@shared/slotCards";
 import { GoingBadge } from "./GoingBadge";
 import { SlotPrice } from "./SlotPrice";
@@ -188,6 +188,17 @@ export function slotSpotsText(slot: ListedOpenSlot, day: string): string {
   return slotDaySummary(slot, day);
 }
 
+/**
+ * A series whose first date is sold out while more dates come: the card and
+ * the row say "Sold out on Wed 23 Dec · other dates open", not a plain Sold
+ * out that reads as if the whole series were full. Null otherwise.
+ */
+export function slotSoldOutOnText(slot: ListedOpenSlot, day: string, days: string[] = [day]): string | null {
+  const times = slotTimesWithSpots(slot, day, slot.booked || {});
+  const soldOut = times.length > 0 && times.every((time) => time.full);
+  return soldOut && days.length > 1 ? `${SLOT_SOLD_OUT} on ${formatSlotDay(day)} · other dates open` : null;
+}
+
 /** What Book does, in a line, when the venue wrote no line of its own. */
 export function slotBookLine(slot: ListedOpenSlot): string {
   return slotBookingLine(slot, slot.venueName);
@@ -203,7 +214,7 @@ export function SlotRow({ slot, day, days, times }: { slot: ListedOpenSlot & Slo
   const href = slotHref(slot, day);
   const cover = slotCover(slot);
   const dates = days && days.length > 1 ? days : null;
-  const spots = slotSpotsText(slot, day);
+  const spots = slotSoldOutOnText(slot, day, days) ?? slotSpotsText(slot, day);
   return (
     <li className="flex items-center gap-3 rounded-2xl border bg-white p-3 dark:bg-gray-900" data-testid={`slot-row-${slot.id}-${day}`}>
       <Link href={href} className="flex min-w-0 flex-1 items-center gap-3">

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { weekdayOf } from '@shared/venueOpenSlots';
+import { formatSlotDay, weekdayOf } from '@shared/venueOpenSlots';
 
 // Tim, 7 Dec: a venue's Live open slot showed only on the venue page, not in
 // the Events list or cards; and cards of events he had booked did not say so.
@@ -150,6 +150,21 @@ describe('Events: open slots and Going', () => {
       // No line that cuts its end off holds the spots, and the venue named on the first line is not said again.
       expect(spots.closest('.truncate')).toBeNull();
       expect(spots.parentElement!.textContent).toBe('12:00 to 13:00 · Sold out');
+    } finally {
+      data['/api/venue-open-slots'] = [
+        laCasa,
+        { ...laCasa, id: 'ams', venueName: 'Amsterdam Cafe', venueSlug: 'ams-cafe', venueCity: 'Amsterdam' },
+        { ...laCasa, id: 'draft', status: 'draft' },
+      ];
+    }
+  });
+
+  it('says a sold-out first date as the Swipe card does when other dates are open', async () => {
+    data['/api/venue-open-slots'] = [{ ...laCasa, booked: { [`${tomorrow}|12:00`]: 4 } }];
+    try {
+      renderEvents();
+      const row = await screen.findByTestId(`slot-row-casa-${tomorrow}`);
+      expect(within(row).getByTestId('slot-row-spots-casa').textContent).toBe(`Sold out on ${formatSlotDay(tomorrow)} · other dates open`);
     } finally {
       data['/api/venue-open-slots'] = [
         laCasa,

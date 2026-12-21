@@ -233,7 +233,12 @@ function VenueOrderSheetContent() {
                     ) : (
                       <td className="px-3 py-2 text-right">{euro(row.amount)}</td>
                     )}
-                    <td className="px-3 py-2"><Badge className={STATUS_CLASS[row.status]}>{orderStatusLabel(row.status)}</Badge></td>
+                    <td className="px-3 py-2">
+                      {/* Disputed with the bank: not a plain green Paid while the money is held back. */}
+                      {row.disputed
+                        ? <Badge className="bg-red-100 text-red-800" data-testid={`order-status-${row.bookingId}`}>Disputed</Badge>
+                        : <Badge className={STATUS_CLASS[row.status]} data-testid={`order-status-${row.bookingId}`}>{orderStatusLabel(row.status)}</Badge>}
+                    </td>
                     <td className="px-3 py-2">
                       {row.addons.length > 0 && live ? (
                         <label className="flex cursor-pointer items-center gap-2">

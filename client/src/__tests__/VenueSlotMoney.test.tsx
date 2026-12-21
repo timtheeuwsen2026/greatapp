@@ -144,6 +144,8 @@ describe('the order sheet of a slot time: money per booking (122.8)', () => {
     expect(screen.getByTestId('order-paid-b3').textContent).toContain('Cancelled without refund: still paid to you');
     expect(screen.getByTestId('order-paid-b4').textContent).toContain('Test booking, not paid out');
     expect(screen.getByTestId('order-paid-b5').textContent).toContain('Disputed with the bank, not paid out');
+    expect(screen.getByTestId('order-status-b5').textContent).toBe('Disputed');
+    expect(screen.getByTestId('order-status-b1').textContent).toBe('Paid');
     expect(screen.getByTestId('order-sheet-money-receive').textContent).toBe('€49.00');
     expect(screen.getByTestId('order-sheet-money-line').textContent).toBe('Great price €60 · Great\'s fee €11 · You receive €49');
   });

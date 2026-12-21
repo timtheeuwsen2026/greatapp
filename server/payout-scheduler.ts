@@ -396,9 +396,15 @@ export async function executeExperiencePayout(
 
   // For B2B upfront deals (venue_sponsored, upfront_rental) there are no attendee
   // bookings — use the preset amount stored when the deal payment was confirmed.
+  // Any other event is paid from its bookings only. Its preset is the booking
+  // total from when the row was written, so when every booking was refunded or
+  // disputed since, it would pay out money that went back (a slot time whose
+  // one participant cancelled in time is the common case).
+  const presetCounts = bookingGrossCents === 0 && presetGrossCents > 0
+    && await hasPaidUpfrontDeal(experienceId);
   const grossAmountCents = resolvePayoutGrossCents(
     bookingGrossCents,
-    presetGrossCents,
+    presetCounts ? presetGrossCents : 0,
     additionalGrossCents,
   );
 
@@ -1296,6 +1302,16 @@ export async function buildDefaultRecipients(
   return recipients;
 }
 
+/**
+ * Was this event paid for upfront by a venue (a sponsorship or a rental)?
+ * Only then is a payout row's stored total money of its own; for any other
+ * event the total is the sum of its bookings when the row was written.
+ */
+async function hasPaidUpfrontDeal(experienceId: string): Promise<boolean> {
+  const contract = await storage.getVenueContractByExperience(experienceId);
+  return (contract as any)?.sponsorshipPaymentStatus === "paid";
+}
+
 // ─── Public utility: schedule payout for an experience ───────────────────────
 
 /**
@@ -1322,6 +1338,14 @@ export async function scheduleExperiencePayout(
   // Nothing collected (a free event): nothing to schedule (66.29d). A paid
   // booking later schedules it as usual.
   if (!(totalGrossCents > 0)) {
+    // Every paid booking was refunded or disputed after the row was written:
+    // the row must not keep the old total, which the Earnings tab and the
+    // admin read. An upfront deal's total is the deal's own money and stays.
+    const existing = await storage.getScheduledPayoutByExperience(experienceId);
+    if (existing?.status === "pending" && Number(existing.totalGrossAmountCents || 0) > 0
+      && !(await hasPaidUpfrontDeal(experienceId))) {
+      await storage.updateScheduledPayout(existing.id, { totalGrossAmountCents: 0 });
+    }
     console.log(`[Payout Scheduler] ${experienceId}: nothing collected, no payout scheduled`);
     return;
   }

@@ -74,7 +74,7 @@ const EVENT = {
   venueCompensationModel: "revenue_share", venueRevenueSharePct: "80", creatorPct: "85", currency: "eur", status: "approved",
 };
 
-function payout(experience: any, rows: any[]) {
+function payout(experience: any, rows: any[], options: { upfrontDeal?: boolean } = {}) {
   const storage = {
     getCreatorProfile: vi.fn(async (id: string) => ({ stripeAccountId: `${id}-account` })),
     getExperience: vi.fn(async () => experience),
@@ -103,6 +103,7 @@ function payout(experience: any, rows: any[]) {
     resolvePartnerPayoutAccount: async (_id: string, profile?: any) => profile,
     payoutEmailTarget: async (_userId: string | null, type: string) => ({ email: `${type}@example.test` }),
     formatPayoutAmount, createChargeAllocator, chargeSourcesFor: async () => [], transferredForPayout: async () => 0,
+    hasPaidUpfrontDeal: async () => !!options.upfrontDeal, FREE_EVENT_NO_PAYOUT: "Nothing to pay out",
     storage, db, stripe, buildDefaultRecipients, calculateSplitAmount, eventFeeRates, bookingPlatformFeeCents,
     isExperiencePayoutEligible, isPayoutBooking, resolvePayoutGrossCents, sumBookingPayoutGrossCents,
     sumVenuePricedAddonCents, resolveVenuePayoutAccount, sumBookingTicketQuantity, calculateTicketDeductionCents,
@@ -110,13 +111,14 @@ function payout(experience: any, rows: any[]) {
     PAYABLE_BOOKING_STATUSES: ["confirmed", "fully_paid", "deposit_paid"],
     notificationService: { sendPayoutInitiatedEmail },
   }, undefined, source);
-  const run = async () => {
-    await execute(experience.id, "payout-1");
+  const run = async (presetGrossCents = 0) => {
+    await execute(experience.id, "payout-1", presetGrossCents, 0);
     const completed = storage.updateScheduledPayout.mock.calls.at(-1)?.[1] as any;
     return {
       transfers: stripe.transfers.create.mock.calls.map(([t]: any[]) => [t.destination, t.amount]),
       feeCents: completed?.platformFeeAmountCents,
       grossCents: completed?.totalGrossAmountCents,
+      status: completed?.status,
     };
   };
   const plan = () => execute(experience.id, "payout-1", 0, 0, { dryRun: true });
@@ -126,7 +128,7 @@ function payout(experience: any, rows: any[]) {
 describe("the venue is paid the great price minus Great's fee (122.8)", () => {
   it("€20 slot: fee €4, venue €16", async () => {
     const result = await payout(SLOT_EVENT, [await slotBooking(20)]).run();
-    expect(result).toEqual({ transfers: [["reboot-account", 1600]], feeCents: 400, grossCents: 2000 });
+    expect(result).toMatchObject({ transfers: [["reboot-account", 1600]], feeCents: 400, grossCents: 2000 });
   });
 
   it("€10 slot: fee €2, venue €8", async () => {
@@ -176,7 +178,7 @@ describe("the venue is paid the great price minus Great's fee (122.8)", () => {
     const pwyw = await slotBooking(1);
     expect(pwyw).toMatchObject({ platformFeeAmount: "1.00" });
     const result = await payout(SLOT_EVENT, [pwyw]).run();
-    expect(result).toEqual({ transfers: [], feeCents: 100, grossCents: 100 });
+    expect(result).toMatchObject({ transfers: [], feeCents: 100, grossCents: 100 });
   });
 
   it("takes no fee from the venue's add-ons: €20 spot plus a €3 coffee pays the venue €3 and €16", async () => {
@@ -213,7 +215,7 @@ describe("events keep their percentage (regression)", () => {
       ticketPlatformFeePct: "15", addonPlatformFeePct: "0" };
     const harness = payout(EVENT, [ticket]);
     const result = await harness.run();
-    expect(result).toEqual({ transfers: [["cafe-account", 1600], ["organiser-account", 100]], feeCents: 300, grossCents: 2000 });
+    expect(result).toMatchObject({ transfers: [["cafe-account", 1600], ["organiser-account", 100]], feeCents: 300, grossCents: 2000 });
     const plan: any = await payout(EVENT, [ticket]).plan();
     expect(plan.ticketFeePct).toBe(15);
     expect(plan.slotFeeRules).toBeUndefined();
@@ -485,4 +487,35 @@ describe("admin sets the platform default", () => {
 
 it("the starting bands give Tim's three examples", () => {
   expect([10, 20, 35].map((price) => slotFeeFor(price, 1, DEFAULT_SLOT_FEE_SETTINGS).fee)).toEqual([2, 4, 6]);
+});
+
+describe("a payout row written before every booking went back pays nothing", () => {
+  it("a slot time whose one booking was refunded since: no transfer, the row is cancelled", async () => {
+    const refunded = await slotBooking(20, { status: "refunded" });
+    const result = await payout(SLOT_EVENT, [refunded]).run(2000);
+    expect(result).toMatchObject({ transfers: [], grossCents: 0, status: "cancelled" });
+  });
+
+  it("a slot time whose one booking is disputed: no transfer", async () => {
+    const disputed = await slotBooking(20, { disputedAt: new Date("2027-01-02T10:00:00Z") });
+    const result = await payout(SLOT_EVENT, [disputed]).run(2000);
+    expect(result).toMatchObject({ transfers: [], grossCents: 0, status: "cancelled" });
+  });
+
+  it("an event whose bookings were all refunded since: no transfer", async () => {
+    const result = await payout(EVENT, []).run(2000);
+    expect(result).toMatchObject({ transfers: [], grossCents: 0, status: "cancelled" });
+  });
+
+  it("an event a venue paid for upfront still pays its stored total without bookings", async () => {
+    const result = await payout(EVENT, [], { upfrontDeal: true }).run(2000);
+    expect(result.status).toBe("completed");
+    expect(result.grossCents).toBe(2000);
+    expect(result.transfers.length).toBeGreaterThan(0);
+  });
+
+  it("bookings that still count are paid from the bookings, whatever the stored total says", async () => {
+    const result = await payout(SLOT_EVENT, [await slotBooking(20)]).run(6000);
+    expect(result).toMatchObject({ transfers: [["reboot-account", 1600]], feeCents: 400, grossCents: 2000 });
+  });
 });

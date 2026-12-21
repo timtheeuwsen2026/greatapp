@@ -19,15 +19,34 @@ export function platformFeeCents(ticketCents: number, addonCents: number, rates:
   return Math.round(Math.max(0, ticketCents) * rates.ticketPlatformFeePct / 100)
     + Math.round(Math.max(0, addonCents) * rates.addonPlatformFeePct / 100);
 }
+/**
+ * Great's fee in money, as written on the booking at checkout (venue slots,
+ * point 122.1), in cents. Null when the booking has none: an event booking, or
+ * one made before fees were stored, which keeps its percentage.
+ */
+export function storedPlatformFeeCents(booking: { platformFeeAmount?: Money }): number | null {
+  const value = booking.platformFeeAmount;
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? Math.round(number * 100) : null;
+}
 export function bookingPlatformFeeCents(booking: FeeRateSource & {
   totalPrice?: Money; amount?: Money; addonTotal?: Money; addonItems?: unknown;
-  isDepositOnly?: boolean | null; balancePaid?: boolean | null;
+  isDepositOnly?: boolean | null; balancePaid?: boolean | null; platformFeeAmount?: Money;
 }, defaultTicketPct = 15, collectedOnly = false): number {
   const full = Math.max(0, Math.round(Number(booking.totalPrice ?? booking.amount ?? 0) * 100));
   const collected = collectedOnly && booking.isDepositOnly && !booking.balancePaid
     ? Math.min(full, Math.max(0, Math.round(Number(booking.amount || 0) * 100))) : full;
   const addon = Math.min(full, Math.max(0, Math.round(Number(booking.addonTotal || 0) * 100)));
   const collectedAddon = full > 0 ? Math.round(addon * collected / full) : 0;
+  // A venue slot booking carries its fee in money (122.1): it is what Great
+  // takes, whatever the event's percentage. Never more than the ticket money
+  // collected, so the venue's add-on price is never touched by it.
+  const stored = storedPlatformFeeCents(booking);
+  if (stored !== null) {
+    const scaled = full > 0 && collected < full ? Math.round(stored * collected / full) : stored;
+    return Math.min(scaled, Math.max(0, collected - collectedAddon));
+  }
   // A product priced from the venue's discount is charged the fee on the
   // organiser's markup only: the venue's discounted price is the deal the venue
   // agreed to, and the fee never comes out of it. Every other add-on is charged

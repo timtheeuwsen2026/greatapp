@@ -55,6 +55,10 @@ export type EarningsBookingInput = {
   testPayment?: boolean | null;
   /** Disputed with the bank: left out until the dispute is won. */
   disputedAt?: Date | string | null;
+  /** Venue slots: Great's fee in money, written at checkout (122.1). */
+  platformFeeAmount?: MoneyValue;
+  /** Venue slots: cancelled by the participant without a refund; the venue is still paid (122.4). */
+  keepPaymentOnCancel?: boolean | null;
   /** A partner's commission on this booking, and where it stands. */
   commissionAmount?: MoneyValue;
   commissionStatus?: string | null;
@@ -137,7 +141,10 @@ export function summarizeCreatorEarnings(
   let ticketSalesCents = 0;
 
   for (const booking of bookings) {
-    if (!isEarningBooking(booking.status)) continue;
+    // A slot booking cancelled without a refund still earns: the money was kept
+    // and the venue is paid for the spot (the payout's isPayoutBooking).
+    const keptOnCancel = booking.status === "cancelled" && booking.keepPaymentOnCancel === true;
+    if (!isEarningBooking(booking.status) && !keptOnCancel) continue;
     if (booking.testPayment || booking.disputedAt) continue;
 
     const experience = booking.experience || {};

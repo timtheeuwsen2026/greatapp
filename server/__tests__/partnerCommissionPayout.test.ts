@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { routeFunction } from '../../tests/routeHarness';
 import { eventFeeRates, bookingPlatformFeeCents } from '@shared/platformFees';
-import { isExperiencePayoutEligible, resolvePayoutGrossCents, sumBookingPayoutGrossCents, sumVenuePricedAddonCents, createChargeAllocator } from '../payoutRules';
+import { isExperiencePayoutEligible, isPayoutBooking, resolvePayoutGrossCents, sumBookingPayoutGrossCents, sumVenuePricedAddonCents, createChargeAllocator } from '../payoutRules';
 import { sumBookingTicketQuantity, calculateTicketDeductionCents } from '@shared/ticketDeduction';
 
 /**
@@ -78,7 +78,7 @@ function payoutHarness(promoterProfile: any) {
     resolvePartnerPayoutAccount: async (_id: string, profile?: any) => profile,
     payoutEmailTarget: async () => null, createChargeAllocator, chargeSourcesFor: async () => [], transferredForPayout: async () => 0,
     storage, db, stripe, buildDefaultRecipients, calculateSplitAmount, eventFeeRates, bookingPlatformFeeCents,
-    isExperiencePayoutEligible, resolvePayoutGrossCents, sumBookingPayoutGrossCents,
+    isExperiencePayoutEligible, isPayoutBooking, resolvePayoutGrossCents, sumBookingPayoutGrossCents,
     sumVenuePricedAddonCents, resolveVenuePayoutAccount, sumBookingTicketQuantity, calculateTicketDeductionCents,
     bookings, platformSettings: {}, and, eq, inArray, or: vi.fn(), isNull: vi.fn(), PAYABLE_BOOKING_STATUSES: PAYABLE,
     notificationService: { sendPayoutInitiatedEmail: vi.fn(async () => {}) },

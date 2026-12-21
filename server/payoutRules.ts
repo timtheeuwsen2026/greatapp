@@ -31,6 +31,31 @@ export function isExperiencePayoutEligible(experience: PayoutEligibilityInput): 
   return !requiresMvg || experience.mvgStatus === "met";
 }
 
+/** Booking statuses whose money an event pays out. */
+export const PAYOUT_BOOKING_STATUSES = ["confirmed", "fully_paid", "deposit_paid"] as const;
+
+export type PayoutBookingInput = {
+  status?: string | null;
+  keepPaymentOnCancel?: boolean | null;
+  testPayment?: boolean | null;
+  disputedAt?: Date | string | null;
+};
+
+/**
+ * Is this booking's money paid out? A paid booking is. So is a slot booking
+ * the participant cancelled without a refund (122.4, 122.8): the spot is free
+ * again, but the money was kept and the venue is still paid for it. A booking
+ * that was refunded, failed or never paid is not, and neither is a test
+ * payment or one disputed with the bank. A no-show is a paid booking like any
+ * other and is paid out.
+ */
+export function isPayoutBooking(booking: PayoutBookingInput): boolean {
+  if (booking.testPayment || booking.disputedAt) return false;
+  const status = String(booking.status || "");
+  if ((PAYOUT_BOOKING_STATUSES as readonly string[]).includes(status)) return true;
+  return status === "cancelled" && booking.keepPaymentOnCancel === true;
+}
+
 export function resolvePayoutGrossCents(
   bookingGrossCents: number,
   presetGrossCents: number,

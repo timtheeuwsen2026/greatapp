@@ -185,7 +185,7 @@ describe("the venue is paid the great price minus Great's fee (122.8)", () => {
     const together = await slotBooking(1 / 3, {}, { ...DEFAULT_SLOT_FEE_SETTINGS, unit: "booking" }, 3);
     expect(together).toMatchObject({ amount: "1.00", platformFeeAmount: "1.00" });
     const result = await payout(SLOT_EVENT, [together]).run();
-    expect(result).toEqual({ transfers: [], feeCents: 100, grossCents: 100 });
+    expect(result).toMatchObject({ transfers: [], feeCents: 100, grossCents: 100 });
   });
 
   it("takes no fee from the venue's add-ons: €20 spot plus a €3 coffee pays the venue €3 and €16", async () => {

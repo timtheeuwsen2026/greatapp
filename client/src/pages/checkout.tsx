@@ -1077,7 +1077,7 @@ export default function Checkout() {
                 )}
                 {pwywMin === 0 && !isUnchargeable && (
                   <p className="text-xs text-gray-500">
-                    You can enter €0 for free — any contribution helps the creator!
+                    You can enter €0 for free — any contribution helps {slotTerms ? "the venue" : "the organiser"}!
                   </p>
                 )}
                 {isUnchargeable && (

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isPayoutBooking } from "../server/payoutRules";
 import { DEFAULT_SLOT_FEE_SETTINGS, resolveSlotFeeSettings } from "./slotFees";
 import {
   formatFeeBands,
@@ -131,6 +132,21 @@ describe("the venue's money per slot booking (122.8)", () => {
     expect(slotBookingCounts(booking({ status: "refunded" }))).toBe(false);
     expect(slotBookingCounts(booking({ testPayment: true }))).toBe(false);
     expect(slotBookingCounts(booking({ status: "pending" }))).toBe(false);
+  });
+
+  it("leaves out a booking disputed with the bank, as the payout does", () => {
+    expect(slotBookingCounts(booking({ disputedAt: "2027-01-08T10:00:00Z" }))).toBe(false);
+    expect(slotBookingCounts(booking({ status: "cancelled", cancelledAt: "2027-01-06T10:00:00Z", keepPaymentOnCancel: true, disputedAt: new Date() }))).toBe(false);
+    // The same rule as the payout's own.
+    for (const row of [
+      booking(),
+      booking({ disputedAt: "2027-01-08T10:00:00Z" }),
+      booking({ testPayment: true }),
+      booking({ status: "cancelled", cancelledAt: "2027-01-06T10:00:00Z", keepPaymentOnCancel: true }),
+      booking({ status: "refunded" }),
+    ]) {
+      expect(slotBookingCounts(row)).toBe(isPayoutBooking(row as any));
+    }
   });
 
   it("totals a time over what counts, and says it in a line", () => {

@@ -143,6 +143,8 @@ export type SlotBookingLike = {
   /** Cancelled by the participant without a refund: the venue is still paid (122.4). */
   keepPaymentOnCancel?: boolean | null;
   testPayment?: boolean | null;
+  /** Disputed with the bank: left out of the payout until the dispute is won. */
+  disputedAt?: string | Date | null;
   ticketQuantity?: number | null;
   amount?: Money;
   totalPrice?: Money;
@@ -164,7 +166,7 @@ export type SlotBookingMoney = {
   /** Of venueAmount, the add-ons. */
   addons: number;
   spots: number;
-  /** Counted and paid out: paid (no-shows included), or cancelled without a refund. Not a test, not refunded. */
+  /** Counted and paid out: paid (no-shows included), or cancelled without a refund. Not a test, not refunded, not disputed. */
   counts: boolean;
   /** The fee as written at checkout, or worked out from the booking's ticket fee percentage (older bookings). */
   feeFrom: "checkout" | "percent";
@@ -176,9 +178,13 @@ const toCents = (value: Money): number => {
   return Number.isFinite(n) ? Math.max(0, Math.round(n * 100)) : 0;
 };
 
-/** Whether a slot booking's money is paid out to the venue. */
+/**
+ * Whether a slot booking's money is paid out to the venue: the payout's own
+ * rule (isPayoutBooking in server/payoutRules.ts), so the venue's money view
+ * never counts what the payout leaves out.
+ */
 export function slotBookingCounts(booking: SlotBookingLike): boolean {
-  if (booking.testPayment) return false;
+  if (booking.testPayment || booking.disputedAt) return false;
   const status = String(booking.status || "");
   if (status === "refunded") return false;
   if (booking.cancelledAt || status === "cancelled") return !!booking.keepPaymentOnCancel;

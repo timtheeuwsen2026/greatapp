@@ -152,6 +152,8 @@ async function currentSlots(venueId?: string) {
       venueCover: venues.coverImageUrl,
       venueLatitude: venues.latitude,
       venueLongitude: venues.longitude,
+      // A slot without its own house rules shows the venue's (point 122.5).
+      venueHouseRules: venues.houseRules,
     })
     .from(venueOpenSlots)
     .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))

@@ -19,7 +19,8 @@ import { firstDateOf } from "@shared/ideaDates";
 import { ALL_CITIES, cityOfEvent, inCity } from "@shared/cities";
 import { searchEvents, searchRank, type Searchable } from "@shared/eventSearch";
 import { eventStartsAt } from "@shared/eventTime";
-import { liveSlotOccurrences, localClock, localToday, type ListedOpenSlot } from "@shared/venueOpenSlots";
+import { localClock, localToday, type ListedOpenSlot } from "@shared/venueOpenSlots";
+import { mixDeck, slotSeries, type SlotExtras } from "@shared/slotCards";
 
 /**
  * Swipe (Tim, 11 and 14 Dec; boards T1, T2 and SW1): the participants' first
@@ -30,7 +31,11 @@ import { liveSlotOccurrences, localClock, localToday, type ListedOpenSlot } from
  * - Swipe right: an event is saved to Plan, an idea gets I'm in, an open
  *   slot is saved to Plan.
  * - Tap: the detail. The event or idea page; for a slot its detail sheet
- *   (board SW3b), where Book opens the venue's Book a spot sheet.
+ *   (board SW3b), where the person picks the day and Book opens the venue's
+ *   Book a spot sheet on it.
+ * - A venue slot is one card per series with its next dates (Tim, point 121),
+ *   at most one card per venue per round, and the kinds of card are mixed
+ *   (@shared/slotCards mixDeck).
  * - The ask bar filters the cards. Enter with nothing that matches offers
  *   "Start an idea with this": the idea builder with the words as the title.
  *   Asking in a sentence ("Plan my week", point 83) comes later.
@@ -55,9 +60,10 @@ type PublicIdea = IdeaForCard & {
 };
 
 type SavedSlot = { id: string; slotId: string; day: string; start?: string | null };
+type ListedSlot = ListedOpenSlot & SlotExtras;
 
-/** How many coming days of each open slot are cards: enough to choose, not a wall of one slot. */
-const SLOT_DAYS_SHOWN = 2;
+/** How many coming dates of a slot series its card and detail offer (one card per series, point 121). */
+const SLOT_DATES_OFFERED = 6;
 
 export const IDEA_WITH_TITLE_HREF = (title: string) =>
   `/create-experience?start=idea&title=${encodeURIComponent(title.trim().slice(0, 120))}`;
@@ -118,7 +124,7 @@ export default function SwipePage() {
     queryKey: [`/api/ideas/open${cityParam ? `?city=${encodeURIComponent(cityParam)}` : ""}`],
     retry: false,
   });
-  const { data: openSlots = [] } = useQuery<ListedOpenSlot[]>({
+  const { data: openSlots = [] } = useQuery<ListedSlot[]>({
     queryKey: ["/api/venue-open-slots"],
     retry: false,
     staleTime: 60 * 1000,
@@ -148,25 +154,26 @@ export default function SwipePage() {
     const list = Array.isArray(experiences) ? experiences : [];
     const { upcoming } = searchEvents(list.filter((event) => inCity(cityOfEvent(event), city)), "", "all");
     const ideaList = (Array.isArray(ideas) ? ideas : []).filter((idea) => inCity(idea.city, city));
-    const slots = liveSlotOccurrences(Array.isArray(openSlots) ? openSlots : [], localToday(), { perSlot: SLOT_DAYS_SHOWN, nowTime: localClock() })
+    // One card per slot series, with its coming dates (point 121).
+    const series = slotSeries(Array.isArray(openSlots) ? openSlots : [], localToday(), { days: SLOT_DATES_OFFERED, nowTime: localClock() })
       .filter((entry) => inCity(cityOfEvent({ city: entry.slot.venueCity }), city));
     const far = Number.MAX_SAFE_INTEGER;
-    return [
+    return mixDeck<{ at: number; venue?: string | null } & DeckItem>([
       ...upcoming.map((event) => ({ kind: "event" as const, id: event.id, event, going: isGoing(event.id), testBooking: myBookingIsTest(event.id), at: eventStartsAt(event)?.getTime() ?? far })),
       ...ideaList.map((idea) => {
         const first = firstDateOf(idea.dateOptions) ?? idea.estimatedStart?.slice(0, 10);
         return { kind: "idea" as const, id: idea.id, idea, at: first ? new Date(`${first}T12:00:00Z`).getTime() : far };
       }),
-      ...slots.map((entry) => ({
+      ...series.map((entry) => ({
         kind: "slot" as const,
         id: `slot:${entry.key}`,
         slot: entry.slot,
         day: entry.day,
+        days: entry.days,
+        venue: entry.slot.venueId,
         at: eventStartsAt({ startDate: entry.day, startTime: entry.slot.startTime, city: entry.slot.venueCity })?.getTime() ?? far,
       })),
-    ]
-      .sort((a, b) => a.at - b.at)
-      .map(({ at: _at, ...item }) => item as DeckItem);
+    ]).map(({ at: _at, venue: _venue, ...item }) => item as DeckItem);
   }, [experiences, ideas, openSlots, city, isGoing, myBookingIsTest]);
 
   const asking = ask.trim().length > 0;
@@ -175,6 +182,10 @@ export default function SwipePage() {
     [deck, ask, asking],
   );
   const noMatch = asking && shown.length === 0 && !isLoading;
+
+  // A series card is saved when one of its dates is (swipe right saves the next one).
+  const slotSaved = (item: Extract<DeckItem, { kind: "slot" }>) =>
+    (item.days?.length ? item.days : [item.day]).some((day) => savedSlotKeys.has(`${item.slot.id}|${day}`));
 
   // ── Yes, per kind ─────────────────────────────────────────────────────
   const saveItem = async (item: DeckItem): Promise<boolean> => {
@@ -199,7 +210,7 @@ export default function SwipePage() {
         return false;
       }
     }
-    if (savedSlotKeys.has(`${item.slot.id}|${item.day}`)) return true;
+    if (slotSaved(item)) return true;
     try {
       const res = await apiRequest("POST", "/api/saved-slots", { slotId: item.slot.id, day: item.day });
       // Without the endpoint the site answers with its own page, not JSON: not saved.
@@ -218,11 +229,11 @@ export default function SwipePage() {
 
   const isSaved = (item: DeckItem) =>
     item.kind === "event" ? savedEventIds.has(item.event.id)
-      : item.kind === "slot" ? savedSlotKeys.has(`${item.slot.id}|${item.day}`)
+      : item.kind === "slot" ? slotSaved(item)
         : false;
 
   // ── The slot detail and Book ──────────────────────────────────────────
-  const [detail, setDetail] = useState<{ slot: ListedOpenSlot; day: string } | null>(null);
+  const [detail, setDetail] = useState<{ slot: ListedSlot; day: string; days: string[] } | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [booking, setBooking] = useState<{ slot: ListedOpenSlot; day: string } | null>(null);
   const [bookOpen, setBookOpen] = useState(false);
@@ -250,7 +261,7 @@ export default function SwipePage() {
 
   const openItem = (item: DeckItem) => {
     if (item.kind === "slot") {
-      setDetail({ slot: item.slot, day: item.day });
+      setDetail({ slot: item.slot, day: item.day, days: item.days?.length ? item.days : [item.day] });
       setDetailOpen(true);
       return;
     }
@@ -346,6 +357,7 @@ export default function SwipePage() {
       <SlotDetailSheet
         slot={detail?.slot ?? null}
         day={detail?.day ?? null}
+        days={detail?.days}
         open={detailOpen}
         onOpenChange={(open) => {
           setDetailOpen(open);
@@ -357,8 +369,9 @@ export default function SwipePage() {
           setDetailOpen(false);
           deckRef.current?.skip();
         }}
-        onBook={() => {
-          if (detail) setBooking(detail);
+        onBook={(day) => {
+          // The day picked in the detail (point 121); the time is picked next, in Book a spot.
+          if (detail) setBooking({ slot: detail.slot, day });
         }}
       />
       {booking && bookVenue?.createdBy && (

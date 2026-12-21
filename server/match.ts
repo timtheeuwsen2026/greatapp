@@ -37,9 +37,9 @@ import { isLivePromotableEvent, type LiveEventCandidate } from "@shared/promoteE
 import { brandProfileWords } from "@shared/partnerProfiles";
 import { categoryLabel } from "@shared/partnerTaxonomy";
 import { openPartnerTypes } from "@shared/invitedSlotHold";
-import { formatSlotDay, formatSlotTime, slotIsCurrent, slotIsExpired, upcomingSlotDates } from "@shared/venueOpenSlots";
+import { SLOT_SERIES_WINDOW_WEEKS, addDays, formatSlotDay, formatSlotTime, slotIsCurrent, slotIsExpired, upcomingSlotDates, withClosedDays } from "@shared/venueOpenSlots";
 import { withDateExceptions } from "./slotDates";
-import { cityNow } from "./slotBookings";
+import { blockedDays, cityNow } from "./slotBookings";
 import { dealRoomHref } from "@shared/dealThreads";
 import { ensureDealRoomRow, tellAboutDeal } from "./dealThreads";
 import { rolesForUser } from "./accountRoles";
@@ -255,8 +255,14 @@ async function openSlotsByVenue(venueIds: string[]): Promise<Map<string, string[
   const live = rows.filter((slot: any) => slotIsCurrent(slot, today) && !slotIsExpired(slot, now.at));
   // Cancelled and changed dates (point 122.2), applied by upcomingSlotDates.
   const dated = await withDateExceptions(live, today);
+  // Days the venue closed (a block, an accepted deal, its own calendar) are
+  // not offered either, as on the venue page: booking them is refused.
+  const until = addDays(today, SLOT_SERIES_WINDOW_WEEKS * 7 + 7 * 53);
+  const ids = Array.from(new Set(dated.map((slot: any) => slot.venueId as string)));
+  const closed = new Map(await Promise.all(ids.map(async (id) => [id, await blockedDays(id, today, until)] as const)));
   const byVenue = new Map<string, any[]>();
-  for (const slot of dated) {
+  for (const open of dated) {
+    const slot = withClosedDays(open as any, closed.get((open as any).venueId) ?? []);
     const list = byVenue.get(slot.venueId) ?? [];
     list.push(slot);
     byVenue.set(slot.venueId, list);

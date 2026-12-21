@@ -105,7 +105,7 @@ describe("a slot row's day", () => {
   it("says the spots left and how many are in", () => {
     const booked = { "2026-12-14|10:00": 2, "2026-12-14|11:00": 10 };
     expect(slotDaySummary({ ...gym, booked } as any, "2026-12-14", "10:00")).toBe("8 left · 2 of 4 needed");
-    expect(slotDaySummary({ ...gym, booked } as any, "2026-12-14", "11:00")).toBe("Full · Going ahead");
+    expect(slotDaySummary({ ...gym, booked } as any, "2026-12-14", "11:00")).toBe("Sold out · Going ahead");
     expect(slotDaySummary({ ...gym, booked, minPeople: null } as any, "2026-12-14")).toBe("4 times · 28 spots left");
   });
 });

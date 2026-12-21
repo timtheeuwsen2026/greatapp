@@ -18,6 +18,7 @@ import { join } from "node:path";
 
 let candidateRows: any[] = [];
 let queryShouldFail = false;
+let lastCondition: any = null;
 const upserts: Array<{ experienceId: string; scheduledFor: Date; grossCents: number }> = [];
 
 // A chainable stand-in for drizzle: select().from().where() resolves to rows.
@@ -25,7 +26,8 @@ vi.mock("../db", () => ({
   db: {
     select: () => ({
       from: () => ({
-        where: async () => {
+        where: async (condition: any) => {
+          lastCondition = condition;
           if (queryShouldFail) throw new Error("connection lost");
           return candidateRows;
         },
@@ -57,6 +59,7 @@ const { scheduleMissingPayouts } = await import("../payout-scheduler");
 
 beforeEach(() => {
   paidBookingsOverride = null;
+  lastCondition = null;
   candidateRows = [];
   queryShouldFail = false;
   upserts.length = 0;
@@ -109,6 +112,27 @@ describe("scheduleMissingPayouts", () => {
     }];
     expect(await scheduleMissingPayouts(new Date("2026-09-21T09:00:00Z"))).toBe(0);
     expect(upserts).toHaveLength(0);
+  });
+
+  // Tim 122.4: a slot date where every participant cancelled without a refund
+  // still owes the venue its money, so it still gets its payout row.
+  it("schedules a slot date whose only paid spots were cancelled without a refund", async () => {
+    paidBookingsOverride = [
+      { status: "cancelled", keepPaymentOnCancel: true, amount: "20.00", totalPrice: "20.00" },
+    ];
+    candidateRows = [{
+      id: "slot-date",
+      endDate: new Date("2026-12-28T09:00:00Z"),
+      requireMinimumParticipants: false,
+      mvgEnabled: false,
+      mvgStatus: "pending",
+    }];
+    expect(await scheduleMissingPayouts(new Date("2026-12-29T12:00:00Z"))).toBe(1);
+    expect(upserts).toEqual([expect.objectContaining({ experienceId: "slot-date", grossCents: 2000 })]);
+    // The query finds such a date: kept cancellations count as money collected.
+    const { PgDialect } = await import("drizzle-orm/pg-core");
+    const query = new PgDialect().sqlToQuery(lastCondition);
+    expect(query.sql).toMatch(/OR \("bookings"\."status" = 'cancelled' AND "bookings"\."keep_payment_on_cancel" = true\)/);
   });
 
   it("never throws out of the hourly run", async () => {

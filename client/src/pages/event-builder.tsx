@@ -258,6 +258,7 @@ export default function EventBuilderPage() {
         <Suspense fallback={<BuilderLoading />}>
           <EventBuilder
             draftId={draftId}
+            editingLive={!params?.draftId && !!editExperienceId}
             initialExperienceType={initialExperienceType}
             initialPrefill={initialPrefill}
             collabPrefill={collabPrefill}

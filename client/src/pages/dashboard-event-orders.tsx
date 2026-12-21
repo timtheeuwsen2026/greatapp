@@ -135,7 +135,7 @@ function EventDetails({ data }: { data: OrganiserOrders }) {
         </dl>
         <div className="flex flex-wrap gap-2">
           <Button asChild className="rounded-full" data-testid="button-edit-event">
-            <Link href={`/event-builder/${data.event.id}`}>Edit event</Link>
+            <Link href={`/event-builder?edit=${data.event.id}`}>Edit event</Link>
           </Button>
           <Button asChild variant="outline" className="rounded-full" data-testid="button-view-event">
             <Link href={`/e/${data.event.slug || data.event.id}`}>View public page</Link>

@@ -625,6 +625,12 @@ function parsePrefillDate(value?: string): Date | undefined {
 
 interface EventBuilderProps {
   draftId?: string;
+  /**
+   * The id is a live (or submitted) event, opened with /event-builder?edit=<id>.
+   * It has no draft, so the draft lookup is skipped instead of asked for and
+   * refused with a 404 on every open.
+   */
+  editingLive?: boolean;
   initialExperienceType?: "one-day" | "multi-day";
   onComplete?: (experienceId: string) => void;
   /**
@@ -738,7 +744,7 @@ function normalizeEventTripFields(draft: any) {
   return copy;
 }
 
-export default function EventBuilder({ draftId, initialExperienceType, onComplete, initialPrefill, collabPrefill }: EventBuilderProps) {
+export default function EventBuilder({ draftId, editingLive = false, initialExperienceType, onComplete, initialPrefill, collabPrefill }: EventBuilderProps) {
   const [currentStep, setCurrentStep] = useState(1);
   const [lastSaved, setLastSaved] = useState<Date | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -1429,8 +1435,9 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
       try {
         // The id can be either a saved draft or an already published
         // experience, and only one of the two lookups will hit. Neither may
-        // throw on its miss, or the second one never runs.
-        const draft = await fetchJsonOrNull(`/api/experience-drafts/${draftId}`);
+        // throw on its miss, or the second one never runs. An edit link
+        // (?edit=) is always a live event: no draft to look for.
+        const draft = editingLive ? null : await fetchJsonOrNull(`/api/experience-drafts/${draftId}`);
 
         if (draft?.id) {
           // An idea saved before its answers were written into the builder's

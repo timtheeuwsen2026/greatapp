@@ -67,4 +67,17 @@ describe('editing a live event', () => {
     expect(draftWrites).toEqual([]);
     expect(screen.queryByTestId('text-unsaved-changes')).toBeNull();
   });
+
+  it('opened with an edit link, asks for the event only, not for a draft that does not exist', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async () => [] } } });
+    render(
+      <QueryClientProvider client={client}>
+        <EventBuilder draftId="exp-1" editingLive />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Edit Experience')).toBeInTheDocument();
+    const asked = fetchJsonOrNull.mock.calls.map(([url]) => String(url));
+    expect(asked).toContain('/api/experiences/exp-1');
+    expect(asked.filter((url) => url.startsWith('/api/experience-drafts'))).toEqual([]);
+  });
 });

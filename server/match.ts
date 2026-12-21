@@ -33,6 +33,7 @@ import {
 } from "@shared/match";
 import { usualTermLines } from "@shared/venueUsualTerms";
 import { toCommunityCard } from "@shared/collabBoardCards";
+import { isLivePromotableEvent, type LiveEventCandidate } from "@shared/promoteEvents";
 import { brandProfileWords } from "@shared/partnerProfiles";
 import { categoryLabel } from "@shared/partnerTaxonomy";
 import { openPartnerTypes } from "@shared/invitedSlotHold";
@@ -684,32 +685,48 @@ async function promoterCards(userId: string): Promise<MatchCard[]> {
 }
 
 async function eventCards(userId: string): Promise<MatchCard[]> {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  // A day of slack, as on the Promote page: whether an event has started or
+  // ended is checked per event, in its own city's time, below.
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const rows = await db
-    .select({
-      id: experiences.id,
-      slug: experiences.slug,
-      title: experiences.title,
-      creatorId: experiences.creatorId,
-      coverImageUrl: experiences.coverImageUrl,
-      startDate: experiences.startDate,
-      city: experiences.city,
-      location: experiences.location,
-      shortDescription: experiences.shortDescription,
-      promoterEnabled: experiences.promoterEnabled,
-    })
+    .select()
     .from(experiences)
     .where(and(
       inArray(experiences.status, ["approved", "published"]),
       or(isNull(experiences.hiddenFromPublic), eq(experiences.hiddenFromPublic, false)),
       isNull(experiences.archivedAt),
-      gte(experiences.startDate, today),
+      or(gte(experiences.startDate, since), gte(experiences.endDate, since)),
       ne(experiences.creatorId, userId),
     ))
     .orderBy(asc(experiences.startDate))
     .limit(200);
-  const cards = rows.filter((row) => !!row.creatorId).map((row): MatchCard => {
+  return promotableEventCards(rows, async (id) => Number((await storage.getMVGProgress(id)).current_participants) || 0);
+}
+
+type EventCardRow = LiveEventCandidate & {
+  id: string;
+  slug: string | null;
+  title: string;
+  creatorId: string | null;
+  coverImageUrl: string | null;
+  city: string | null;
+  shortDescription: string | null;
+  promoterEnabled: boolean | null;
+};
+
+/**
+ * The event cards a promoter sees: only events the Promote page lists too
+ * (isLivePromotableEvent). Checking the start day alone kept an event that
+ * ended earlier today, or one that is full or no longer on sale.
+ */
+export async function promotableEventCards(
+  rows: EventCardRow[],
+  bookedPeople: (eventId: string) => Promise<number>,
+  now: Date = new Date(),
+): Promise<MatchCard[]> {
+  const live = await Promise.all(rows.map(async (row) =>
+    row.creatorId && isLivePromotableEvent(row, await bookedPeople(row.id), now) ? row : null));
+  const cards = live.filter((row): row is EventCardRow => row !== null).map((row): MatchCard => {
     const day = row.startDate ? new Date(row.startDate).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : null;
     return {
       key: matchKey("event", row.id),

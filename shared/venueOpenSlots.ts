@@ -408,6 +408,37 @@ function toDay(time: number): string {
   return new Date(time).toISOString().slice(0, 10);
 }
 
+/** The day and clock in a time zone, from the parts Intl gives. */
+function zonedParts(now: Date, timeZone: string): { day: string; clock: string } {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(now).map((part) => [part.type, part.value]),
+  );
+  return { day: `${parts.year}-${parts.month}-${parts.day}`, clock: `${parts.hour}:${parts.minute}` };
+}
+
+/**
+ * Today in the slots' city (Barcelona and Amsterdam share one time zone), as
+ * YYYY-MM-DD: the day the server checks a booking by. The reader's own
+ * calendar showed a viewer in another time zone times that had begun, or hid
+ * ones still open.
+ */
+export function cityToday(now: Date = new Date(), timeZone: string = DEFAULT_TIME_ZONE): string {
+  return zonedParts(now, timeZone).day;
+}
+
+/** The clock in the slots' city, "HH:MM", as the server checks a booking. */
+export function cityClock(now: Date = new Date(), timeZone: string = DEFAULT_TIME_ZONE): string {
+  return zonedParts(now, timeZone).clock;
+}
+
 /** Today in the reader's own calendar, as YYYY-MM-DD. */
 export function localToday(now: Date = new Date()): string {
   const month = String(now.getMonth() + 1).padStart(2, "0");

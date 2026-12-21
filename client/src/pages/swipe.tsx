@@ -19,7 +19,7 @@ import { firstDateOf } from "@shared/ideaDates";
 import { ALL_CITIES, cityOfEvent, inCity } from "@shared/cities";
 import { searchEvents, searchRank, type Searchable } from "@shared/eventSearch";
 import { eventStartsAt } from "@shared/eventTime";
-import { localClock, localToday, type ListedOpenSlot } from "@shared/venueOpenSlots";
+import { cityClock, cityToday, type ListedOpenSlot } from "@shared/venueOpenSlots";
 import { mixDeck, slotSeries, type SlotExtras } from "@shared/slotCards";
 
 /**
@@ -155,7 +155,7 @@ export default function SwipePage() {
     const { upcoming } = searchEvents(list.filter((event) => inCity(cityOfEvent(event), city)), "", "all");
     const ideaList = (Array.isArray(ideas) ? ideas : []).filter((idea) => inCity(idea.city, city));
     // One card per slot series, with its coming dates (point 121).
-    const series = slotSeries(Array.isArray(openSlots) ? openSlots : [], localToday(), { days: SLOT_DATES_OFFERED, nowTime: localClock() })
+    const series = slotSeries(Array.isArray(openSlots) ? openSlots : [], cityToday(), { days: SLOT_DATES_OFFERED, nowTime: cityClock() })
       .filter((entry) => inCity(cityOfEvent({ city: entry.slot.venueCity }), city));
     const far = Number.MAX_SAFE_INTEGER;
     return mixDeck<{ at: number; venue?: string | null } & DeckItem>([

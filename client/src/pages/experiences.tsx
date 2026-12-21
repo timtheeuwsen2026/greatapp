@@ -10,7 +10,7 @@ import { useCity } from "@/hooks/useCity";
 import { useMyBookings } from "@/hooks/useMyBookings";
 import { ideaWhenText, useIdeaJoin, type IdeaForCard } from "@/components/events/IdeaCard";
 import { EventRow, SlotRow, dayOf, eventHref, eventTicketLabel, eventTicketType, placeOf, priceOf, spotsLeft, toneOf } from "@/components/events/eventBits";
-import { localClock, localToday, type ListedOpenSlot } from "@shared/venueOpenSlots";
+import { cityClock, cityToday, type ListedOpenSlot } from "@shared/venueOpenSlots";
 import { slotSeries, type SlotExtras, type SlotSeries } from "@shared/slotCards";
 import { ALL_CITIES, LIVE_CITIES, cityOfEvent, inCity, liveCityByName } from "@shared/cities";
 import { searchEvents } from "@shared/eventSearch";
@@ -275,9 +275,9 @@ export default function Experiences() {
   // with the dates that pass the filters.
   const shownSlots = group !== "all" || activity
     ? []
-    : slotSeries(Array.isArray(openSlots) ? openSlots : [], localToday(), {
+    : slotSeries(Array.isArray(openSlots) ? openSlots : [], cityToday(), {
       days: SLOT_DAYS_SHOWN,
-      nowTime: localClock(),
+      nowTime: cityClock(),
       keep: (slot, day) => passesFilters({
         ...slotWhen(slot, day),
         pricePerPerson: slot.pricePerPerson,

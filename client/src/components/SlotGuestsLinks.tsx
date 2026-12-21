@@ -1,7 +1,7 @@
 import { Link } from "wouter";
 import { Users } from "lucide-react";
 import { slotGuestListPath } from "@shared/slotBookingNotes";
-import { localToday } from "@shared/venueOpenSlots";
+import { cityToday } from "@shared/venueOpenSlots";
 
 type SlotLike = { id: string; status?: string | null; booked?: Record<string, number> | null };
 
@@ -17,7 +17,7 @@ export function SlotGuestsLinks({ slot, day, className = "" }: { slot: SlotLike 
     .filter(([key, people]) => key.startsWith(`${day}|`) && Number(people) > 0)
     .map(([key, people]) => ({ start: key.slice(day.length + 1), people: Number(people) }))
     .sort((a, b) => a.start.localeCompare(b.start));
-  const past = day < localToday();
+  const past = day < cityToday();
   if (!times.length && !past) return null;
   const links = times.length ? times : [{ start: "", people: 0 }];
   return (

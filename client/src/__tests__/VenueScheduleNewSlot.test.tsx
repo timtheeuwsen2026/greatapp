@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { localToday, weekdayOf } from '@shared/venueOpenSlots';
+import { cityToday, weekdayOf } from '@shared/venueOpenSlots';
 
 // Tim, 9 Dec (testing with Bandidos): "a new slot overwrites an old one".
 // Two causes: a new slot opened at the same default time was drawn exactly on
@@ -24,7 +24,7 @@ vi.mock('@/components/SharedPhotoUpload', () => ({
 
 import { VenueSchedule } from '../components/VenueSchedule';
 
-const today = localToday();
+const today = cityToday();
 
 const lunch = {
   id: 'old-slot',

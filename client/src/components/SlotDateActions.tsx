@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   formatSlotDay,
-  localClock,
+  cityClock,
   slotDatesBetween,
   slotIsSingleDate,
   slotTicketType,
@@ -114,7 +114,7 @@ export function SlotDateActions({
   }
 
   const series = !slotIsSingleDate(slot);
-  const started = day < today || (day === today && date.startTime <= localClock());
+  const started = day < today || (day === today && date.startTime <= cityClock());
   const cancelled = entry.status === "cancelled";
   const canEdit = series && !cancelled && !started && slot.status !== "withdrawn";
   const booked = bookedOn(slot, day);

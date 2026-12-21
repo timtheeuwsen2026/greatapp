@@ -7,7 +7,7 @@ import { PartnerCard, smallButton } from "@/components/profiles/ProfileBits";
 import {
   collabLabels,
   formatSlotDay,
-  localToday,
+  cityToday,
   slotOccurrences,
   weekStrip,
   type OpenSlot,
@@ -49,7 +49,7 @@ function Empty({ children }: { children: React.ReactNode }) {
 }
 
 function VenuesTab() {
-  const today = localToday();
+  const today = cityToday();
   const [thisWeek, setThisWeek] = useState(false);
   const [openCollab, setOpenCollab] = useState(false);
   const [type, setType] = useState<string | null>(null);

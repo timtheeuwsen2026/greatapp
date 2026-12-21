@@ -46,8 +46,8 @@ import {
   formatSlotPriceWithUnit,
   formatWeekRange,
   isSlotEventSlug,
-  localClock,
-  localToday,
+  cityClock,
+  cityToday,
   minutesClock,
   nextSlotDateFrom,
   openSlotInputSchema,
@@ -271,7 +271,7 @@ function localDayAndClock(value: string | null | undefined): { day: string; cloc
   if (!value) return null;
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
-  return { day: localToday(date), clock: `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}` };
+  return { day: cityToday(date), clock: `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}` };
 }
 
 type EventTimes = { day: string; start: string | null; end: string | null };
@@ -335,7 +335,7 @@ function linkedSlotDate(): { slotId: string; day: string } | null {
 export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const today = localToday();
+  const today = cityToday();
   const [venueId, setVenueId] = useState((venues.find((entry) => entry.approved) ?? venues[0])?.id || "");
   const [monday, setMonday] = useState(() => weekStart(today));
   // A phone opens on the list; the week grid is there one tap away.
@@ -803,7 +803,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   const hours = Array.from({ length: END_HOUR - START_HOUR }, (_, index) => START_HOUR + index);
 
   // A date whose class already began today is not "next": the clock counts too.
-  const clock = localClock();
+  const clock = cityClock();
   const listRows = [
     ...slots.filter((slot) => slot.status !== "withdrawn").map((slot) => {
       const next = nextSlotDateFrom(slot, today, clock);

@@ -227,7 +227,7 @@ describe('Schedule: paid venue slots (point 122)', () => {
   it('lists the next date as next week once today\'s class has begun', async () => {
     // Monday 21 Dec 2026, 13:00 on the reader's clock; the lunch is Mondays at 12:00.
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date(2026, 11, 21, 13, 0));
+    vi.setSystemTime(new Date('2026-12-21T13:00:00+01:00')); // 13:00 in Barcelona
     try {
       const lunch = { ...series, id: 'lunch', title: 'Lunch table', weekdays: ['mon'], startTime: '12:00', endTime: '13:00', startsOn: '2026-12-07', dateExceptions: [] };
       renderSchedule([lunch]);

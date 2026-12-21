@@ -315,7 +315,7 @@ describe('PublicVenuePage', () => {
   it('offers no time that has begun or is past its booking cut-off in Book a spot (122.3)', async () => {
     // Tue 22 Dec, 16:30 on the reader's clock.
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date(2026, 11, 22, 16, 30));
+    vi.setSystemTime(new Date('2026-12-22T16:30:00+01:00')); // 16:30 in Barcelona
     const base = {
       venueId: 'venue-1',
       weekdays: ['tue'],

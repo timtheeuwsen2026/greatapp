@@ -29,8 +29,8 @@ import {
   collabLabels,
   formatSlotDay,
   formatSlotTime,
-  localClock,
-  localToday,
+  cityClock,
+  cityToday,
   slotDaySummary,
   slotOccurrences,
   upcomingSlotDates,
@@ -100,9 +100,9 @@ export default function PublicVenuePage() {
     enabled: !!venue?.id,
   });
 
-  const today = localToday();
+  const today = cityToday();
   // Only times that can still be booked: not begun, not past the cut-off (122.3).
-  const bookDates = useMemo(() => upcomingSlotDates(slots, today, 6, localClock()), [slots, today]);
+  const bookDates = useMemo(() => upcomingSlotDates(slots, today, 6, cityClock()), [slots, today]);
   const strip = useMemo(() => weekStrip(slots, today), [slots, today]);
 
   // The sheet's days: the next ones, plus the day a link from Events asked for

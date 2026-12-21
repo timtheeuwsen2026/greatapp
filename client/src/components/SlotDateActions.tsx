@@ -75,6 +75,9 @@ export function SlotDateActions({
   const done = (title: string) => {
     queryClient.invalidateQueries({ queryKey: ["/api/venue-open-slots/mine"] });
     queryClient.invalidateQueries({ queryKey: ["/api/venue-open-slots"] });
+    // The date's own answer (its guests and the Cancel this date dialog) has
+    // the time in it too, so it would keep the old one until a reload.
+    queryClient.invalidateQueries({ queryKey: [`/api/venue-open-slots/${slot.id}/dates/${day}`] });
     onChanged?.();
     setOpen(false);
     setProblem(null);

@@ -5,16 +5,40 @@
  * A payout halts when a recipient has no account (so their share is never
  * kept quietly), and until now the organiser, venue or partner found out only
  * after the event, when the payout failed. One email per event and person;
- * sending again is a no-op.
+ * sending again is a no-op. A venue's slots are asked about together (see
+ * slotReminderKey).
  */
 
+import { and, gte, like } from "drizzle-orm";
 import { db } from "./db";
-import { platformSettings } from "@shared/schema";
+import { emailNotificationEvents, platformSettings } from "@shared/schema";
+import { isSlotEventSlug } from "@shared/venueOpenSlots";
 import { storage } from "./storage";
 import { notificationService } from "./notifications";
 import { buildDefaultRecipients } from "./payout-scheduler";
 
 import { payoutSetupTargets } from "./payoutSetupTargets";
+
+/** How long a venue's slots wait before they ask again. */
+export const SLOT_PAYOUT_REMINDER_DAYS = 7;
+
+/**
+ * The key of a reminder about a venue's slots, or null when one went out in
+ * the last 7 days. Each booked date and time of a slot is its own hidden
+ * event, so a key per event mailed the venue once per date (ten mails in 13
+ * minutes): for slots it is once per venue and person, then once a week while
+ * nobody connects. Two bookings at once get the same key, so one mail.
+ */
+export async function slotReminderKey(venueId: string, userId: string, role: string, now: Date = new Date()): Promise<string | null> {
+  const prefix = `payout_setup:slots:${venueId}:${userId}:${role}:`;
+  const since = new Date(now.getTime() - SLOT_PAYOUT_REMINDER_DAYS * 24 * 60 * 60 * 1000);
+  const [recent] = await db
+    .select({ eventKey: emailNotificationEvents.eventKey })
+    .from(emailNotificationEvents)
+    .where(and(like(emailNotificationEvents.eventKey, `${prefix}%`), gte(emailNotificationEvents.createdAt, since)))
+    .limit(1);
+  return recent ? null : `${prefix}${now.toISOString().slice(0, 10)}`;
+}
 
 export async function remindPayoutAccountSetup(
   experienceId: string,
@@ -36,18 +60,26 @@ export async function remindPayoutAccountSetup(
     earnsCommission: Number(booking.commissionAmount || 0) > 0,
   });
 
+  // A time of a venue's slot: one reminder for all of the venue's slots.
+  const slotVenueId = isSlotEventSlug(experience.slug) ? (experience as any).linkedVenueId as string | null : null;
+
   let sent = 0;
   for (const target of targets) {
     try {
       const user = await storage.getUser(target.userId);
       if (!user?.email) continue;
+      const eventKey = slotVenueId
+        ? await slotReminderKey(slotVenueId, target.userId, target.role)
+        : `payout_setup:${experienceId}:${target.userId}:${target.role}`;
+      if (!eventKey) continue;
+      const venueName = String((experience as any).venue || "").trim();
       await notificationService.sendPayoutSetupReminderEmail({
         to: user.email,
         firstName: user.firstName,
-        eventName: experience.title || "your event",
+        eventName: slotVenueId && venueName ? `your slots at ${venueName}` : experience.title || "your event",
         role: target.role,
         setupPath: target.setupPath,
-        eventKey: `payout_setup:${experienceId}:${target.userId}:${target.role}`,
+        eventKey,
       });
       sent += 1;
     } catch (error: any) {

@@ -14,7 +14,8 @@ import {
 } from "@shared/schema";
 import { countsTowardsGroup } from "@shared/groupCount";
 import { formatCancellationAmount } from "@shared/bookingCancellation";
-import { slotDateTimes, slotOccurrences, slotStartsAt, slotTimes } from "@shared/venueOpenSlots";
+import { formatSlotDay, slotDateTimes, slotOccurrences, slotStartsAt, slotTimes } from "@shared/venueOpenSlots";
+import { slotSchedulePath } from "@shared/slotBookingNotes";
 import { isAuthenticated } from "./supabaseAuth";
 import { storage } from "./storage";
 import { cancelEventAndRefund } from "./eventCancellation";
@@ -505,6 +506,13 @@ async function guardDates(
  * instead of landing on a slot that was taken down or a day that was closed.
  * Dates with people were cancelled with their refunds first (`handled`); a
  * time that has begun is left alone.
+ *
+ * A time someone booked before keeps its link: its guest list still shows
+ * who booked and was refunded, and the venue's calendar its Cancelled entry.
+ * A date the venue had already cancelled is left as it is (its events were
+ * cancelled and refunded then). A time whose people all cancelled since only
+ * has its event cancelled, so a late payment is still refunded; it opens again
+ * if the time can be booked again (reopenSlotEvent).
  */
 async function retireEmptySlotTimes(
   slotIds: string[],
@@ -517,19 +525,38 @@ async function retireEmptySlotTimes(
   const today = cityNow(now).day;
   const from = range.from && range.from > today ? range.from : today;
   const done = new Set(handled.map((date) => `${date.slotId}|${date.day}`));
-  const links = await db
-    .select()
-    .from(venueSlotEvents)
-    .where(and(inArray(venueSlotEvents.slotId, slotIds), gte(venueSlotEvents.day, from), range.to ? lte(venueSlotEvents.day, range.to) : undefined));
+  const [links, cancelledDates] = await Promise.all([
+    db
+      .select()
+      .from(venueSlotEvents)
+      .where(and(inArray(venueSlotEvents.slotId, slotIds), gte(venueSlotEvents.day, from), range.to ? lte(venueSlotEvents.day, range.to) : undefined)),
+    db
+      .select({ slotId: venueOpenSlotDates.slotId, day: venueOpenSlotDates.day })
+      .from(venueOpenSlotDates)
+      .where(and(
+        inArray(venueOpenSlotDates.slotId, slotIds),
+        gte(venueOpenSlotDates.day, from),
+        range.to ? lte(venueOpenSlotDates.day, range.to) : undefined,
+        eq(venueOpenSlotDates.status, "cancelled"),
+      )),
+  ]);
+  const cancelled = new Set(cancelledDates.map((row) => `${row.slotId}|${String(row.day).slice(0, 10)}`));
   let retired = 0;
   for (const link of links) {
     const day = String(link.day).slice(0, 10);
-    if (done.has(`${link.slotId}|${day}`) || hasStarted(day, link.startTime, now)) continue;
+    const key = `${link.slotId}|${day}`;
+    if (done.has(key) || cancelled.has(key) || hasStarted(day, link.startTime, now)) continue;
+    const history = await db.select().from(bookings).where(eq(bookings.experienceId, link.experienceId));
     // Someone booked it meanwhile: their date is the guard's to cancel, never let go here.
-    const held = (await db.select().from(bookings).where(eq(bookings.experienceId, link.experienceId)))
-      .some((booking) => countsTowardsGroup(booking) || keptPayment(booking));
-    if (held) continue;
-    await retireSlotEvent(db, link, reason, now);
+    if (history.some((booking) => countsTowardsGroup(booking) || keptPayment(booking))) continue;
+    if (history.length) {
+      await db
+        .update(experiences)
+        .set({ status: "cancelled", cancelledAt: now, cancellationReason: reason } as any)
+        .where(eq(experiences.id, link.experienceId));
+    } else {
+      await retireSlotEvent(db, link, reason, now);
+    }
     retired += 1;
   }
   return retired;
@@ -552,28 +579,78 @@ export async function withdrawSlotGuard(slotId: string, actorId: string | null, 
   return null;
 }
 
-/** Blocking whole days with people booked on a slot of the venue those days. */
+const dayOf = (value: Date | string) => new Date(value).toISOString().slice(0, 10);
+
+/**
+ * Blocking whole days with people booked on a slot of the venue those days.
+ * `alreadyClosed`: the days a block being changed closed before; their people
+ * were asked about then (or kept on purpose), so only the days it adds count.
+ * `message`: what the venue is asked, when the days close for another reason
+ * than a block it makes itself (a deal it accepts).
+ */
 export async function blockDaysGuard(
   venueId: string,
   startDate: Date | string,
   endDate: Date | string,
   actorId: string | null,
   confirmed: boolean,
+  options: { alreadyClosed?: { startDate: Date | string; endDate: Date | string } | null; message?: string } = {},
 ): Promise<GuardAnswer> {
-  const from = new Date(startDate).toISOString().slice(0, 10);
-  const to = new Date(endDate).toISOString().slice(0, 10);
+  const from = dayOf(startDate);
+  const to = dayOf(endDate);
   const slots = await db.select().from(venueOpenSlots).where(eq(venueOpenSlots.venueId, venueId));
-  const affected = await affectedDates(slots, { from, to });
+  const before = options.alreadyClosed ? { from: dayOf(options.alreadyClosed.startDate), to: dayOf(options.alreadyClosed.endDate) } : null;
+  const affected = (await affectedDates(slots, { from, to }))
+    .filter((date) => !before || date.day < before.from || date.day > before.to);
   const answer = await guardDates(
     affected,
     confirmed,
     actorId,
     "blocked",
-    "People are booked on this day. Blocking it cancels their bookings and refunds them in full.",
+    options.message || "People are booked on this day. Blocking it cancels their bookings and refunds them in full.",
   );
   if (answer) return answer;
   await retireEmptySlotTimes(slots.map((slot) => slot.id), { from, to }, affected, "The venue closed this day");
   return null;
+}
+
+/**
+ * A day closed with nobody there to confirm refunds: the venue's own calendar
+ * (iCal import) or a deal the organiser accepted. Nobody is cancelled: the
+ * people booked keep their booking, and the venue gets a bell notice per
+ * booked date, linking to that date, so it can cancel it (and refund them)
+ * if the class can't go ahead. Once per date and cause. How many were sent.
+ */
+export async function tellVenueOfBookedClosedDays(
+  venueId: string,
+  closed: Array<{ startDate: Date | string; endDate: Date | string }>,
+  cause: { key: string; line: string },
+  now: Date = new Date(),
+): Promise<number> {
+  const ranges = closed.map((block) => ({ from: dayOf(block.startDate), to: dayOf(block.endDate) }));
+  if (!ranges.length) return 0;
+  const [venue] = await db.select({ ownerId: venues.createdBy }).from(venues).where(eq(venues.id, venueId)).limit(1);
+  if (!venue?.ownerId) return 0;
+  const slots = await db.select().from(venueOpenSlots).where(eq(venueOpenSlots.venueId, venueId));
+  const from = ranges.reduce((first, range) => (range.from < first ? range.from : first), ranges[0].from);
+  const to = ranges.reduce((last, range) => (range.to > last ? range.to : last), ranges[0].to);
+  const affected = (await affectedDates(slots, { from, to }, now))
+    .filter((date) => ranges.some((range) => date.day >= range.from && date.day <= range.to))
+    .filter((date) => date.people.some((person) => person.status === "booked"));
+  for (const date of affected) {
+    const booked = date.people.filter((person) => person.status === "booked");
+    const times = Array.from(new Set(booked.map((person) => person.startTime))).sort();
+    const count = booked.reduce((sum, person) => sum + person.people, 0);
+    await storage.addUserNotice({
+      userId: venue.ownerId,
+      noticeKey: `slot-day-closed:${cause.key}:${date.slotId}:${date.day}`,
+      kind: "slot_booking",
+      title: `Booked on a day you closed: ${date.title}`,
+      body: `${formatSlotDay(date.day)}, ${times.join(", ")}: ${count === 1 ? "1 person is" : `${count} people are`} booked. ${cause.line} Their bookings stand and nobody else can book. Cancel the date to refund them if the class can't go ahead.`,
+      link: slotSchedulePath(date.slotId, date.day),
+    });
+  }
+  return affected.length;
 }
 
 // ── Late bookings on a date the venue cancelled ────────────────────────────

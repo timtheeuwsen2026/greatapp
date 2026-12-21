@@ -1,5 +1,5 @@
 import { venuePricedAddonCents } from "./addonChoices";
-import { eventPhase, formatEventWhen } from "./eventTime";
+import { eventPhase, eventStartsAt, eventTimeZone, formatEventWhen, parseClockTime } from "./eventTime";
 /**
  * What has sold for the events at a venue, as the venue needs to see it.
  *
@@ -51,6 +51,12 @@ export type VenueEventSales = {
   timing: "upcoming" | "happening" | "past" | "cancelled";
   /** "Tue 10 Nov 2026, 00:00 – 01:00" in the event's city time (66.21). */
   when: string;
+  /**
+   * Its own day, start and end ("09:30", "11:30") in the event's city time,
+   * for the venue's Schedule. startDate is the stored day (midday UTC), which
+   * read in the browser put a 09:30 run at 13:00 or 17:00. Null times: none set.
+   */
+  at?: { day: string; start: string | null; end: string | null } | null;
   currency: string;
   capacity: number | null;
   /** Tickets paid for. */
@@ -92,6 +98,19 @@ function bookingAddons(booking: VenueSalesBooking): Array<{ name: string; quanti
   // Older bookings kept one add-on in flat columns.
   const quantity = Math.max(0, Number(booking.addonQuantity) || 0);
   return quantity > 0 && booking.addonName ? [{ name: booking.addonName.trim(), quantity, venueAmount: 0 }] : [];
+}
+
+/** The event's own day and clock times, as people read them in its city. */
+function eventCityTimes(event: VenueSalesEvent): VenueEventSales["at"] {
+  const start = eventStartsAt(event);
+  if (!start) return null;
+  // en-CA writes the day as 2026-12-21.
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: eventTimeZone(event), year: "numeric", month: "2-digit", day: "2-digit" }).format(start);
+  const clock = (value: string | null | undefined) => {
+    const parsed = parseClockTime(value);
+    return parsed ? `${String(parsed[0]).padStart(2, "0")}:${String(parsed[1]).padStart(2, "0")}` : null;
+  };
+  return { day, start: clock(event.startTime), end: clock(event.endTime) };
 }
 
 export function summariseVenueSales(
@@ -146,6 +165,7 @@ export function summariseVenueSales(
       startDate: start && !Number.isNaN(start.getTime()) ? start.toISOString() : null,
       timing,
       when: formatEventWhen(event),
+      at: eventCityTimes(event),
       currency: (event.currency || "eur").toLowerCase(),
       capacity,
       booked,

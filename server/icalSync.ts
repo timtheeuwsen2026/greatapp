@@ -224,8 +224,28 @@ async function syncOneFeed(venueId: string, url: string, now = new Date()): Prom
     result.removed = stale.length;
   }
 
+  await tellOfBookedSlotTimes(venueId, [...toInsert, ...toUpdate]);
+
   result.ok = true;
   return result;
+}
+
+/**
+ * Days the venue's own calendar just closed may have people booked on one of
+ * its slots. Nobody is there to confirm a refund, so nobody is cancelled:
+ * their bookings stand, and the venue gets a bell notice naming the booked
+ * times, linking to the date, so it can cancel it if the class can't go
+ * ahead (122.4). Never stops the sync.
+ */
+async function tellOfBookedSlotTimes(venueId: string, blocks: Array<{ startDate: Date; endDate: Date }>): Promise<void> {
+  if (!blocks.length) return;
+  try {
+    // Loaded here: the slot code reaches back into this file through event cancellation.
+    const { tellVenueOfBookedClosedDays } = await import("./slotDateCancellation");
+    await tellVenueOfBookedClosedDays(venueId, blocks, { key: "calendar", line: "Your own calendar closed this day." });
+  } catch (error: any) {
+    console.error(`[iCal Sync] Clashing slot bookings notice for venue ${venueId} failed:`, error?.message || error);
+  }
 }
 
 /**

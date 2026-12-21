@@ -122,6 +122,7 @@ describe("the venue's new-booking email", () => {
       { label: "Date", value: "Fri 8 Jan 2027" },
       { label: "Time", value: "18:00 – 19:00 (Barcelona time)" },
       { label: "Slot", value: "Strength class" },
+      { label: "House rules", value: "Arrive 10 minutes early." },
       { label: "Paid", value: "€41.00" },
       { label: "Booking", value: "#3F2A9C1B" },
     ]);
@@ -129,6 +130,14 @@ describe("the venue's new-booking email", () => {
       label: "Open the guest list",
       path: "/venue-dashboard/slots/slot-1/guests?tab=schedule&day=2027-01-08&time=18%3A00",
     });
+  });
+
+  it("has no house rules row when neither the slot nor the venue has any", async () => {
+    const { buildSlotVenueBookingEmail } = await import("../slotVenueMails");
+    const email = buildSlotVenueBookingEmail({
+      slot: { ...SLOT, houseRules: null }, guest: USERS.ana, people: 1, addons: [], amount: 20, test: false, heldForGroup: false, bookingId: "b",
+    });
+    expect(email.rows.map((row) => row.label)).not.toContain("House rules");
   });
 
   it("says when it is a test booking", async () => {
@@ -149,6 +158,7 @@ describe("the venue's new-booking email", () => {
     expect(sent[0].text).toContain("Ana García");
     expect(sent[0].text).toContain("Email: ana@example.test");
     expect(sent[0].text).toContain("Add-ons: Protein shake × 1");
+    expect(sent[0].text).toContain("House rules: Arrive 10 minutes early.");
     expect(sent[0].text).toContain("/venue-dashboard/slots/slot-1/guests?tab=schedule&day=2027-01-08&time=18%3A00");
     expect(state.addUserNotice).toHaveBeenCalledTimes(1);
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { GREAT_ABOVE_WALK_IN, addDays, localToday, weekStart, weekdayOf } from '@shared/venueOpenSlots';
+import { GREAT_ABOVE_WALK_IN, addDays, formatSlotDay, localToday, weekStart, weekdayOf } from '@shared/venueOpenSlots';
 
 // Point 122 (Reboot Bruc): the slot form's new fields, a weekly series with
 // no end date, and Edit this date in the Schedule.
@@ -55,9 +55,10 @@ const series = {
 };
 
 function renderSchedule(slots: any[], more: Record<string, unknown> = {}) {
-  const data: Record<string, unknown> = { '/api/venue-open-slots/mine': slots, '/api/venue/sales': [], ...more };
+  const data: Record<string, unknown> = { '/api/venue-open-slots/mine': slots, '/api/venue/sales': [] };
+  // `more` is read at each fetch, so a test can change an answer on the way.
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, queryFn: async ({ queryKey }) => data[String(queryKey[0])] ?? [] } },
+    defaultOptions: { queries: { retry: false, queryFn: async ({ queryKey }) => more[String(queryKey[0])] ?? data[String(queryKey[0])] ?? [] } },
   });
   return render(
     <QueryClientProvider client={client}>
@@ -221,5 +222,81 @@ describe('Schedule: paid venue slots (point 122)', () => {
     await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(1));
     expect(apiRequest.mock.calls[0].slice(0, 2)).toEqual(['PUT', `/api/venue-open-slots/s1/dates/${first}`]);
     expect(apiRequest.mock.calls[0][2]).toMatchObject({ startTime: '19:00', endTime: '20:00', spots: '9', pricePerPerson: '20' });
+  });
+
+  it('lists the next date as next week once today\'s class has begun', async () => {
+    // Monday 21 Dec 2026, 13:00 on the reader's clock; the lunch is Mondays at 12:00.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 21, 13, 0));
+    try {
+      const lunch = { ...series, id: 'lunch', title: 'Lunch table', weekdays: ['mon'], startTime: '12:00', endTime: '13:00', startsOn: '2026-12-07', dateExceptions: [] };
+      renderSchedule([lunch]);
+      await screen.findAllByText('Lunch table');
+      fireEvent.click(screen.getByTestId('schedule-view-list'));
+      const row = await screen.findByTestId('schedule-row');
+      expect(row.textContent).toContain('next Mon 28 Dec 12:00');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows an organiser\'s event at its own start and end, not its stored midday date', async () => {
+    const day = addDays(first, 1);
+    const deltaman = {
+      experienceId: 'ev-1', slugOrId: 'deltaman', title: 'Deltaman Sunday run', venueName: 'Reboot Bruc',
+      startDate: `${day}T12:00:00.000Z`, timing: 'upcoming', when: '', currency: 'eur', capacity: 20,
+      booked: 3, reserved: 0, expected: 3, checkedIn: 0, addons: [], addonEarned: 0,
+      at: { day, start: '09:30', end: '11:30' },
+    };
+    renderSchedule([], { '/api/venue/sales': [deltaman] });
+    goToWeekOf(day);
+    const block = await screen.findByTestId('schedule-event-block');
+    expect(block.textContent).toContain('09:30 to 11:30');
+    fireEvent.click(screen.getByTestId('schedule-view-list'));
+    expect((await screen.findByTestId('schedule-event-row')).textContent).toContain(`${formatSlotDay(day)} 09:30 to 11:30`);
+  });
+
+  it('opens the date a link asks for, with Cancel this date (a bell notice about a closed day)', async () => {
+    const day = addDays(first, 14 + 7);
+    const dateInfo = {
+      slotId: 's1', day, when: 'the linked date', status: 'open', cancelledAt: null, reason: null, past: false, started: false,
+      booked: 1, people: [{ name: 'Koper One', people: 1, startTime: '18:00', paid: true, amountLabel: '€20.00' }],
+    };
+    window.history.pushState({}, '', `/venue-dashboard?tab=schedule&slot=s1&day=${day}`);
+    try {
+      renderSchedule([series], { [`/api/venue-open-slots/s1/dates/${day}`]: dateInfo });
+      const panel = await screen.findByTestId('slot-date-actions');
+      expect(panel.textContent).toContain(formatSlotDay(day));
+      expect(await screen.findByTestId('slot-date-cancel')).toBeTruthy();
+      // Its week shows.
+      expect(screen.getByTestId(`schedule-day-${day}`)).toBeTruthy();
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+
+  it('shows the new time in the date\'s guests and cancel dialog right after Edit this date', async () => {
+    const person = { name: 'Koper One', people: 1, paid: true, amountLabel: '€20.00' };
+    const dateInfo = (at: string) => ({
+      slotId: 's1', day: first, when: `the date at ${at}`, status: 'open', cancelledAt: null, reason: null, past: false, started: false,
+      booked: 1, people: [{ ...person, startTime: at }],
+    });
+    const answers: Record<string, unknown> = { [`/api/venue-open-slots/s1/dates/${first}`]: dateInfo('18:00') };
+    renderSchedule([series], answers);
+    await screen.findAllByText('Hyrox class');
+    goToWeekOf(first);
+    tap(screen.getAllByTestId('schedule-block')[0]);
+    expect((await screen.findByTestId('slot-date-people')).textContent).toContain('18:00 · Koper One');
+
+    // The server now answers with the date at its new time.
+    answers[`/api/venue-open-slots/s1/dates/${first}`] = dateInfo('19:00');
+    fireEvent.click(screen.getByTestId('slot-date-edit'));
+    setValue('slot-date-from', '19:00');
+    setValue('slot-date-to', '20:00');
+    fireEvent.click(screen.getByTestId('slot-date-save'));
+
+    await waitFor(() => expect(screen.getByTestId('slot-date-people').textContent).toContain('19:00 · Koper One'));
+    fireEvent.click(screen.getByTestId('slot-date-cancel'));
+    expect((await screen.findByTestId('dialog-cancel-slot-date')).textContent).toContain('the date at 19:00');
   });
 });

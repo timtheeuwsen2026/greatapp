@@ -40,7 +40,7 @@ import { EVENT_DESCRIPTION_MIN, EVENT_TITLE_MIN, descriptionProblem, titleProble
 import { followIdeaInviteOnEvent, ideaInvitesForPartnerHome, isIdeaInviteToken, registerIdeaPartnerRoutes } from "./ideaPartners";
 import { slotEvents } from "./slotCheckout";
 import { registerSlotFeeAdminRoutes, slotBookingFee, slotFeeForBooking, slotFeeMetadata } from "./slotFeeSettings";
-import { registerSlotGuestRoutes, venueOwnsSlotEvent, venueSlotIcalEvents } from "./slotGuests";
+import { registerSlotGuestRoutes, slotAttendanceRefusalFor, venueOwnsSlotEvent, venueSlotIcalEvents } from "./slotGuests";
 import { removeVenue, venueRemovalMessage } from "./venueRemoval";
 import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, partnerAccessRole, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { registerPushRoutes } from "./pushRoutes";
@@ -234,7 +234,7 @@ import { buildPayoutOverview } from "./payoutOverview";
 import { resolvePartnerPayoutAccount } from "./partnerPayoutAccount";
 import { cancelEventAndRefund } from "./eventCancellation";
 import { notifySlotParticipantCancelled } from "./slotCancellationEmails";
-import { blockDaysGuard } from "./slotDateCancellation";
+import { blockDaysGuard, tellVenueOfBookedClosedDays } from "./slotDateCancellation";
 import { eventPayoutStage } from "@shared/payoutStage";
 import { isPublicExperienceListable } from "@shared/publicExperienceVisibility";
 import {
@@ -12422,6 +12422,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
+      // Stretching a block, or turning it into one, closes days like a new
+      // block does: people booked on a slot those days are shown first, and
+      // on confirming their dates are cancelled and refunded in full (122.4).
+      // Days the block already closed are not asked about again.
+      const closes = (parsed.data.status ?? availabilityBlock.status) === "blocked";
+      const changesDays = parsed.data.startDate !== undefined || parsed.data.endDate !== undefined || parsed.data.status !== undefined;
+      if (closes && changesDays) {
+        const guard = await blockDaysGuard(
+          venue.id,
+          parsed.data.startDate ?? availabilityBlock.startDate,
+          parsed.data.endDate ?? availabilityBlock.endDate,
+          userId,
+          req.body?.cancelBookings === true,
+          { alreadyClosed: availabilityBlock.status === "blocked" ? availabilityBlock : null },
+        );
+        if (guard) return res.status(guard.status).json(guard.body);
+      }
+
       const updatedAvailability = await storage.updateVenueAvailability(req.params.id, parsed.data);
       res.json(updatedAvailability);
     } catch (error) {
@@ -15979,6 +15997,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!experience || (experience.creatorId !== userId && !isAdmin && !(await venueOwnsSlotEvent(userId, experience.id)))) {
         return res.status(403).json({ message: "Only the organiser can mark attendance" });
       }
+      // A slot time: check-in from an hour before its start, a no-show only
+      // once it has started (122.7).
+      const tooEarly = await slotAttendanceRefusalFor(experience.id, status);
+      if (tooEarly) return res.status(409).json({ message: tooEarly });
 
       const updated = await storage.markBookingAttendance(booking.id, status, "organiser");
       res.json({
@@ -16034,6 +16056,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const alreadyCheckedIn = booking.attendanceStatus === "attended";
+      // A slot time's ticket checks in from an hour before its start (122.7).
+      const tooEarly = alreadyCheckedIn ? null : await slotAttendanceRefusalFor(experience.id, "attended");
+      if (tooEarly) return res.status(409).json({ message: tooEarly, attendanceStatus: booking.attendanceStatus });
       const updated = alreadyCheckedIn
         ? booking
         : await storage.markBookingAttendance(booking.id, "attended", "qr");
@@ -20644,6 +20669,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // ── Standard deal: accept immediately ────────────────────────────────
+      // Its dates are blocked below, which closes the venue's slots those
+      // days: people booked on one are shown to the venue first, and on
+      // confirming their dates are cancelled and refunded in full (122.4).
+      const dealDays = await blockDaysGuard(
+        linkedVenue.id,
+        experience.startDate as any,
+        ((experience as any).endDate || experience.startDate) as any,
+        userId,
+        req.body?.cancelBookings === true,
+        { message: "People are booked on your slots on the days of this deal, and the deal closes those days. Accepting it cancels their bookings and refunds them in full." },
+      );
+      if (dealDays) return res.status(dealDays.status).json(dealDays.body);
+
       const acceptedContract = await storage.acceptVenueContract(experienceId, linkedVenue.id);
       // Hold the dates. The venue's own calendar shows them taken, the export
       // feed carries them out to Airbnb and Google, and the next creator who
@@ -22156,6 +22194,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         (experience as any).endDate,
         experience.title,
       );
+      // The organiser accepted, so the venue was not there to see who is
+      // booked on its slots those days: nobody is cancelled, and the venue is
+      // told which booked times now clash with the deal (122.4).
+      tellVenueOfBookedClosedDays(
+        offer.venueId,
+        [{ startDate: experience.startDate as any, endDate: ((experience as any).endDate || experience.startDate) as any }],
+        { key: `deal-${offer.experienceId}`, line: `Your deal for ${experience.title || "an event"} closed this day.` },
+      ).catch((error: any) => console.error('Clashing slot bookings notice failed:', error?.message || error));
       if (isDirectCounter) {
         const liveExperience = await storage.getExperience(offer.experienceId);
         notifyCreatorEventPublished(liveExperience).catch((error) => {

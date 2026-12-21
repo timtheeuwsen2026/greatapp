@@ -608,6 +608,19 @@ export function nextSlotDates<S extends SlotSeries>(slot: S, today: string, limi
   return slotDatesBetween(slot, today, addDays(today, 7 * 53 - 1), { today }).slice(0, Math.max(0, limit));
 }
 
+/**
+ * The next date of a slot still to come by the reader's clock: today's only
+ * while one of its times has not started (a 12:00 class is not "next" at
+ * 13:00). With the date's own time when the venue moved it.
+ */
+export function nextSlotDateFrom<S extends SlotSeries & { startTime: string; endTime: string; slotMinutes?: number | null }>(
+  slot: S,
+  today: string,
+  clock: string,
+): SlotDated<S> | null {
+  return nextSlotDates(slot, today, 2).find((entry) => entry.day > today || slotTimes(entry.slot).some((time) => time.start > clock)) ?? null;
+}
+
 export type SlotDate = { slot: OpenSlot; day: string };
 
 /**

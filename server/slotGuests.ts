@@ -18,6 +18,8 @@ import {
   guestFullName,
   guestShortName,
   paidGuestStatus,
+  slotAttendanceRefusal,
+  slotAttendanceWindow,
   slotGuestCounts,
   slotGuestListPath,
   slotHouseRules,
@@ -206,6 +208,25 @@ export async function venueOwnsSlotEvent(userId: string | null | undefined, expe
   return !!row?.owner && row.owner === userId;
 }
 
+/**
+ * Why a guest of a slot time can't be marked attended or no-show yet (122.7),
+ * or null; null for any other event. A no-show marked days early let the
+ * guest cancel afterwards and be refunded. Goes by the time's own day and
+ * start (the link moves with an edited date), in the venue's city.
+ */
+export async function slotAttendanceRefusalFor(experienceId: string, status: string, now: Date = new Date()): Promise<string | null> {
+  if (status !== "attended" && status !== "no_show") return null;
+  const [row] = await db
+    .select({ day: venueSlotEvents.day, startTime: venueSlotEvents.startTime, city: venues.city })
+    .from(venueSlotEvents)
+    .innerJoin(venueOpenSlots, eq(venueOpenSlots.id, venueSlotEvents.slotId))
+    .innerJoin(venues, eq(venues.id, venueOpenSlots.venueId))
+    .where(eq(venueSlotEvents.experienceId, experienceId))
+    .limit(1);
+  if (!row) return null;
+  return slotAttendanceRefusal(status, slotAttendanceWindow(String(row.day).slice(0, 10), row.startTime, venueTimeZone(row.city)), now);
+}
+
 /** Days of these slots the venue cancelled (venue_open_slot_dates), as "slotId|YYYY-MM-DD". */
 export async function cancelledSlotDays(slotIds: string[], fromDay?: string): Promise<Map<string, Date | null>> {
   const out = new Map<string, Date | null>();
@@ -348,7 +369,11 @@ export function registerSlotGuestRoutes(app: Express, deps: { isAdmin: (req: any
         day,
         dayLabel: formatSlotDay(day),
         cancelled: cancelled.has(`${slot.id}|${day}`),
-        times,
+        // When each time's guests can be checked in and marked no-show.
+        times: times.map((time) => {
+          const window = slotAttendanceWindow(day, time.startTime, venueTimeZone(venue.city));
+          return { ...time, checkInFrom: window.checkInFrom.toISOString(), noShowFrom: window.noShowFrom.toISOString() };
+        }),
         counts: slotGuestCounts(rows),
         dates: Array.from(perDay.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([date, booked]) => ({ day: date, label: formatSlotDay(date), booked })),
       });

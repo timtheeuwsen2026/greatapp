@@ -160,6 +160,11 @@ export function slotGuestCounts(guests: Array<{ status: SlotGuestStatus; people:
   };
 }
 
+/** One date of a slot opened in the venue's Schedule, where it can be changed or cancelled. */
+export function slotSchedulePath(slotId: string, day: string): string {
+  return `/venue-dashboard?${new URLSearchParams({ tab: "schedule", slot: slotId, day }).toString()}`;
+}
+
 /** The venue's guest list for one date of a slot, in the dashboard. */
 export function slotGuestListPath(slotId: string, day: string, startTime?: string | null): string {
   const params = new URLSearchParams({ tab: "schedule", day });

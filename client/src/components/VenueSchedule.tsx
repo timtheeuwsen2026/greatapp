@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { apiRequest, readableError } from "@/lib/queryClient";
@@ -302,6 +302,15 @@ function slotStatusLabel(slot: MySlot): { label: string; className: string } {
   return { label: "Live", className: "bg-[#D8F0DF] text-[#1F7A4D]" };
 }
 
+/** The slot and date a link asks for (?slot=…&day=…), or null. */
+function linkedSlotDate(): { slotId: string; day: string } | null {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const slotId = params.get("slot");
+  const day = params.get("day");
+  return slotId && day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? { slotId, day } : null;
+}
+
 export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -445,6 +454,21 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
     setOverlap(null);
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
+
+  // A link to one date (a bell notice about people booked on a day that was
+  // closed): its week and its date panel open, with Cancel this date.
+  const linkedDate = useRef(linkedSlotDate());
+  useEffect(() => {
+    const target = linkedDate.current;
+    if (!target || !Array.isArray(mineData)) return;
+    linkedDate.current = null;
+    const slot = mineData.find((entry) => entry.id === target.slotId);
+    if (!slot) return;
+    setVenueId(slot.venueId);
+    setMonday(weekStart(target.day));
+    editSlot(slot, target.day);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mineData]);
 
   /** The body for POST or PUT /api/venue-open-slots. */
   const slotPayload = (slot: SlotForm, status: "published" | "draft") => {

@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { DigitalHandshakeContract } from "@/components/DigitalHandshakeContract";
+import { BookedPeopleDialog, bookingsConflict, type AffectedDate } from "@/components/SlotDateCancel";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, readableError } from "@/lib/queryClient";
 import { COUNTER_SENT_STATUS_LABEL, isCounterAwaitingCreator } from "@/lib/venueOfferStatus";
@@ -76,13 +77,17 @@ export function VenueOfferCard({ offer, roomId }: { offer: any; roomId: string }
   const contract = offer.contract || {};
   const counterAwaitingCreator = isCounterAwaitingCreator(contract.status);
   const isPending = String(contract.status || "") === "pending";
+  // The deal closes days on which people are booked on the venue's slots:
+  // the venue sees who first, and confirming cancels and refunds them (122.4).
+  const [bookedGuard, setBookedGuard] = useState<{ message: string; affected: AffectedDate[] } | null>(null);
 
   const acceptOffer = useMutation({
-    mutationFn: async (experienceId: string) => {
-      const res = await apiRequest("POST", `/api/venue/offers/${experienceId}/accept`, {});
+    mutationFn: async ({ experienceId, cancelBookings = false }: { experienceId: string; cancelBookings?: boolean }) => {
+      const res = await apiRequest("POST", `/api/venue/offers/${experienceId}/accept`, cancelBookings ? { cancelBookings: true } : {});
       return res.json();
     },
     onSuccess: (data: any) => {
+      setBookedGuard(null);
       if (data.requiresPayment && data.checkoutUrl) {
         // Venue-Sponsored deal: pay the sponsorship fee in Stripe first.
         toast({ title: "Sponsorship payment required", description: data.message || "Complete payment to activate the event." });
@@ -92,7 +97,15 @@ export function VenueOfferCard({ offer, roomId }: { offer: any; roomId: string }
       invalidate();
       toast({ title: "Offer accepted", description: "The deal is agreed and the event is live." });
     },
-    onError: (error: any) => toast({ title: "Could not accept", description: readableError(error, "Failed to accept offer"), variant: "destructive" }),
+    onError: (error: any) => {
+      const conflict = bookingsConflict(error);
+      if (conflict) {
+        setBookedGuard(conflict);
+        return;
+      }
+      setBookedGuard(null);
+      toast({ title: "Could not accept", description: readableError(error, "Failed to accept offer"), variant: "destructive" });
+    },
   });
 
   const rejectOffer = useMutation({
@@ -182,7 +195,7 @@ export function VenueOfferCard({ offer, roomId }: { offer: any; roomId: string }
             <div className="flex shrink-0 gap-2 md:flex-col">
               <Button
                 className="flex-1 bg-green-600 text-white hover:bg-green-700 md:flex-none"
-                onClick={() => acceptOffer.mutate(offer.id)}
+                onClick={() => acceptOffer.mutate({ experienceId: offer.id })}
                 disabled={acceptOffer.isPending}
                 data-testid="button-room-accept-offer"
               >
@@ -273,6 +286,17 @@ export function VenueOfferCard({ offer, roomId }: { offer: any; roomId: string }
           </div>
         </DialogContent>
       </Dialog>
+
+      <BookedPeopleDialog
+        open={!!bookedGuard}
+        title="Accept this deal?"
+        message={bookedGuard?.message || ""}
+        affected={bookedGuard?.affected ?? []}
+        confirmLabel="Accept and refund everyone"
+        pending={acceptOffer.isPending}
+        onConfirm={() => acceptOffer.mutate({ experienceId: offer.id, cancelBookings: true })}
+        onClose={() => setBookedGuard(null)}
+      />
     </Card>
   );
 }

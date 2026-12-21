@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { GREAT_ABOVE_WALK_IN, addDays, localToday, weekStart, weekdayOf } from '@shared/venueOpenSlots';
+import { GREAT_ABOVE_WALK_IN, addDays, formatSlotDay, localToday, weekStart, weekdayOf } from '@shared/venueOpenSlots';
 
 // Point 122 (Reboot Bruc): the slot form's new fields, a weekly series with
 // no end date, and Edit this date in the Schedule.
@@ -222,6 +222,25 @@ describe('Schedule: paid venue slots (point 122)', () => {
     await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(1));
     expect(apiRequest.mock.calls[0].slice(0, 2)).toEqual(['PUT', `/api/venue-open-slots/s1/dates/${first}`]);
     expect(apiRequest.mock.calls[0][2]).toMatchObject({ startTime: '19:00', endTime: '20:00', spots: '9', pricePerPerson: '20' });
+  });
+
+  it('opens the date a link asks for, with Cancel this date (a bell notice about a closed day)', async () => {
+    const day = addDays(first, 14 + 7);
+    const dateInfo = {
+      slotId: 's1', day, when: 'the linked date', status: 'open', cancelledAt: null, reason: null, past: false, started: false,
+      booked: 1, people: [{ name: 'Koper One', people: 1, startTime: '18:00', paid: true, amountLabel: '€20.00' }],
+    };
+    window.history.pushState({}, '', `/venue-dashboard?tab=schedule&slot=s1&day=${day}`);
+    try {
+      renderSchedule([series], { [`/api/venue-open-slots/s1/dates/${day}`]: dateInfo });
+      const panel = await screen.findByTestId('slot-date-actions');
+      expect(panel.textContent).toContain(formatSlotDay(day));
+      expect(await screen.findByTestId('slot-date-cancel')).toBeTruthy();
+      // Its week shows.
+      expect(screen.getByTestId(`schedule-day-${day}`)).toBeTruthy();
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
   });
 
   it('shows the new time in the date\'s guests and cancel dialog right after Edit this date', async () => {

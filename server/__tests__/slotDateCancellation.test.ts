@@ -136,10 +136,10 @@ vi.mock("../supabaseAuth", () => ({ isAuthenticated: () => undefined }));
 
 const { getTableColumns } = await import("drizzle-orm");
 const schema = await import("@shared/schema");
-const { cancelSlotDate, withdrawSlotGuard, blockDaysGuard, slotDateStarted, slotDateCancelledSummary } = await import("../slotDateCancellation");
+const { cancelSlotDate, withdrawSlotGuard, blockDaysGuard, slotDateStarted, slotDateCancelledSummary, tellVenueOfBookedClosedDays } = await import("../slotDateCancellation");
 const { reopenSlotEvent } = await import("../slotEventRetire");
 
-for (const table of [schema.bookings, schema.users, schema.venueOpenSlots, schema.venueOpenSlotDates, schema.venueSlotBookings, schema.venueSlotEvents, schema.experiences]) {
+for (const table of [schema.bookings, schema.users, schema.venueOpenSlots, schema.venueOpenSlotDates, schema.venueSlotBookings, schema.venueSlotEvents, schema.experiences, schema.venues]) {
   for (const [key, column] of Object.entries(getTableColumns(table))) memory.keys.set(column, key);
 }
 
@@ -403,6 +403,66 @@ describe("blocking a day with people booked", () => {
 
   it("goes ahead at once on a day nobody booked", async () => {
     expect(await blockDaysGuard("reboot", new Date("2026-12-25T00:00:00Z"), new Date("2026-12-26T00:00:00Z"), "venue-owner", false)).toBeNull();
+  });
+
+  it("asks only about the days a block being changed adds", async () => {
+    // A block of the 24th is stretched to the 31st: only the 31st's people are asked about.
+    const answer = await blockDaysGuard("reboot", "2026-12-24T00:00:00Z", "2026-12-31T00:00:00Z", "venue-owner", false, {
+      alreadyClosed: { startDate: "2026-12-24T00:00:00Z", endDate: "2026-12-24T00:00:00Z" },
+    });
+    expect(answer?.status).toBe(409);
+    expect((answer?.body as any).affected.map((date: any) => date.day)).toEqual(["2026-12-31"]);
+    // Its own days stay as they were.
+    expect(await blockDaysGuard("reboot", "2026-12-24T00:00:00Z", "2026-12-24T00:00:00Z", "venue-owner", false, {
+      alreadyClosed: { startDate: "2026-12-20T00:00:00Z", endDate: "2026-12-26T00:00:00Z" },
+    })).toBeNull();
+  });
+
+  it("says why when a deal closes the days", async () => {
+    const answer = await blockDaysGuard("reboot", "2026-12-31T12:00:00Z", "2026-12-31T12:00:00Z", "venue-owner", false, { message: "The deal closes those days." });
+    expect(answer?.body).toMatchObject({ code: "slot_has_bookings", message: "The deal closes those days.", people: 1 });
+  });
+});
+
+describe("a day closed with nobody there to confirm refunds (the venue's calendar, a deal the organiser accepted)", () => {
+  beforeEach(() => {
+    memory.tables.set(schema.venues, [{ id: "reboot", createdBy: "venue-owner" }]);
+  });
+
+  it("cancels nobody, and tells the venue per booked date with a link to that date, once", async () => {
+    const { storage } = await import("../storage");
+    vi.mocked(storage.addUserNotice).mockClear();
+    const closed = [
+      { startDate: new Date("2026-12-24T00:00:00Z"), endDate: new Date("2026-12-24T00:00:00Z") },
+      { startDate: new Date("2026-12-31T00:00:00Z"), endDate: new Date("2027-01-02T00:00:00Z") },
+    ];
+    expect(await tellVenueOfBookedClosedDays("reboot", closed, { key: "calendar", line: "Your own calendar closed this day." })).toBe(2);
+
+    expect(refunds.calls).toEqual([]);
+    expect(booking("b-24")).toMatchObject({ status: "fully_paid" });
+    expect(booking("b-31")).toMatchObject({ status: "fully_paid" });
+    expect(storage.addUserNotice).toHaveBeenCalledTimes(2);
+    expect(storage.addUserNotice).toHaveBeenCalledWith({
+      userId: "venue-owner",
+      noticeKey: "slot-day-closed:calendar:slot-1:2026-12-24",
+      kind: "slot_booking",
+      title: "Booked on a day you closed: Hyrox class",
+      body: "Thu 24 Dec, 18:00: 1 person is booked. Your own calendar closed this day. Their bookings stand and nobody else can book. Cancel the date to refund them if the class can't go ahead.",
+      link: "/venue-dashboard?tab=schedule&slot=slot-1&day=2026-12-24",
+    });
+  });
+
+  it("leaves out the days between the blocks, and a date where only someone who cancelled is left", async () => {
+    const { storage } = await import("../storage");
+    vi.mocked(storage.addUserNotice).mockClear();
+    // Koper Two cancelled the 24th without a refund too: nobody holds a spot there any more.
+    Object.assign(booking("b-24"), { status: "cancelled", cancelledAt: new Date(), keepPaymentOnCancel: true });
+    const closed = [
+      { startDate: new Date("2026-12-24T00:00:00Z"), endDate: new Date("2026-12-24T00:00:00Z") },
+      { startDate: new Date("2027-01-07T00:00:00Z"), endDate: new Date("2027-01-07T00:00:00Z") },
+    ];
+    expect(await tellVenueOfBookedClosedDays("reboot", closed, { key: "deal-exp-9", line: "Your deal closed this day." })).toBe(0);
+    expect(storage.addUserNotice).not.toHaveBeenCalled();
   });
 });
 

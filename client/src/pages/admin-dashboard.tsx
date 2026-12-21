@@ -61,6 +61,7 @@ import AdminReports from "@/components/AdminReports";
 import AdminProfiles from "@/components/AdminProfiles";
 import AdminPaymentDifferences from "@/components/AdminPaymentDifferences";
 import AdminPayoutOverview from "@/components/AdminPayoutOverview";
+import { AdminSlotFeeDefaults, AdminVenueSlotFee } from "@/components/AdminSlotFees";
 import { CityMenu } from "@/components/CityMenu";
 import { useAdminCity } from "@/hooks/useAdminCity";
 import { LIVE_CITIES } from "@shared/cities";
@@ -200,12 +201,17 @@ function formatDealTerms(deal: AdminDealLedgerItem): string {
         ? `${formatCurrency(terms.accessFee, deal.currency)} access fee`
         : "Access only";
     case "ticket_booking":
-      return terms.isDepositOnly
+      return (terms.isDepositOnly
         ? `${formatCurrency(terms.amount, deal.currency)} deposit · ${formatCurrency(terms.totalPrice, deal.currency)} total`
-        : `${formatCurrency(terms.amount, deal.currency)} booking payment`;
+        : `${formatCurrency(terms.amount, deal.currency)} booking payment`)
+        // Venue slots (122.1): Great's fee in money, and a cancellation the venue is still paid for.
+        + (terms.platformFee !== undefined ? ` · Great's fee ${formatCurrency(terms.platformFee, deal.currency)}` : "")
+        + (terms.keptOnCancel ? " · cancelled, no refund: venue still paid" : "");
     case "scheduled_payout":
       return `${formatCurrency(Number(terms.totalGross || 0) + Number(terms.additionalGross || 0), deal.currency)} gross · ${formatCurrency(terms.platformFee || 0, deal.currency)} platform fee`
-        + (terms.organiserShare !== undefined ? ` · organiser ${formatCurrency(terms.organiserShare, deal.currency)}` : "");
+        + (terms.organiserShare !== undefined && !(Number(terms.organiserShare) === 0 && Number(terms.venueShare) > 0)
+          ? ` · organiser ${formatCurrency(terms.organiserShare, deal.currency)}` : "")
+        + (Number(terms.venueShare) > 0 ? ` · venue ${formatCurrency(terms.venueShare, deal.currency)}` : "");
     default:
       return "Terms recorded";
   }
@@ -1876,6 +1882,7 @@ export default function AdminDashboard() {
                         <TableHead>Created</TableHead>
                         <TableHead>Capacity</TableHead>
                         <TableHead>Payouts</TableHead>
+                        <TableHead>Slot fee</TableHead>
                         <TableHead>Terms</TableHead>
                         <TableHead className="text-right">Actions</TableHead>
                       </TableRow>
@@ -1942,6 +1949,10 @@ export default function AdminDashboard() {
                               }
                               return <Badge className="bg-amber-100 text-amber-800">Onboarding</Badge>;
                             })()}
+                          </TableCell>
+                          {/* Great's fee on this venue's slots: its own, or the platform default (122.1). */}
+                          <TableCell data-testid={`venue-slot-fee-${venue.id}`}>
+                            <AdminVenueSlotFee venue={venue as any} />
                           </TableCell>
                           <TableCell data-testid={`venue-terms-${venue.id}`}>
                             {(venue as any).termsConfirmed ? (
@@ -2159,6 +2170,8 @@ export default function AdminDashboard() {
           <TabsContent value="payments" className="space-y-6">
             <AdminPayoutOverview />
             <AdminPaymentDifferences />
+            {/* Great's fee on venue slots: the platform default (122.1). */}
+            <AdminSlotFeeDefaults />
           </TabsContent>
 
           <TabsContent value="content" className="space-y-6">

@@ -11,6 +11,7 @@ import { stripe } from "./stripeClient";
 import { storage } from "./storage";
 import { executeExperiencePayout, type PayoutPlan } from "./payout-scheduler";
 import { cityOfEvent, inCity } from "@shared/cities";
+import { slotEventForExperience } from "./slotGroups";
 
 export type OverviewLine = {
   key: string;
@@ -41,6 +42,10 @@ export type OverviewEvent = {
   ticketGrossCents: number | null;
   addonGrossCents: number | null;
   ticketFeePct: number | null;
+  /** A venue slot time: the fee rules on its bookings, e.g. "bands 4.00/spot" (122.1). */
+  slotFeeRules: string[] | null;
+  /** A venue slot time (a hidden event, but a real one). */
+  isSlot: boolean;
   /** "Free event, no payout" and the like: nothing to pay (66.29d). */
   note: string | null;
   scheduledFor: string | null;
@@ -112,6 +117,9 @@ export async function buildPayoutOverview(options: { includePaidDays?: number; c
     // The admin city switch (66.24): only this city's events and their totals.
     if (options.city && !inCity(cityOfEvent((experience ?? {}) as any), options.city)) continue;
     const organiser = experience?.creatorId ? await userOf(experience.creatorId) : null;
+    // A venue's slot time is a hidden event by design (server/slotCheckout.ts),
+    // not an internal test: its money counts (122.8).
+    const isSlot = !!(await slotEventForExperience(payout.experienceId).catch(() => null));
     const event: OverviewEvent = {
       payoutId: payout.id,
       experienceId: payout.experienceId,
@@ -121,7 +129,9 @@ export async function buildPayoutOverview(options: { includePaidDays?: number; c
       partlyPaid,
       // A test account's event, or one the admin hid from the public as an
       // internal test (66.29h, 63.6): labelled Test and left out of the totals.
-      isTest: !!organiser?.testAccount || (experience as any)?.hiddenFromPublic === true,
+      isTest: !!organiser?.testAccount || ((experience as any)?.hiddenFromPublic === true && !isSlot),
+      isSlot,
+      slotFeeRules: null,
       duplicates: 0,
       ticketGrossCents: null,
       addonGrossCents: null,
@@ -184,6 +194,7 @@ export async function buildPayoutOverview(options: { includePaidDays?: number; c
           event.addonGrossCents = plan.addonGrossCents ?? 0;
           event.ticketFeePct = plan.ticketFeePct ?? null;
         }
+        if (plan.slotFeeRules?.length) event.slotFeeRules = plan.slotFeeRules;
         const venue = experience?.linkedVenueId && plan.lines.some((line) => line.recipientType === "venue")
           ? await storage.getVenue(experience.linkedVenueId) : undefined;
         for (const line of plan.lines) {

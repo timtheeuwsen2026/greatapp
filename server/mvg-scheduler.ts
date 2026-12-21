@@ -253,7 +253,8 @@ export async function processMVGSuccess(experienceId: string) {
   console.log(`[MVG Scheduler] MVG SUCCESS complete: ${capturedCount} captured, ${stripeFailedCount} Stripe failures`);
 
   // Send MVG confirmed notifications to all participants
-  await notificationService.sendMVGConfirmedNotification(experience, confirmedBookings);
+  // A spot cancelled without a refund is paid out but is nobody's place any more.
+  await notificationService.sendMVGConfirmedNotification(experience, confirmedBookings.filter((booking) => booking.status !== 'cancelled'));
 
   const mvgProgress = await storage.getMVGProgress(experienceId);
   broadcastMVGUpdate({

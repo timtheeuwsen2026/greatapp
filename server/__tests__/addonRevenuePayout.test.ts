@@ -2,7 +2,7 @@ import { eventFeeRates, bookingPlatformFeeCents } from "@shared/platformFees";
 import { it, expect, vi } from 'vitest';
 import { routeFunction, routeResponse } from '../../tests/routeHarness';
 import { calculateVenueEarnings, getVenueDealTermsKey, formatVenueDealSummary } from '@shared/venueDealModels';
-import { isExperiencePayoutEligible, resolvePayoutGrossCents, sumBookingPayoutGrossCents, sumVenuePricedAddonCents, createChargeAllocator } from '../payoutRules';
+import { isExperiencePayoutEligible, isPayoutBooking, resolvePayoutGrossCents, sumBookingPayoutGrossCents, sumVenuePricedAddonCents, createChargeAllocator } from '../payoutRules';
 import { sumBookingTicketQuantity, calculateTicketDeductionCents } from '@shared/ticketDeduction';
 import { venuePricedAddonCents } from '@shared/addonChoices';
 
@@ -40,7 +40,7 @@ function harness(venueAccount: string | null = 'venue-account', model = 'revenue
     payoutEmailTarget: async () => null,
     formatPayoutAmount: (cents: number) => `€${(cents / 100).toFixed(2)}`, createChargeAllocator, chargeSourcesFor: async () => [], transferredForPayout: async () => 0,
     storage, db, stripe, buildDefaultRecipients, calculateSplitAmount, eventFeeRates, bookingPlatformFeeCents,
-    isExperiencePayoutEligible, resolvePayoutGrossCents, sumBookingPayoutGrossCents,
+    isExperiencePayoutEligible, isPayoutBooking, resolvePayoutGrossCents, sumBookingPayoutGrossCents,
     sumVenuePricedAddonCents, resolveVenuePayoutAccount,
     sumBookingTicketQuantity, calculateTicketDeductionCents,
     bookings: {}, platformSettings: {}, and: vi.fn(), eq: vi.fn(), inArray: vi.fn(), or: vi.fn(), isNull: vi.fn(),

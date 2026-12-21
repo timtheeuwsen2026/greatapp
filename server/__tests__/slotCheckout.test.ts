@@ -25,6 +25,15 @@ vi.mock("../slotGroups", () => ({ groupEventIds: async () => [], peopleInEvents:
 vi.mock("../mvg-scheduler", () => ({ processMVGSuccess: async () => {} }));
 
 const { slotEventValues, slotTicket, slotCheckoutHref, SLOT_TICKET_ID } = await import("../slotCheckout");
+const slotFeeSettings = await import("../slotFeeSettings");
+const { DEFAULT_SLOT_FEE_SETTINGS } = await import("@shared/slotFees");
+// Great's fee on slots (122.1) with the starting bands, instead of the database.
+const slotFeeDeps = {
+  slotBookingFee: (venueId: string, price: number, spots: number) =>
+    slotFeeSettings.slotBookingFee(venueId, price, spots, async () => DEFAULT_SLOT_FEE_SETTINGS),
+  slotFeeForBooking: (input: any) => slotFeeSettings.slotFeeForBooking(input, async () => DEFAULT_SLOT_FEE_SETTINGS),
+  slotFeeMetadata: slotFeeSettings.slotFeeMetadata,
+};
 
 const SLOT = {
   id: "slot-1", venueId: "huella", title: "Open gym", description: "Train with others", photoUrl: null,
@@ -105,7 +114,7 @@ function experience(overrides: Record<string, unknown> = {}) {
 function intentRoute(event: any, slotEvents: any) {
   const create = vi.fn(async (_data: any) => ({ id: "pi_1", client_secret: "pi_1_secret" }));
   const route = routeFunction("/api/create-payment-intent", {
-    slotEvents, bookingClosedMessage, getOrCreateStripeCustomer: vi.fn(async () => "cus_buyer"),
+    slotEvents, ...slotFeeDeps, bookingClosedMessage, getOrCreateStripeCustomer: vi.fn(async () => "cus_buyer"),
     ...choices, getTicketAddon, eventFeeRates, depositAfterDiscount,
     stripe: { paymentIntents: { create } },
     storage: { getExperience: async () => event, getAcceptedVenueContractForExperience: async () => null },
@@ -157,7 +166,7 @@ function bookingFunction(event: any, slotEvents: any, intentStatus = "requires_c
     getPromoterExperienceByShareToken: async () => null, getEventPartnerTracking: async () => null,
   };
   const finalize = routeFunction("createBookingForUser", {
-    slotEvents, bookingClosedMessage, countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise,
+    slotEvents, ...slotFeeDeps, bookingClosedMessage, countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise,
     remindPayoutAccountSetup: vi.fn(async () => 0), completeMVGSuccess,
     ...choices, eventFeeRates, feeSnapshotFromMetadata, depositAfterDiscount, storage, stripe,
     ensureBookingAccount: async (id: string) => id, parseRequestedTicketQuantity: (v: unknown) => Number(v) || 1,

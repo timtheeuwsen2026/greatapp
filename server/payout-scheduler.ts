@@ -27,6 +27,7 @@ import { storage } from "./storage";
 import { notificationService } from "./notifications";
 import {
   isExperiencePayoutEligible,
+  isPayoutBooking,
   resolvePayoutGrossCents,
   sumBookingPayoutGrossCents,
   sumVenuePricedAddonCents,
@@ -127,10 +128,13 @@ export async function scheduleMissingPayouts(now: Date = new Date()): Promise<nu
           lt(experiences.endDate, now),
           // Money actually collected, not merely a paid-looking status: a free
           // RSVP is stored as `fully_paid` at €0, and a free event has nothing
-          // to pay out.
+          // to pay out. A slot spot cancelled without a refund is money kept
+          // (isPayoutBooking), so a date whose only such spots are those still
+          // gets its payout.
           sql`EXISTS (SELECT 1 FROM ${bookings}
                        WHERE ${bookings.experienceId} = ${experiences.id}
-                         AND ${bookings.status} IN ('confirmed', 'fully_paid', 'deposit_paid')
+                         AND (${bookings.status} IN ('confirmed', 'fully_paid', 'deposit_paid')
+                              OR (${bookings.status} = 'cancelled' AND ${bookings.keepPaymentOnCancel} = true))
                          AND (${bookings.amount} > 0 OR ${bookings.totalPrice} > 0))`,
           sql`NOT EXISTS (SELECT 1 FROM ${scheduledPayouts}
                            WHERE ${scheduledPayouts.experienceId} = ${experiences.id})`,
@@ -293,6 +297,8 @@ export type PayoutPlan = {
   ticketGrossCents?: number;
   addonGrossCents?: number;
   ticketFeePct?: number;
+  /** Venue slots: the fee rules stored on the bookings, e.g. "bands 4.00/spot" (122.1). */
+  slotFeeRules?: string[];
 };
 
 /**
@@ -363,20 +369,27 @@ export async function executeExperiencePayout(
     return;
   }
 
-  // Sum gross revenue from all confirmed / fully_paid bookings
-  const confirmedBookings = await db
+  // Sum gross revenue from the bookings whose money is paid out: the paid
+  // ones, and a slot booking the participant cancelled without a refund (the
+  // money was kept, so the venue is paid for it; 122.4, 122.8). The query and
+  // isPayoutBooking say the same thing; the second keeps a refunded booking
+  // out whatever flag it carries.
+  const confirmedBookings = (await db
     .select()
     .from(bookings)
     .where(
       and(
         eq(bookings.experienceId, experienceId),
-        inArray(bookings.status, [...PAYABLE_BOOKING_STATUSES]),
+        or(
+          inArray(bookings.status, [...PAYABLE_BOOKING_STATUSES]),
+          and(eq(bookings.status, "cancelled"), eq(bookings.keepPaymentOnCancel, true)),
+        ),
         // Paid with the test key: no money came in, so none goes out.
         or(isNull(bookings.testPayment), eq(bookings.testPayment, false)),
         // Disputed with the bank: not the event's money unless the dispute is won.
         isNull(bookings.disputedAt),
       )
-    );
+    )).filter(isPayoutBooking);
 
   const bookingGrossCents = sumBookingPayoutGrossCents(confirmedBookings);
   const ticketQuantity = sumBookingTicketQuantity(confirmedBookings);
@@ -494,6 +507,14 @@ export async function executeExperiencePayout(
   const platformFeeAmountCents = confirmedBookings.reduce(
     (total, booking) => total + bookingPlatformFeeCents(booking, platformFeePct, true), 0,
   ) + Math.round(Math.max(0, grossAmountCents - bookingGrossCents) * currentRates.ticketPlatformFeePct / 100);
+  // A venue slot booking carries Great's fee in money, written at checkout
+  // (122.1), and bookingPlatformFeeCents takes that. The venue, paid the rest,
+  // then gets the great price minus the fee for every paid spot, no-shows and
+  // spots cancelled without a refund included.
+  const storedFeeBookings = confirmedBookings.filter(
+    (booking) => booking.platformFeeAmount !== null && booking.platformFeeAmount !== undefined,
+  );
+  const slotFeeRules = Array.from(new Set(storedFeeBookings.map((booking) => String(booking.platformFeeRule || "fixed"))));
 
   const flatFeeAmounts = new Map<MinimalRecipient, number>();
   let flatFeeReserveCents = 0;
@@ -769,8 +790,16 @@ export async function executeExperiencePayout(
           to: payee.email,
           eventName: experience.title,
           payoutAmount: formatPayoutAmount(transferAmountCents, currency),
-          // The organiser sees how their share was reached (66.26).
-          breakdown: isOrganiser
+          // The organiser sees how their share was reached (66.26), and so does
+          // a venue paid for its slots: the great price less Great's fee (122.8).
+          breakdown: !isOrganiser && recipient.recipientType === "venue"
+            && recipient.id !== VENUE_ADDONS_RECIPIENT && storedFeeBookings.length > 0
+            ? [
+              `Spots ${formatPayoutAmount(venueShareBaseCents, currency)}`,
+              `Great's fee −${formatPayoutAmount(platformFeeAmountCents, currency)}`,
+              `Your share ${formatPayoutAmount(transferAmountCents, currency)}`,
+            ]
+            : isOrganiser
             ? [
               `Sales ${formatPayoutAmount(grossAmountCents, currency)}`,
               `Platform fee −${formatPayoutAmount(platformFeeAmountCents, currency)}`,
@@ -886,7 +915,11 @@ export async function executeExperiencePayout(
       ...planOf(true, null, grossAmountCents, platformFeeAmountCents),
       ticketGrossCents: grossAmountCents - addonGrossCents,
       addonGrossCents,
-      ticketFeePct: currentRates.ticketPlatformFeePct,
+      // Only when a booking was charged the percentage: a slot's fee is money.
+      ticketFeePct: storedFeeBookings.length < confirmedBookings.length || confirmedBookings.length === 0
+        ? currentRates.ticketPlatformFeePct
+        : undefined,
+      ...(slotFeeRules.length ? { slotFeeRules } : {}),
     };
   }
 

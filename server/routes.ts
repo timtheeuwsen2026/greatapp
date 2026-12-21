@@ -39,6 +39,7 @@ import { registerProfileAndSlotRoutes } from "./profilesAndSlots";
 import { EVENT_DESCRIPTION_MIN, EVENT_TITLE_MIN, descriptionProblem, titleProblem } from "@shared/eventTextRules";
 import { followIdeaInviteOnEvent, ideaInvitesForPartnerHome, isIdeaInviteToken, registerIdeaPartnerRoutes } from "./ideaPartners";
 import { slotEvents } from "./slotCheckout";
+import { registerSlotFeeAdminRoutes, slotBookingFee, slotFeeForBooking, slotFeeMetadata } from "./slotFeeSettings";
 import { removeVenue, venueRemovalMessage } from "./venueRemoval";
 import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, partnerAccessRole, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { registerPushRoutes } from "./pushRoutes";
@@ -569,7 +570,11 @@ function stripVenuePricingAll<T>(venues: T[]): T[] {
  * reads the venue's calendar), Stripe ids, or which admin reviewed it.
  * Owner and admin routes keep them.
  */
-const VENUE_PRIVATE_KEYS = ["icalExportToken", "stripeAccountId", "stripeCustomerId", "reviewedBy"] as const;
+const VENUE_PRIVATE_KEYS = [
+  "icalExportToken", "stripeAccountId", "stripeCustomerId", "reviewedBy",
+  // Great's fee on the venue's slots (122.1): between Great and the venue.
+  "slotFeeType", "slotFeePercent", "slotFeeFixed", "slotFeeBands",
+] as const;
 
 function publicVenue<T>(venue: T): T {
   const out: any = stripVenuePricing(venue);
@@ -2369,6 +2374,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Reports > Suspend user (Tim, 2 Dec).
   registerSuspensionRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
   registerAdminProfileRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
+  // Great's fee on venue slots, platform default and per venue (122.1).
+  registerSlotFeeAdminRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
   registerPromoteRoutes(app);
 
   app.get('/email-assets/email_logo.png', (_req, res) => {
@@ -6331,6 +6338,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let paymentReadyForNotifications = fullPrice === 0;
       let paymentInFlight = false;
 
+      // A venue slot (Tim, 122.1): Great's fee is money out of the great price,
+      // by the venue's fee setting, never on top. The add-ons are the venue's
+      // own and carry no fee. The fee stamped on the payment wins, so a change
+      // in admin while someone was paying does not restate their booking.
+      const slotFee = slotEvent && fullPrice > 0
+        ? await slotFeeForBooking({
+          venueId: slotEvent.slot.venueId,
+          pricePerSpot: unitPrice,
+          spots: ticketQuantity,
+          metadata: paidIntent?.metadata,
+        })
+        : null;
+
       // If no payment intent ID provided, create a new one
       if (!paymentIntentId && (isDepositOnly ? depositAmount : fullPrice) > 0) {
         const chargeAmount = isDepositOnly ? depositAmount : fullPrice;
@@ -6343,6 +6363,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             experienceId, 
             ticketPlatformFeePct: String(bookingFeeRates.ticketPlatformFeePct),
             addonPlatformFeePct: String(bookingFeeRates.addonPlatformFeePct),
+            ...(slotFee ? { slotFeeAmount: slotFee.platformFeeAmount, slotFeeRule: slotFee.platformFeeRule } : {}),
             userId,
             isEscrow: (isEscrow || experience.escrowEnabled)?.toString() || "false",
             isDepositPayment: isDepositOnly.toString(),
@@ -6514,6 +6535,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           ...addonRecord,
           ticketPlatformFeePct: String(bookingFeeRates.ticketPlatformFeePct),
           addonPlatformFeePct: String(bookingFeeRates.addonPlatformFeePct),
+          // Venue slots: the fee in money (122.1). Null on events.
+          platformFeeAmount: slotFee?.platformFeeAmount ?? null,
+          platformFeeRule: slotFee?.platformFeeRule ?? null,
           // Which shared link this booking came through, and what it took off.
           // An organiser who sent one link to their running club and another to
           // a sponsor needs to see which one people actually used.
@@ -8236,6 +8260,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
               additionalGross: 0,
               platformFee: plan.platformFeeCents / 100,
               organiserShare: (plan.lines.find((line: any) => line.recipientType === "creator")?.amountCents ?? 0) / 100,
+              // A venue slot pays the venue, not an organiser (122.8): its share, add-ons included.
+              ...(plan.slotFeeRules?.length ? {
+                venueShare: plan.lines
+                  .filter((line: any) => line.recipientType === "venue")
+                  .reduce((sum: number, line: any) => sum + line.amountCents, 0) / 100,
+              } : {}),
             };
           } catch {
             // Shown as stored; the Payments tab explains why it cannot be worked out.
@@ -9455,6 +9485,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
+      // A venue slot time (122.1): Great's fee in money, stamped on the payment
+      // so the booking records the fee it was paid under.
+      const slotEventOfPayment = await slotEvents.forExperience(experienceId);
+      const slotFeeOfPayment = slotEventOfPayment
+        ? await slotBookingFee(slotEventOfPayment.slot.venueId, unitPrice, ticketQuantity)
+        : null;
       const paymentIntentData: any = {
         amount: chargeMinorUnits,
         currency: currencyCode,
@@ -9466,6 +9502,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           userId: buyerUserId || "",
           ticketPlatformFeePct: String(eventFeeRates(experience).ticketPlatformFeePct),
           addonPlatformFeePct: String(eventFeeRates(experience).addonPlatformFeePct),
+          ...(slotFeeOfPayment ? slotFeeMetadata(slotFeeOfPayment) : {}),
           ticketSkuId: resolvedTicketSkuId || "",
           ticketName: ticketName || "",
           pricingMode: isPWYW ? "pwyw" : "fixed",
@@ -9519,7 +9556,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // A paid open slot time whose minimum is not reached yet (Tim, 11 Dec):
       // the card is only held. The minimum-group engine charges it once the
       // minimum is reached, and releases it when it is not.
-      const cardHold = slotEvents.holdsCard(await slotEvents.forExperience(experienceId), experience);
+      const cardHold = slotEvents.holdsCard(slotEventOfPayment, experience);
       if (cardHold) paymentIntentData.capture_method = "manual";
 
       const paymentIntent = await stripe.paymentIntents.create(paymentIntentData);
@@ -10274,7 +10311,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // scheduler. Notification service records successful sends per booking,
     // so this remains safe when a later scheduler pass sees the same event.
     try {
-      await notificationService.sendMVGConfirmedNotification(experience, confirmedBookings);
+      // A spot cancelled without a refund is paid out but is nobody's place any more.
+      await notificationService.sendMVGConfirmedNotification(
+        experience, confirmedBookings.filter((booking: any) => booking.status !== "cancelled"),
+      );
     } catch (error) {
       console.error(`Failed to send MVG confirmation emails for ${experienceId}:`, error);
     }

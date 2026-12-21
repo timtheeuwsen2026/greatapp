@@ -1,7 +1,7 @@
 import { eventFeeRates, bookingPlatformFeeCents } from "@shared/platformFees";
 import { describe, expect, it, vi } from 'vitest';
 import { routeFunction } from '../../tests/routeHarness';
-import { isExperiencePayoutEligible, resolvePayoutGrossCents, sumBookingPayoutGrossCents, sumVenuePricedAddonCents, createChargeAllocator } from '../payoutRules';
+import { isExperiencePayoutEligible, isPayoutBooking, resolvePayoutGrossCents, sumBookingPayoutGrossCents, sumVenuePricedAddonCents, createChargeAllocator } from '../payoutRules';
 import { sumBookingTicketQuantity, calculateTicketDeductionCents } from '@shared/ticketDeduction';
 
 // Step 2 (Nov 2026): partners are paid from the event's own charges, nobody is
@@ -36,7 +36,7 @@ function harness(opts: { charges?: any[]; existing?: Record<string, string>; ven
   const stripe = { transfers: { create: vi.fn(async (..._args: any[]) => ({ id: `tr_${Math.random().toString(36).slice(2, 6)}` })) } };
   const execute = routeFunction('executeExperiencePayout', {
     storage, db, stripe, buildDefaultRecipients, calculateSplitAmount, eventFeeRates, bookingPlatformFeeCents,
-    isExperiencePayoutEligible, resolvePayoutGrossCents, sumBookingPayoutGrossCents,
+    isExperiencePayoutEligible, isPayoutBooking, resolvePayoutGrossCents, sumBookingPayoutGrossCents,
     sumVenuePricedAddonCents, resolveVenuePayoutAccount, sumBookingTicketQuantity, calculateTicketDeductionCents,
     resolvePartnerPayoutAccount: async (_id: string, profile?: any) => profile,
     payoutEmailTarget: async () => null,

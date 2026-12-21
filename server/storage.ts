@@ -133,6 +133,7 @@ import { db } from "./db";
 import { randomBytes } from "crypto";
 import { isUniqueViolation, referralCodeCandidates } from "./referralCodes";
 import { eq, desc, and, or, sql, count, inArray, asc, not, isNull, isNotNull } from "drizzle-orm";
+import { isPayoutBooking } from "./payoutRules";
 import { normalizeCurrency } from "./impactLedger";
 import { getDepositSchedule, isSingleDayExperience } from "@shared/depositRules";
 import { hasExperiencePassed } from "@shared/eventLifecycle";
@@ -2503,20 +2504,32 @@ export class DatabaseStorage implements IStorage {
    * an ordinary event recorded a gross of zero and the creator's Earnings tab
    * showed "€0.00 scheduled".
    */
+  /**
+   * The bookings whose money an event pays out, the same rule as the payout
+   * run (isPayoutBooking): the paid ones, and a slot booking the participant
+   * cancelled without a refund (keepPaymentOnCancel, 122.4), whose money was
+   * kept and is paid to the venue. So the gross a payout is scheduled with
+   * matches what the run pays. Callers that tell people their place is
+   * confirmed leave out the cancelled ones themselves.
+   */
   async getPaidBookings(experienceId: string): Promise<Booking[]> {
-    return await db
+    const rows = await db
       .select()
       .from(bookings)
       .where(
         and(
           eq(bookings.experienceId, experienceId),
-          inArray(bookings.status, ["confirmed", "fully_paid", "deposit_paid"] as any),
+          or(
+            inArray(bookings.status, ["confirmed", "fully_paid", "deposit_paid"] as any),
+            and(eq(bookings.status, "cancelled"), eq(bookings.keepPaymentOnCancel, true)),
+          ),
           // Paid with the test key: no money came in, so none goes out.
           or(isNull(bookings.testPayment), eq(bookings.testPayment, false)),
           // Disputed with the bank: not the event's money unless it is won.
           isNull(bookings.disputedAt),
         )
       );
+    return rows.filter(isPayoutBooking);
   }
 
   async getConfirmedBookings(experienceId: string): Promise<Booking[]> {
@@ -5819,6 +5832,14 @@ export class DatabaseStorage implements IStorage {
         isDepositOnly: !!booking.isDepositOnly,
         balancePaid: !!booking.balancePaid,
         commissionAmount: Number(booking.commissionAmount || 0),
+        // Venue slots: Great's fee in money, out of the great price (122.1),
+        // on money that was kept (not on a refund).
+        ...(booking.platformFeeAmount != null
+          && (["confirmed", "fully_paid", "deposit_paid"].includes(String(booking.status)) || booking.keepPaymentOnCancel)
+          && booking.status !== "refunded"
+          ? { platformFee: Number(booking.platformFeeAmount) } : {}),
+        // Cancelled by the participant without a refund: the venue is still paid (122.4).
+        ...(booking.keepPaymentOnCancel ? { keptOnCancel: true } : {}),
       },
       currency: normalizeCurrency(booking.commissionCurrency || experience.currency),
       acceptedAt: booking.bookingDate || booking.createdAt,

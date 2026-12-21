@@ -178,14 +178,16 @@ export function registerSlotFeeAdminRoutes(
       const parsed = platformSlotFeeInputSchema.safeParse(req.body ?? {});
       if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "Check the fee" });
       const input = parsed.data;
-      const bands = normaliseBands(input.bands);
+      // The form sends only the chosen type's amount: the others keep what was saved.
+      const saved = await platformSlotFees();
+      const bands = input.bands ? normaliseBands(input.bands) : saved.bands;
       if (!bands.length) return res.status(400).json({ message: "Add at least one price band." });
       const values = {
         slotFeeType: input.type,
-        slotFeePercent: input.percent.toFixed(2),
-        slotFeeFixed: input.fixed.toFixed(2),
+        slotFeePercent: (input.percent ?? saved.percent).toFixed(2),
+        slotFeeFixed: (input.fixed ?? saved.fixed).toFixed(2),
         slotFeeBands: bands,
-        slotFeeUnit: input.unit,
+        slotFeeUnit: input.unit ?? saved.unit,
         updatedAt: new Date(),
       };
       const [existing] = await db.select({ id: platformSettings.id }).from(platformSettings).limit(1);

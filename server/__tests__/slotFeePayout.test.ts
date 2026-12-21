@@ -530,6 +530,29 @@ describe("admin sets the platform default", () => {
       slotFeeBands: [{ maxPrice: 14.99, fee: 2 }, { maxPrice: null, fee: 6 }] });
   });
 
+  it("saves only the chosen type's amount: what the form hid keeps what was saved", async () => {
+    const { route, writes } = platformRoute();
+    const response = routeResponse();
+    await route({ body: { type: "bands", bands: [{ maxPrice: 20, fee: 3 }, { maxPrice: null, fee: 5 }], unit: "booking" } }, response);
+    expect(response.statusCode).toBe(200);
+    expect(writes[0]).toMatchObject({ slotFeeType: "bands", slotFeePercent: "20.00", slotFeeFixed: "4.00", slotFeeUnit: "booking",
+      slotFeeBands: [{ maxPrice: 20, fee: 3 }, { maxPrice: null, fee: 5 }] });
+
+    const percent = platformRoute();
+    await percent.route({ body: { type: "percent", percent: 15 } }, routeResponse());
+    expect(percent.writes[0]).toMatchObject({ slotFeeType: "percent", slotFeePercent: "15.00", slotFeeFixed: "4.00", slotFeeUnit: "spot",
+      slotFeeBands: DEFAULT_SLOT_FEE_SETTINGS.bands });
+  });
+
+  it("refuses a type without its own amount", async () => {
+    const { route, writes } = platformRoute();
+    const response = routeResponse();
+    await route({ body: { type: "percent", unit: "spot" } }, response);
+    expect(response.statusCode).toBe(400);
+    expect(response.body.message).toBe("Fill in the percentage.");
+    expect(writes).toEqual([]);
+  });
+
   it("refuses an empty percentage and two bands up to the same price", async () => {
     for (const body of [
       { ...DEFAULT_SLOT_FEE_SETTINGS, percent: "" },

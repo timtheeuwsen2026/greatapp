@@ -237,17 +237,34 @@ export const venueSlotFeeInputSchema = z
     if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bands"], message: problem });
   });
 
-/** Admin input for the platform default. */
-export const platformSlotFeeInputSchema = z.object({
-  type: z.enum(["percent", "fixed", "bands"]),
-  percent: formNumber("Fill in the percentage.", 100),
-  fixed: formNumber("Fill in the amount.", 10000),
-  bands: z
-    .array(bandInputSchema)
-    .min(1, "Add at least one price band.")
-    .superRefine((rows, ctx) => {
-      const problem = bandsProblem(rows);
-      if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
-    }),
-  unit: z.enum(["spot", "booking"]),
-});
+/**
+ * Admin input for the platform default. Only the chosen type's amount (and
+ * the unit, unless a percentage) has to be sent: what is left out keeps the
+ * saved value.
+ */
+export const platformSlotFeeInputSchema = z
+  .object({
+    type: z.enum(["percent", "fixed", "bands"]),
+    percent: formNumber("Fill in the percentage.", 100).optional(),
+    fixed: formNumber("Fill in the amount.", 10000).optional(),
+    bands: z
+      .array(bandInputSchema)
+      .min(1, "Add at least one price band.")
+      .superRefine((rows, ctx) => {
+        const problem = bandsProblem(rows);
+        if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+      })
+      .optional(),
+    unit: z.enum(["spot", "booking"]).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.type === "percent" && value.percent === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["percent"], message: "Fill in the percentage." });
+    }
+    if (value.type === "fixed" && value.fixed === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["fixed"], message: "Fill in the amount." });
+    }
+    if (value.type === "bands" && value.bands === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["bands"], message: "Add at least one price band." });
+    }
+  });

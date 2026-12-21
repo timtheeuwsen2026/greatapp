@@ -25,6 +25,12 @@ describe("buildProfileMenu", () => {
     expect(menu.roleLabel).toBe("Organiser");
   });
 
+  it("calls the Collab board Match, like the tab bar and the side menus, and opens it", () => {
+    const item = buildProfileMenu({ role: "creator" }).role.find((entry) => entry.key === "collab");
+    expect(item).toMatchObject({ label: "Match", href: "/match" });
+    expect(JSON.stringify(buildProfileMenu({ role: "venue_provider" }))).not.toMatch(/Collab ideas/);
+  });
+
   it("gives a venue its own dashboard and the Collab board", () => {
     const menu = buildProfileMenu({ role: "venue_provider" });
     expect(menu.role.find((item) => item.key === "dashboard")?.href).toBe("/venue");

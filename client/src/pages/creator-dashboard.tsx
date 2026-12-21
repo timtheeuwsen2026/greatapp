@@ -1272,7 +1272,7 @@ function CreatorDashboardContent() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={() => setLocation(`/event-builder/${experience.id}`)}
+                                onClick={() => setLocation(`/event-builder?edit=${experience.id}`)}
                                 className="flex-1 text-xs"
                                 data-testid={`button-edit-pending-${experience.id}`}
                               >
@@ -1484,7 +1484,7 @@ function CreatorDashboardContent() {
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => setLocation(`/event-builder/${experience.id}`)}
+                            onClick={() => setLocation(`/event-builder?edit=${experience.id}`)}
                             className="flex-1"
                           >
                             <Edit className="w-3 h-3 mr-1" />

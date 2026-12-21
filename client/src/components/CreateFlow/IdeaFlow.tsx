@@ -17,6 +17,8 @@ import { endTimeFor } from "@shared/defaultEndTime";
 import { titleOutsideRule, titleRuleHint } from "@shared/eventTextRules";
 import { AddPhotoSlot, IdeaCardFace } from "@/components/events/IdeaCard";
 import { useAuth } from "@/hooks/useAuth";
+import { useCity } from "@/hooks/useCity";
+import { ALL_CITIES } from "@shared/cities";
 import { readIdeaAboutFromSearch, readIdeaTitleFromSearch, readPlaceFromSearch } from "@/lib/placeHandoff";
 import { isAdminUser } from "@/lib/authUtils";
 import { canHostEvents } from "@shared/partnerAccess";
@@ -167,6 +169,10 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const { user } = useAuth();
+  // The idea's city when its place has none (typed as written): the city
+  // this person uses the site in.
+  const { city: siteCity } = useCity();
+  const homeCity = siteCity === ALL_CITIES ? null : siteCity;
   // Anyone can post an idea; making it a (paid) event is for hosts (Tim, 30 Nov, point 5).
   const canMakeEvent = canHostEvents({ role: (user as any)?.role, isAdmin: isAdminUser(user) });
   const [stepId, setStepId] = useState<StepId>("basics");
@@ -366,7 +372,7 @@ export default function IdeaFlow({ draftId: initialDraftId = null }: { draftId?:
    * exists is updated, not duplicated. Returns the answers with what came back.
    */
   const sendSlots = async (id: string, answers: IdeaInput, options: { openToPeople?: boolean } = {}) => {
-    const payload = buildCollabIdeaPayload(answers, id, options);
+    const payload = buildCollabIdeaPayload(answers, id, { ...options, homeCity });
     let collabIdeaId = answers.collabIdeaId;
     let invited = 0;
     let failedInvites = 0;

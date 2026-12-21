@@ -1001,7 +1001,7 @@ export default function AdminDashboard() {
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => setLocation(`/event-builder/${experience.id}`)}
+                            onClick={() => setLocation(`/event-builder?edit=${experience.id}`)}
                             data-testid={`button-edit-experience-${experience.id}`}
                           >
                             <Edit className="w-4 h-4 mr-1" />

@@ -61,10 +61,14 @@ export default function Home() {
   // Instagram accounts link there); otherwise the visitor's chosen or guessed city.
   const { city: savedCity, chosen: cityChosen, suggested: suggestedCity, setCity } = useCity();
   const pathCity = liveCityBySlug(currentPath.replace(/^\//, "").split(/[/?#]/)[0]);
+  // Again whenever the saved city moves off the page's city: set while the
+  // login was still loading, it never reached the account, and the account's
+  // old city then came back over it, so the city button said Barcelona above
+  // Amsterdam's events.
   useEffect(() => {
     if (pathCity && savedCity !== pathCity.name) setCity(pathCity.name);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathCity?.name]);
+  }, [pathCity?.name, savedCity]);
   const shownCity = pathCity?.name ?? savedCity;
   const cityName = shownCity === ALL_CITIES ? null : shownCity;
   const [cityBannerClosed, setCityBannerClosed] = useState(false);

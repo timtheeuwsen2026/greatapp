@@ -21,7 +21,8 @@
 
 import { ACTIVITIES, EVENT_CATEGORIES, activityLabel, currentCategory, isActivity } from "./eventCategories";
 import { toCalendarDateISO } from "./calendarDates";
-import { defaultEndTime, endTimeFor } from "./defaultEndTime";
+import { detectLiveCity } from "./cities";
+import { endTimeFor, oneDayEndFits } from "./defaultEndTime";
 import { EVENT_TITLE_MAX, titleProblem } from "./eventTextRules";
 import {
   DATE_OPTIONS_MAX,
@@ -486,11 +487,11 @@ export function validateIdeaBasics(input: IdeaInput, today: string = localToday(
     }
     if (input.startTime && !TIME.test(input.startTime)) errors.startTime = "Use a time like 18:30.";
     if (input.endTime && !TIME.test(input.endTime)) errors.endTime = "Use a time like 21:00.";
-    // On one day the end comes after the start; a trip ends on a later day, so any time is fine.
-    // The default end of a late start runs past midnight (23:30 gives 01:30): that one is fine too.
+    // On one day the end comes after the start, or runs past midnight for at most 12 hours
+    // (23:30 to 00:30), the same rule the event builder uses; a trip ends on a later day, so
+    // any time is fine.
     const oneDay = !input.exactEnd || input.exactEnd === input.exactStart;
-    const pastMidnightDefault = input.endTime === defaultEndTime(input.startTime);
-    if (!errors.startTime && !errors.endTime && oneDay && input.startTime && input.endTime && input.endTime <= input.startTime && !pastMidnightDefault) {
+    if (!errors.startTime && !errors.endTime && oneDay && input.startTime && input.endTime && !oneDayEndFits(input.startTime, input.endTime)) {
       errors.endTime = "The end time is before the start.";
     }
   }
@@ -845,7 +846,15 @@ function dayInstant(day: string | null | undefined): string | null {
  * nothing to post. `listed` is false when every slot is "Invite directly" only,
  * so the row carries the invites and the board never shows it.
  */
-export function buildCollabIdeaPayload(input: IdeaInput, draftId: string | null, options: { openToPeople?: boolean } = {}) {
+export function buildCollabIdeaPayload(
+  input: IdeaInput,
+  draftId: string | null,
+  options: {
+    openToPeople?: boolean;
+    /** The city the person uses the site in: the idea's city when the place has none. */
+    homeCity?: string | null;
+  } = {},
+) {
   const needs = needsToPost(input);
   // "Post idea" (29 Nov) shows it to people on Events even when no partner is needed.
   if (needs.length === 0 && !options.openToPeople) return null;
@@ -907,7 +916,14 @@ export function buildCollabIdeaPayload(input: IdeaInput, draftId: string | null,
     typeDetails,
     dealPreferences: venue?.dealPreferences ?? [],
     audience: describeIdeaFor(concept),
-    city: input.placeCity?.trim() || input.place.trim() || null,
+    // The city of the place picked on the map. A typed place that names a
+    // live city ("Barceloneta, Barcelona") goes as it is: the server reads
+    // the city from it and keeps the rest as the neighbourhood. Any other
+    // typed place ("Rooftop of my friend Joana") is only the place: the city
+    // is the person's own, or the idea fell out of the Barcelona lists.
+    city: input.placeCity?.trim()
+      || (detectLiveCity(input.place) ? input.place.trim() : options.homeCity?.trim())
+      || null,
     groupSizeMin: concept.groupSizeMin,
     groupSizeMax: concept.groupSizeMax,
     estimatedStart: dayInstant(start),

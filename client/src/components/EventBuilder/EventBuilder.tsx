@@ -625,6 +625,12 @@ function parsePrefillDate(value?: string): Date | undefined {
 
 interface EventBuilderProps {
   draftId?: string;
+  /**
+   * The id is a live (or submitted) event, opened with /event-builder?edit=<id>.
+   * It has no draft, so the draft lookup is skipped instead of asked for and
+   * refused with a 404 on every open.
+   */
+  editingLive?: boolean;
   initialExperienceType?: "one-day" | "multi-day";
   onComplete?: (experienceId: string) => void;
   /**
@@ -738,7 +744,7 @@ function normalizeEventTripFields(draft: any) {
   return copy;
 }
 
-export default function EventBuilder({ draftId, initialExperienceType, onComplete, initialPrefill, collabPrefill }: EventBuilderProps) {
+export default function EventBuilder({ draftId, editingLive = false, initialExperienceType, onComplete, initialPrefill, collabPrefill }: EventBuilderProps) {
   const [currentStep, setCurrentStep] = useState(1);
   const [lastSaved, setLastSaved] = useState<Date | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -1335,6 +1341,9 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
     return {
       ...data,
       endTime: loadedEndTime,
+      // A live event without one stores null; the field's input needs "" or
+      // React warns and treats it as an uncontrolled input.
+      shortDescription: data.shortDescription ?? '',
       requireMinimumParticipants: data.mvgEnabled !== undefined ? data.mvgEnabled : true,
       minimumParticipants: data.mvgMinimumSize || data.minimumParticipants || 6,
       mvgDeadlineDays: data.mvgDeadlineDays ?? 7,
@@ -1429,8 +1438,9 @@ export default function EventBuilder({ draftId, initialExperienceType, onComplet
       try {
         // The id can be either a saved draft or an already published
         // experience, and only one of the two lookups will hit. Neither may
-        // throw on its miss, or the second one never runs.
-        const draft = await fetchJsonOrNull(`/api/experience-drafts/${draftId}`);
+        // throw on its miss, or the second one never runs. An edit link
+        // (?edit=) is always a live event: no draft to look for.
+        const draft = editingLive ? null : await fetchJsonOrNull(`/api/experience-drafts/${draftId}`);
 
         if (draft?.id) {
           // An idea saved before its answers were written into the builder's
@@ -3816,14 +3826,18 @@ const MVG_DEADLINE_CHOICES: Array<{ hours: number; label: string }> = [
   { hours: 336, label: "14 days before" },
 ];
 
-function MvgDeadlineField({ form }: { form: any }) {
+export function MvgDeadlineField({ form }: { form: any }) {
   const storedHours = form.watch('mvgDeadlineHours');
   const days = form.watch('mvgDeadlineDays');
   const hours = Number.isFinite(storedHours) && storedHours !== null
     ? Number(storedHours)
     : (Number.isFinite(days) ? Number(days) * 24 : 168);
   const timing = {
-    startDate: form.watch('startDate'),
+    // The day the organiser picked, as "2026-12-28". Straight from the date
+    // picker it is local midnight, which is still the day before in UTC
+    // (Barcelona is UTC+1), so the deadline came out a day early until the
+    // event was saved and opened again.
+    startDate: toDateOnly(form.watch('startDate')),
     startTime: form.watch('type') === 'one-day' ? form.watch('startTime') : null,
     city: form.watch('city'),
     location: form.watch('location'),
@@ -5783,16 +5797,18 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
       {venueDealMode !== 'none' && (
         <Card data-testid="venue-deal-row">
           <CardContent className="pt-6">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
+            {/* The same phone layout as the partner rows below: the text gets
+                the full width and the button sits under it, inside the card. */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
                 <span
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-base dark:bg-indigo-950/50"
                   aria-hidden="true"
                 >
                   🏠
                 </span>
-                <div>
-                  <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-semibold text-gray-900 dark:text-white">
                     Venue{venueName ? ` — ${venueName}` : ''}{' '}
                     {venueDealChosen && (
                       <span className="font-normal text-xs text-gray-400">
@@ -5800,7 +5816,7 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
                       </span>
                     )}
                   </p>
-                  <p className="text-xs text-gray-600 dark:text-gray-400">
+                  <p className="break-words text-xs text-gray-600 dark:text-gray-400">
                     Brings: {isDaytimeDeal ? 'the space' : 'the location'}
                     {venueDealSummary ? ` · ${venueDealSummary}` : ' · no deal set yet'}
                   </p>
@@ -5810,7 +5826,7 @@ function PromotionStep({ form, goToStep, manualDealUnlocked = false, experienceI
                 type="button"
                 variant="outline"
                 size="sm"
-                className="shrink-0"
+                className="shrink-0 self-end sm:self-auto"
                 onClick={() => setVenueDealOpen((open) => !open)}
                 data-testid="button-edit-venue-deal"
               >

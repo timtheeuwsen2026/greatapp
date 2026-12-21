@@ -7,7 +7,7 @@ vi.mock("../storage", () => ({ storage: {} }));
 vi.mock("../dealThreads", () => ({ ensureDealRoomRow: vi.fn(), tellAboutDeal: vi.fn() }));
 vi.mock("../accountRoles", () => ({ rolesForUser: vi.fn() }));
 
-import { registerMatchRoutes, type MatchLine, type MatchRoomRow, type MatchStore, type MatchTarget } from "../match";
+import { promotableEventCards, registerMatchRoutes, type MatchLine, type MatchRoomRow, type MatchStore, type MatchTarget } from "../match";
 
 // Tim, 14 Dec: a match opens the deal room at once, reuses it on a repeat,
 // never matches you with yourself, and a venue with "Ask me first" gets a
@@ -178,5 +178,29 @@ describe("skip and cards", () => {
     const res = await request(appWith(fakeStore().store, loadCards)).get("/api/match/cards?role=creator");
     expect(res.status).toBe(200);
     expect(loadCards).toHaveBeenCalledWith("tim", "creator");
+  });
+});
+
+describe("event cards for a promoter", () => {
+  // 21 Dec, 20:00 in Barcelona. The run ended at 11:00 this morning; the
+  // Promote page already left it out, Match showed it as the first card.
+  const now = new Date("2026-12-21T19:00:00Z");
+  const event = (id: string, extra: Record<string, unknown>) => ({
+    id, slug: id, title: id, creatorId: "anna", coverImageUrl: null, city: "Barcelona",
+    shortDescription: null, promoterEnabled: true, status: "published", maxParticipants: 10,
+    startDate: "2026-12-21T00:00:00Z", startTime: "09:00", endTime: "11:00", ...extra,
+  });
+
+  it("shows only events the Promote page lists: not ended, not started, not full", async () => {
+    const rows = [
+      event("ended-this-morning", {}),
+      event("started-this-evening", { startTime: "19:30", endTime: "22:00" }),
+      event("tonight", { startTime: "21:30", endTime: "23:30" }),
+      event("full-tomorrow", { startDate: "2026-12-22T00:00:00Z" }),
+      event("tomorrow", { startDate: "2026-12-22T00:00:00Z", promoterEnabled: false }),
+    ];
+    const booked = async (id: string) => (id === "full-tomorrow" ? 10 : 2);
+    const cards = await promotableEventCards(rows, booked, now);
+    expect(cards.map((card) => card.id)).toEqual(["tonight", "tomorrow"]);
   });
 });

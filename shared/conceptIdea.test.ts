@@ -51,10 +51,12 @@ describe("idea screen 1 — only the title is required", () => {
     expect(hasErrors(validateIdeaBasics(idea({ exactStart: "2026-10-31", startTime: "18:30" }), TODAY))).toBe(false);
   });
 
-  it("takes the default end of a late start, past midnight, but not another end before the start", () => {
+  it("takes an end past midnight, the default or typed, but not one that makes the night longer than 12 hours", () => {
     expect(validateIdeaBasics(idea({ exactStart: "2026-10-31", startTime: "23:30", endTime: "01:30" }), TODAY).endTime).toBeUndefined();
-    expect(validateIdeaBasics(idea({ exactStart: "2026-10-31", startTime: "23:30", endTime: "01:00" }), TODAY).endTime).toBeTruthy();
+    expect(validateIdeaBasics(idea({ exactStart: "2026-10-31", startTime: "23:30", endTime: "00:30" }), TODAY).endTime).toBeUndefined();
+    expect(validateIdeaBasics(idea({ exactStart: "2026-10-31", startTime: "22:00", endTime: "00:15" }), TODAY).endTime).toBeUndefined();
     expect(validateIdeaBasics(idea({ exactStart: "2026-10-31", startTime: "18:00", endTime: "17:00" }), TODAY).endTime).toBeTruthy();
+    expect(validateIdeaBasics(idea({ exactStart: "2026-10-31", startTime: "18:00", endTime: "18:00" }), TODAY).endTime).toBeTruthy();
   });
 
   it("does not take a date in the past, but takes today", () => {
@@ -401,6 +403,16 @@ describe("29 Nov: affiliates, Post idea and Repeat", () => {
     expect(buildCollabIdeaPayload({ ...base(), needs: [] }, "draft-1", { openToPeople: true })).toMatchObject({
       seekingPartnerTypes: [], listed: false, openToPeople: true,
     });
+  });
+
+  it("keeps the person's city when the place is typed as written; the typed text is the place, not the city", () => {
+    const typed = { ...base(), needs: [], place: "Rooftop of my friend Joana", placeCity: null };
+    expect(buildCollabIdeaPayload(typed, "draft-1", { openToPeople: true, homeCity: "Barcelona" })?.city).toBe("Barcelona");
+    expect(buildCollabIdeaPayload(typed, "draft-1", { openToPeople: true })?.city).toBeNull();
+    // A typed place that names a live city goes as it is: the server reads Amsterdam from it.
+    expect(buildCollabIdeaPayload({ ...typed, place: "Vondelpark, Amsterdam" }, "draft-1", { openToPeople: true, homeCity: "Barcelona" })?.city).toBe("Vondelpark, Amsterdam");
+    // A place picked on the map brings its own city.
+    expect(buildCollabIdeaPayload({ ...typed, place: "Raro Coffee", placeCity: "Barcelona" }, "draft-1", { openToPeople: true, homeCity: "Amsterdam" })?.city).toBe("Barcelona");
   });
 
   it("keeps Repeat and says it with the date", () => {

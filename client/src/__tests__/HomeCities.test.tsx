@@ -98,6 +98,21 @@ describe("homepage per city (66.24)", () => {
     expect(screen.queryByTestId("city-banner")).not.toBeInTheDocument();
   });
 
+  it("keeps the page's city when the account's old city comes back over it while logging in", async () => {
+    // /amsterdam set Amsterdam while the login was still loading; then the
+    // account copy (Barcelona) landed and the city button said Barcelona.
+    path = "/amsterdam";
+    Object.assign(cityState, { city: "Amsterdam", chosen: true, suggested: null });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async () => events } } });
+    const view = render(<QueryClientProvider client={client}><Home /></QueryClientProvider>);
+    expect(await screen.findByTestId("heading-happening-now")).toHaveTextContent("⚡ Happening now in Amsterdam");
+    expect(cityState.setCity).not.toHaveBeenCalled();
+
+    Object.assign(cityState, { city: "Barcelona" });
+    view.rerender(<QueryClientProvider client={client}><Home /></QueryClientProvider>);
+    expect(cityState.setCity).toHaveBeenCalledWith("Amsterdam");
+  });
+
   it("shows every city under All cities, without the other-cities row", async () => {
     Object.assign(cityState, { city: "all", chosen: true, suggested: null });
     renderHome();

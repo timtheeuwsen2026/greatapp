@@ -278,11 +278,23 @@ export type IcalExportEvent = {
    * subscriber every booking had just been edited, every time it polled.
    */
   stamp?: Date | null;
+  /**
+   * A time of day rather than whole days: start and end are the real moments
+   * and are written in UTC, so Google and Outlook show them at the right
+   * local time without a time zone block. Venue slot bookings (122.10 B).
+   */
+  timed?: boolean;
+  /** CANCELLED tells a subscribed calendar to drop or strike the entry it has. */
+  status?: "CONFIRMED" | "CANCELLED";
+  /** Shown, but not busy: a class at the venue does not take the whole venue. */
+  transparent?: boolean;
+  url?: string | null;
 };
 
 /**
- * Builds the venue's outbound feed. Events are all-day: a venue's external
- * calendar cares that the property is taken on those dates, not the hour.
+ * Builds the venue's outbound feed. Agreed events are all-day: a venue's
+ * external calendar cares that the property is taken on those dates, not the
+ * hour. Slot bookings are timed (`timed`).
  */
 export function buildIcalFeed(calendarName: string, events: IcalExportEvent[], stampedAt: Date): string {
   const lines: string[] = [
@@ -306,14 +318,20 @@ export function buildIcalFeed(calendarName: string, events: IcalExportEvent[], s
       ? event.stamp
       : stampedAt;
     lines.push(`DTSTAMP:${formatIcalDateTime(stamp)}`);
-    lines.push(`DTSTART;VALUE=DATE:${formatIcalDate(event.start)}`);
-    lines.push(`DTEND;VALUE=DATE:${formatIcalDate(end)}`);
+    if (event.timed) {
+      lines.push(`DTSTART:${formatIcalDateTime(event.start)}`);
+      lines.push(`DTEND:${formatIcalDateTime(end)}`);
+    } else {
+      lines.push(`DTSTART;VALUE=DATE:${formatIcalDate(event.start)}`);
+      lines.push(`DTEND;VALUE=DATE:${formatIcalDate(end)}`);
+    }
     lines.push(foldLine(`SUMMARY:${escapeText(event.summary)}`));
     if (event.description) lines.push(foldLine(`DESCRIPTION:${escapeText(event.description)}`));
     if (event.location) lines.push(foldLine(`LOCATION:${escapeText(event.location)}`));
+    if (event.url) lines.push(foldLine(`URL:${event.url}`));
     // OPAQUE is the point of the whole feed: these dates are taken.
-    lines.push("TRANSP:OPAQUE");
-    lines.push("STATUS:CONFIRMED");
+    lines.push(event.transparent ? "TRANSP:TRANSPARENT" : "TRANSP:OPAQUE");
+    lines.push(`STATUS:${event.status === "CANCELLED" ? "CANCELLED" : "CONFIRMED"}`);
     lines.push("END:VEVENT");
   }
 

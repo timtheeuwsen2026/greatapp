@@ -17,6 +17,7 @@ import CreatorDashboard from "@/pages/creator-dashboard";
 import CommunityHub from "@/pages/community-hub";
 import VenueDashboard from "@/pages/venue-dashboard";
 import VenueOrderSheet from "@/pages/venue-order-sheet";
+import VenueSlotGuests from "@/pages/venue-slot-guests";
 import { OrganiserShell } from "@/components/dashboard/OrganiserShell";
 import DashboardEventOrders from "@/pages/dashboard-event-orders";
 import DashboardOrders from "@/pages/dashboard-orders";
@@ -227,6 +228,8 @@ function Router() {
           the right destination — it was just reachable before the profile that
           gives it anything to show. */}
       <Route path="/venue-dashboard/orders/:experienceId" component={VenueOrderSheet} />
+      {/* The guest list of one slot date, from Schedule (Tim, 122.7). */}
+      <Route path="/venue-dashboard/slots/:slotId/guests" component={VenueSlotGuests} />
       {/* The new organiser dashboard (Tim, point 60, boards D1 to D5): My events and Orders (D2) first. */}
       <Route path="/dashboard/events/:experienceId/orders" component={DashboardEventOrders} />
       {/* One event, with its tabs Orders | People | Details (29 Nov). */}

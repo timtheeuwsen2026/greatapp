@@ -39,6 +39,7 @@ import { registerProfileAndSlotRoutes } from "./profilesAndSlots";
 import { EVENT_DESCRIPTION_MIN, EVENT_TITLE_MIN, descriptionProblem, titleProblem } from "@shared/eventTextRules";
 import { followIdeaInviteOnEvent, ideaInvitesForPartnerHome, isIdeaInviteToken, registerIdeaPartnerRoutes } from "./ideaPartners";
 import { slotEvents } from "./slotCheckout";
+import { registerSlotGuestRoutes, venueOwnsSlotEvent, venueSlotIcalEvents } from "./slotGuests";
 import { removeVenue, venueRemovalMessage } from "./venueRemoval";
 import { canHostEvents, hasPaidTickets, PAID_EVENT_HOSTS_ONLY_MESSAGE, partnerAccessRole, resolvePartnerAccess, shouldAutoApproveCreator } from "@shared/partnerAccess";
 import { registerPushRoutes } from "./pushRoutes";
@@ -2363,6 +2364,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerAccountDeletionRoutes(app);
   registerActivityFeedRoutes(app, db);
   registerProfileAndSlotRoutes(app);
+  // The venue's guest list per slot date (Tim, 122.7).
+  registerSlotGuestRoutes(app, { isAdmin: checkIsAdmin });
   registerIdeaPartnerRoutes(app);
   registerPushRoutes(app, { isAdmin: checkIsAdmin });
   registerReportRoutes(app, checkIsAdmin);
@@ -15750,7 +15753,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!experience) return res.status(404).json({ message: "Experience not found" });
 
       const isAdmin = await checkIsAdmin(req);
-      if (experience.creatorId !== userId && !isAdmin) {
+      // The venue checks in the guests of its own slot times (122.7).
+      if (experience.creatorId !== userId && !isAdmin && !(await venueOwnsSlotEvent(userId, experience.id))) {
         return res.status(403).json({ message: "Access denied" });
       }
 
@@ -15801,7 +15805,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const experience = await storage.getExperience(booking.experienceId);
       const isAdmin = await checkIsAdmin(req);
-      if (!experience || (experience.creatorId !== userId && !isAdmin)) {
+      // The organiser, an admin, or the venue of a slot time for its own
+      // guests (122.7). A mark changes attendance only: a no-show is paid out
+      // like any other booking and never refunded.
+      if (!experience || (experience.creatorId !== userId && !isAdmin && !(await venueOwnsSlotEvent(userId, experience.id)))) {
         return res.status(403).json({ message: "Only the organiser can mark attendance" });
       }
 

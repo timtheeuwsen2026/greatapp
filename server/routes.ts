@@ -9502,7 +9502,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           userId: buyerUserId || "",
           ticketPlatformFeePct: String(eventFeeRates(experience).ticketPlatformFeePct),
           addonPlatformFeePct: String(eventFeeRates(experience).addonPlatformFeePct),
-          ...slotFeeMetadata(slotFeeOfPayment),
+          ...(slotFeeOfPayment ? slotFeeMetadata(slotFeeOfPayment) : {}),
           ticketSkuId: resolvedTicketSkuId || "",
           ticketName: ticketName || "",
           pricingMode: isPWYW ? "pwyw" : "fixed",

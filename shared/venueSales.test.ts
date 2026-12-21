@@ -70,3 +70,18 @@ describe("sales at a venue", () => {
     expect(at("2026-10-30T18:59:00+01:00").when).toBe("Fri 30 Oct 2026, 19:00 – 21:00");
   });
 });
+
+describe("an event's own day and times, for the venue's Schedule", () => {
+  it("are the event's start and end in its city, not its stored midday date", () => {
+    // Deltaman: stored as 21 Dec at 12:00 UTC, runs 09:30 to 11:30 Barcelona time.
+    const [deltaman] = summariseVenueSales([
+      event({ startDate: "2026-12-21T12:00:00Z", endDate: "2026-12-21T12:00:00Z", startTime: "09:30", endTime: "11:30", city: "Barcelona" }),
+    ], [], now);
+    expect(deltaman.at).toEqual({ day: "2026-12-21", start: "09:30", end: "11:30" });
+  });
+
+  it("has no times for an event without them", () => {
+    const [allDay] = summariseVenueSales([event({ startDate: "2026-12-21T12:00:00Z", city: "Barcelona" })], [], now);
+    expect(allDay.at).toEqual({ day: "2026-12-21", start: null, end: null });
+  });
+});

@@ -240,6 +240,22 @@ describe('Schedule: paid venue slots (point 122)', () => {
     }
   });
 
+  it('shows an organiser\'s event at its own start and end, not its stored midday date', async () => {
+    const day = addDays(first, 1);
+    const deltaman = {
+      experienceId: 'ev-1', slugOrId: 'deltaman', title: 'Deltaman Sunday run', venueName: 'Reboot Bruc',
+      startDate: `${day}T12:00:00.000Z`, timing: 'upcoming', when: '', currency: 'eur', capacity: 20,
+      booked: 3, reserved: 0, expected: 3, checkedIn: 0, addons: [], addonEarned: 0,
+      at: { day, start: '09:30', end: '11:30' },
+    };
+    renderSchedule([], { '/api/venue/sales': [deltaman] });
+    goToWeekOf(day);
+    const block = await screen.findByTestId('schedule-event-block');
+    expect(block.textContent).toContain('09:30 to 11:30');
+    fireEvent.click(screen.getByTestId('schedule-view-list'));
+    expect((await screen.findByTestId('schedule-event-row')).textContent).toContain(`${formatSlotDay(day)} 09:30 to 11:30`);
+  });
+
   it('opens the date a link asks for, with Cancel this date (a bell notice about a closed day)', async () => {
     const day = addDays(first, 14 + 7);
     const dateInfo = {

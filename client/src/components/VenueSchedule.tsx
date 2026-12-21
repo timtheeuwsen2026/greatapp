@@ -274,6 +274,26 @@ function localDayAndClock(value: string | null | undefined): { day: string; cloc
   return { day: localToday(date), clock: `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}` };
 }
 
+type EventTimes = { day: string; start: string | null; end: string | null };
+
+/**
+ * An organiser's event at the venue: its own day, start and end in its
+ * city's time, as Sales and the venue page show it. Its stored startDate is
+ * only the day (midday UTC), so read as a moment it showed a 09:30 run at
+ * 13:00 or 17:00. An older answer without them falls back to that moment.
+ */
+function eventDayAndTimes(event: VenueEventSales): EventTimes | null {
+  if (event.at) return event.at;
+  const at = localDayAndClock(event.startDate);
+  return at ? { day: at.day, start: at.clock, end: null } : null;
+}
+
+/** "09:30 to 11:30", "09:30", or the whole day when the event has no times. */
+function eventTimesLine(at: EventTimes): string {
+  if (!at.start) return "All day";
+  return at.end ? `${at.start} to ${at.end}` : at.start;
+}
+
 /** A blocked period covers whole calendar days, both ends included. */
 function blockCovers(row: AvailabilityRow, day: string): boolean {
   return row.status === "blocked" && String(row.startDate).slice(0, 10) <= day && day <= String(row.endDate).slice(0, 10);
@@ -386,8 +406,8 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
 
   const blocks = slotsInWeek(slots, monday, today);
   const eventBlocks = venueEvents
-    .map((event) => ({ event, at: localDayAndClock(event.startDate) }))
-    .filter((entry): entry is { event: VenueEventSales; at: { day: string; clock: string } } => !!entry.at && days.includes(entry.at.day));
+    .map((event) => ({ event, at: eventDayAndTimes(event) }))
+    .filter((entry): entry is { event: VenueEventSales; at: EventTimes } => !!entry.at && days.includes(entry.at.day));
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/venue-open-slots/mine"] });
@@ -789,7 +809,10 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
       const next = nextSlotDateFrom(slot, today, clock);
       return { key: slot.id, sort: next ? `${next.day} ${next.slot.startTime}` : `${slot.startsOn} ${slot.startTime}`, slot, event: null as VenueEventSales | null };
     }),
-    ...venueEvents.map((event) => ({ key: event.experienceId, sort: event.startDate ?? "", slot: null as MySlot | null, event })),
+    ...venueEvents.map((event) => {
+      const at = eventDayAndTimes(event);
+      return { key: event.experienceId, sort: at ? `${at.day} ${at.start ?? "00:00"}` : event.startDate ?? "", slot: null as MySlot | null, event };
+    }),
   ].sort((a, b) => a.sort.localeCompare(b.sort));
 
   const weekList = days.map((day) => ({
@@ -977,19 +1000,24 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                                 );
                               });
                             })()}
-                            {eventBlocks.filter((entry) => entry.at.day === day).map(({ event, at }) => (
-                              <div
-                                key={event.experienceId}
-                                className={`absolute inset-x-0.5 overflow-hidden rounded-lg px-1.5 py-1 text-[11px] leading-tight ${event.capacity && event.expected >= event.capacity ? COLORS.full : COLORS.event}`}
-                                style={{ top: topFor(at.clock), height: HOUR_PX * 2 }}
-                                title="Booked by an organiser"
-                              >
-                                <div className="truncate font-extrabold">{event.title}</div>
-                                <div className="truncate font-semibold opacity-85">
-                                  {at.clock} · {event.capacity ? `${event.expected}/${event.capacity}` : `${event.expected} going`}
+                            {eventBlocks.filter((entry) => entry.at.day === day).map(({ event, at }) => {
+                              // Its own start and end; no start time: from the top of the day.
+                              const from = at.start ?? `${String(START_HOUR).padStart(2, "0")}:00`;
+                              return (
+                                <div
+                                  key={event.experienceId}
+                                  className={`absolute inset-x-0.5 overflow-hidden rounded-lg px-1.5 py-1 text-[11px] leading-tight ${event.capacity && event.expected >= event.capacity ? COLORS.full : COLORS.event}`}
+                                  style={{ top: topFor(from), height: at.start && at.end ? heightFor(at.start, at.end) : HOUR_PX * 2 }}
+                                  title="Booked by an organiser"
+                                  data-testid="schedule-event-block"
+                                >
+                                  <div className="truncate font-extrabold">{event.title}</div>
+                                  <div className="truncate font-semibold opacity-85">
+                                    {eventTimesLine(at)} · {event.capacity ? `${event.expected}/${event.capacity}` : `${event.expected} going`}
+                                  </div>
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                             {ghost && ghost.day === day && (
                               <div
                                 className={`pointer-events-none absolute inset-x-0.5 rounded-lg ${COLORS.fresh}`}
@@ -1057,7 +1085,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                       ))}
                       {events.map(({ event, at }) => (
                         <div key={event.experienceId} className={`flex justify-between rounded-lg px-3 py-2 text-xs ${COLORS.event}`}>
-                          <span className="font-extrabold">{at.clock} · {event.title}</span>
+                          <span className="font-extrabold">{eventTimesLine(at)} · {event.title}</span>
                           <span className="font-semibold">Organiser event</span>
                         </div>
                       ))}
@@ -1755,10 +1783,10 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
               <tbody>
                 {listRows.map(({ key, slot, event }) => {
                   if (event) {
-                    const at = localDayAndClock(event.startDate);
+                    const at = eventDayAndTimes(event);
                     return (
-                      <tr key={key} className="border-t">
-                        <td className="py-2">{at ? `${formatSlotDay(at.day)} ${at.clock}` : event.when}</td>
+                      <tr key={key} className="border-t" data-testid="schedule-event-row">
+                        <td className="py-2">{at ? `${formatSlotDay(at.day)} ${eventTimesLine(at)}` : event.when}</td>
                         <td className="py-2 font-semibold">{event.title}</td>
                         <td className="py-2">{event.capacity ? `${event.expected} of ${event.capacity}` : event.expected}</td>
                         <td className="py-2 text-gray-500">Organiser</td>

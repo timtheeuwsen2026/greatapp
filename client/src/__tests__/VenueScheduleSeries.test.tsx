@@ -1,0 +1,174 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { GREAT_ABOVE_WALK_IN, addDays, localToday, weekStart, weekdayOf } from '@shared/venueOpenSlots';
+
+// Point 122 (Reboot Bruc): the slot form's new fields, a weekly series with
+// no end date, and Edit this date in the Schedule.
+
+const apiRequest = vi.fn();
+vi.mock('@/lib/queryClient', () => ({
+  apiRequest: (...args: any[]) => apiRequest(...args),
+  readableError: (error: any, fallback = 'Something went wrong') => error?.message || fallback,
+}));
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
+vi.mock('@/components/VenueIcalSync', () => ({ VenueIcalSync: () => null }));
+vi.mock('@/components/VenueUsualTerms', () => ({ VenueUsualTerms: () => null }));
+vi.mock('@/components/SharedPhotoUpload', () => ({
+  SharedPhotoUpload: ({ children }: any) => <div>{children}</div>,
+  PhotoPreview: () => null,
+}));
+
+import { VenueSchedule } from '../components/VenueSchedule';
+
+const today = localToday();
+// Tomorrow, so the class has not started whenever the test runs.
+const first = addDays(today, 1);
+
+const series = {
+  id: 's1',
+  venueId: 'v1',
+  title: 'Hyrox class',
+  weekdays: [weekdayOf(first)],
+  startTime: '18:00',
+  endTime: '19:00',
+  spots: 9,
+  pricePerPerson: '20.00',
+  walkInPrice: '25.00',
+  currency: 'EUR',
+  openTo: ['bookings'],
+  startsOn: first,
+  repeatWeeks: 1,
+  repeatForever: true,
+  status: 'published',
+  kind: 'slot',
+  priceUnit: 'person',
+  ticketType: 'paid',
+  refundPolicy: 'non_refundable',
+  bookingCutoffHours: 2,
+  confirmedAt: new Date().toISOString(),
+  dateExceptions: [
+    { day: addDays(first, 7), status: 'changed', startTime: '19:00', endTime: '20:00' },
+    { day: addDays(first, 14), status: 'cancelled' },
+  ],
+  booked: {},
+};
+
+function renderSchedule(slots: any[]) {
+  const data: Record<string, unknown> = { '/api/venue-open-slots/mine': slots, '/api/venue/sales': [] };
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, queryFn: async ({ queryKey }) => data[String(queryKey[0])] ?? [] } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <VenueSchedule venues={[{ id: 'v1', name: 'Reboot Bruc', approved: true, coverImageUrl: null, houseRules: 'No shoes on the mats.' }]} />
+    </QueryClientProvider>,
+  );
+}
+
+function setValue(testId: string, value: string) {
+  fireEvent.change(screen.getByTestId(testId), { target: { value } });
+}
+
+/** Shows the planner week of a day. */
+function goToWeekOf(day: string) {
+  const weeks = Math.round((Date.parse(weekStart(day)) - Date.parse(weekStart(today))) / (7 * 24 * 3600 * 1000));
+  for (let index = 0; index < weeks; index += 1) fireEvent.click(screen.getByLabelText('Next week'));
+}
+
+function tap(element: HTMLElement) {
+  fireEvent.pointerDown(element, { button: 0, pointerType: 'touch', clientX: 10, clientY: 10 });
+  fireEvent.pointerUp(element, { button: 0, pointerType: 'touch', clientX: 10, clientY: 10 });
+}
+
+describe('Schedule: paid venue slots (point 122)', () => {
+  beforeEach(() => {
+    apiRequest.mockReset();
+    apiRequest.mockResolvedValue({ json: async () => ({ id: 'new-slot', status: 'changed' }) });
+  });
+
+  it('leaves the new fields empty with grey examples, and sends them when filled in', async () => {
+    renderSchedule([]);
+    await screen.findByTestId('slot-open');
+    expect((screen.getByTestId('slot-walk-in') as HTMLInputElement).value).toBe('');
+    expect((screen.getByTestId('slot-walk-in') as HTMLInputElement).placeholder).toBe('e.g. 25.00');
+    // The venue's own house rules are the example.
+    expect((screen.getByTestId('slot-house-rules') as HTMLTextAreaElement).placeholder).toBe('No shoes on the mats.');
+    expect((screen.getByTestId('slot-cutoff') as HTMLInputElement).value).toBe('');
+    expect(screen.getByTestId('slot-refund-non_refundable').getAttribute('aria-checked')).toBe('true');
+
+    setValue('slot-title', 'Hyrox class');
+    setValue('slot-price', '20');
+    setValue('slot-walk-in', '25');
+    fireEvent.click(screen.getByTestId('slot-refund-flexible'));
+    expect((screen.getByTestId('slot-refund-hours') as HTMLInputElement).value).toBe('24');
+    setValue('slot-refund-hours', '12');
+    setValue('slot-house-rules', 'Arrive 10 minutes early.');
+    setValue('slot-cutoff', '2');
+    setValue('slot-repeat', 'forever');
+    expect(screen.getByTestId('slot-preview-walk-in').textContent).toBe('€25');
+    expect(screen.getByTestId('slot-preview-cutoff').textContent).toBe('Bookings close 2 hours before the start');
+    fireEvent.click(screen.getByTestId('slot-open'));
+
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(1));
+    expect(apiRequest.mock.calls[0].slice(0, 2)).toEqual(['POST', '/api/venue-open-slots']);
+    expect(apiRequest.mock.calls[0][2]).toMatchObject({
+      pricePerPerson: '20',
+      walkInPrice: '25',
+      refundPolicy: 'flexible',
+      refundHours: '12',
+      houseRules: 'Arrive 10 minutes early.',
+      bookingCutoffHours: '2',
+      repeatForever: true,
+    });
+  });
+
+  it('refuses a Great price above the walk-in price before saving', async () => {
+    renderSchedule([]);
+    await screen.findByTestId('slot-open');
+    setValue('slot-title', 'Hyrox class');
+    setValue('slot-price', '30');
+    setValue('slot-walk-in', '25');
+    fireEvent.click(screen.getByTestId('slot-open'));
+    expect(await screen.findByText(GREAT_ABOVE_WALK_IN)).toBeTruthy();
+    expect(apiRequest).not.toHaveBeenCalled();
+  });
+
+  it('hides walk-in price and refund policy for a free slot', async () => {
+    renderSchedule([]);
+    await screen.findByTestId('slot-open');
+    fireEvent.click(screen.getByTestId('slot-ticket-free'));
+    expect(screen.queryByTestId('slot-walk-in')).toBeNull();
+    expect(screen.queryByTestId('slot-refund-flexible')).toBeNull();
+    expect(screen.getByTestId('slot-house-rules')).toBeTruthy();
+  });
+
+  it('shows a changed date at its own time and a cancelled date as Cancelled', async () => {
+    renderSchedule([series]);
+    await screen.findAllByText('Hyrox class');
+    goToWeekOf(addDays(first, 7));
+    const changed = screen.getAllByTestId('schedule-block').find((block) => block.getAttribute('data-date-status') === 'changed')!;
+    expect(changed.textContent).toContain('19:00');
+    expect(changed.textContent).toContain('this date');
+    fireEvent.click(screen.getByLabelText('Next week'));
+    const cancelled = screen.getAllByTestId('schedule-block').find((block) => block.getAttribute('data-date-status') === 'cancelled')!;
+    expect(cancelled.textContent).toContain('Cancelled');
+  });
+
+  it('edits one date only, from the block the venue tapped', async () => {
+    renderSchedule([series]);
+    await screen.findAllByText('Hyrox class');
+    goToWeekOf(first);
+    tap(screen.getAllByTestId('schedule-block')[0]);
+
+    expect(screen.getByTestId('slot-date-actions').textContent).toContain('As the weekly series');
+    fireEvent.click(screen.getByTestId('slot-date-edit'));
+    setValue('slot-date-from', '19:00');
+    setValue('slot-date-to', '20:00');
+    fireEvent.click(screen.getByTestId('slot-date-save'));
+
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(1));
+    expect(apiRequest.mock.calls[0].slice(0, 2)).toEqual(['PUT', `/api/venue-open-slots/s1/dates/${first}`]);
+    expect(apiRequest.mock.calls[0][2]).toMatchObject({ startTime: '19:00', endTime: '20:00', spots: '9', pricePerPerson: '20' });
+  });
+});

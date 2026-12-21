@@ -11,6 +11,7 @@ import { VenueUsualTerms } from "@/components/VenueUsualTerms";
 import DayPickerField from "@/components/CreateFlow/DayPickerField";
 import { AddPhotoSlot } from "@/components/events/IdeaCard";
 import { PhotoPreview, SharedPhotoUpload } from "@/components/SharedPhotoUpload";
+import { SlotDateActions } from "@/components/SlotDateActions";
 import type { VenueEventSales } from "@shared/venueSales";
 import { slotPayout } from "@shared/slotPayout";
 import {
@@ -19,8 +20,16 @@ import {
   SLOT_MIN_DEADLINE_HOURS,
   SLOT_MIN_SCOPES,
   SLOT_HOLD_DAYS,
+  SLOT_CUTOFF_HOURS_MAX,
+  SLOT_HOUSE_RULES_EXAMPLE,
+  SLOT_HOUSE_RULES_MAX,
   SLOT_PRICE_UNITS,
+  SLOT_REFUND_HOURS_DEFAULT,
+  SLOT_REFUND_HOURS_MAX,
+  SLOT_REFUND_POLICIES,
   SLOT_REPEAT_OPTIONS,
+  SLOT_SERIES_WINDOW_WEEKS,
+  SLOT_SOLD_OUT,
   SLOT_TICKET_TYPES,
   addDays,
   clockMinutes,
@@ -38,6 +47,7 @@ import {
   minutesClock,
   nextOccurrences,
   openSlotInputSchema,
+  slotCutoffLine,
   overlappingSlots,
   slotExpiresOn,
   slotIsExpired,
@@ -52,6 +62,7 @@ import {
   weekdayOf,
   type OpenSlot,
   type SlotOverlap,
+  type SlotRefundPolicy,
   type SlotTicketType,
 } from "@shared/venueOpenSlots";
 
@@ -69,6 +80,12 @@ import {
  *   - A new slot is always a new row. A time that overlaps another slot asks
  *     first (Keep both or Change the time), and overlapping blocks sit side
  *     by side (Tim, 9 Dec)
+ *   - A weekly slot can repeat with no end date (point 122.2): its dates show
+ *     on a rolling window of SLOT_SERIES_WINDOW_WEEKS. Each date of a series
+ *     has its own actions (SlotDateActions): Edit this date changes the time,
+ *     spots or price of that date only. A cancelled date shows as Cancelled.
+ *   - Paid venue slots (point 122): walk-in price (crossed out next to the
+ *     Great price), refund policy, house rules and a booking cut-off
  *   - Connect your calendar: the iCal import and export
  *   - All slots, events booked by organisers included, with what the venue
  *     gets per booking and when it is paid out
@@ -78,7 +95,15 @@ import {
  * separate object). A full day blocked is a blocked availability period.
  */
 
-type VenueOption = { id: string; name: string; approved?: boolean | null; status?: string | null; coverImageUrl?: string | null };
+type VenueOption = {
+  id: string;
+  name: string;
+  approved?: boolean | null;
+  status?: string | null;
+  coverImageUrl?: string | null;
+  /** The venue's own house rules: a slot without its own shows these (point 122.5). */
+  houseRules?: string | null;
+};
 
 /**
  * The venue picker (Tim, 10 Dec): Events only shows slots of approved venues,
@@ -128,6 +153,17 @@ type SlotForm = {
   /** Minimum group (Tim, 11 Dec): "" is none. */
   minPeople: string;
   minScope: "time" | "day";
+  /** Point 122.2: every week, no end date (repeatWeeks is then ignored). */
+  repeatForever: boolean;
+  /** Point 122.1: shown crossed out next to the Great price. "" is none. */
+  walkInPrice: string;
+  /** Point 122.4. */
+  refundPolicy: SlotRefundPolicy;
+  refundHours: string;
+  /** Point 122.5. "" is the venue's own house rules. */
+  houseRules: string;
+  /** Point 122.3: no bookings in the last N hours. "" is until the start. */
+  cutoffHours: string;
 };
 
 /** GET /api/venue/stripe/connect-status, one row per venue. */
@@ -175,6 +211,12 @@ function emptyForm(date: string): SlotForm {
     addonIds: [],
     minPeople: "",
     minScope: "time",
+    repeatForever: false,
+    walkInPrice: "",
+    refundPolicy: "non_refundable",
+    refundHours: String(SLOT_REFUND_HOURS_DEFAULT),
+    houseRules: "",
+    cutoffHours: "",
   };
 }
 
@@ -233,6 +275,24 @@ function blockCovers(row: AvailabilityRow, day: string): boolean {
   return row.status === "blocked" && String(row.startDate).slice(0, 10) <= day && day <= String(row.endDate).slice(0, 10);
 }
 
+/** People a date of a slot can take: its spots on each of its times. */
+function dateCapacity(slot: MySlot): number {
+  return (Number(slot.spots) || 0) * Math.max(1, slotTimes(slot).length);
+}
+
+/** "Sold out", "3 booked", "8 spots" for a block in the planner. */
+function blockLine(slot: MySlot, day: string): string {
+  if (slot.status === "draft") return "draft";
+  const booked = bookedCount(slot, day);
+  if (booked > 0 && booked >= dateCapacity(slot)) return SLOT_SOLD_OUT;
+  return booked > 0 ? `${booked} booked` : `${slot.spots} spots`;
+}
+
+/** A form number field as the API takes it: "" is not set. */
+function optionalNumber(value: string): string | null {
+  return value.trim() === "" ? null : value.trim();
+}
+
 function slotStatusLabel(slot: MySlot): { label: string; className: string } {
   if (slot.status === "draft") return { label: "Draft", className: "bg-[#FFF1D6] text-[#8A5A00]" };
   if (slotIsExpired(slot)) return { label: "Expired", className: "bg-gray-100 text-gray-600" };
@@ -249,6 +309,8 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   const [view, setView] = useState<"week" | "list">(() =>
     typeof window !== "undefined" && window.innerWidth < 640 ? "list" : "week");
   const [form, setForm] = useState<SlotForm>(() => emptyForm(today));
+  // The date of the block that was tapped: its own actions show under the form heading.
+  const [editingDay, setEditingDay] = useState<string | null>(null);
   const [selection, setSelection] = useState<{ day: string; from: string; to: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // A new or moved time that overlaps another slot: the venue chooses (Tim, 9 Dec).
@@ -292,7 +354,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
   const needsPayouts = !!connectData && connect?.status !== "verified"
     && slots.some((slot) => slot.status !== "withdrawn" && slotPaysOnline(slot));
 
-  const blocks = slotsInWeek(slots, monday);
+  const blocks = slotsInWeek(slots, monday, today);
   const eventBlocks = venueEvents
     .map((event) => ({ event, at: localDayAndClock(event.startDate) }))
     .filter((entry): entry is { event: VenueEventSales; at: { day: string; clock: string } } => !!entry.at && days.includes(entry.at.day));
@@ -324,6 +386,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
       }
     }
     setForm((current) => ({ ...emptyForm(day), kind: current.kind === "blocked" ? "slot" : current.kind, from: start, to: end }));
+    setEditingDay(null);
     setSelection({ day, from: start, to: end });
     setProblem(null);
     setOverlap(null);
@@ -349,7 +412,14 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
       addonIds: (slot.addons || []).map((addon) => addon.id),
       minPeople: Number(slot.minPeople) >= 2 ? String(slot.minPeople) : "",
       minScope: slot.minScope === "day" ? "day" : "time",
+      repeatForever: !!slot.repeatForever,
+      walkInPrice: slot.walkInPrice == null || Number(slot.walkInPrice) === 0 ? "" : String(Number(slot.walkInPrice)),
+      refundPolicy: slot.refundPolicy === "flexible" ? "flexible" : "non_refundable",
+      refundHours: slot.refundHours ? String(slot.refundHours) : String(SLOT_REFUND_HOURS_DEFAULT),
+      houseRules: slot.houseRules || "",
+      cutoffHours: slot.bookingCutoffHours ? String(slot.bookingCutoffHours) : "",
     });
+    setEditingDay(slotIsSingleDate(slot) ? slot.startsOn : day);
     setSelection(null);
     setProblem(null);
     setOverlap(null);
@@ -381,6 +451,13 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
       addonIds: slot.addonIds,
       minPeople: slot.minPeople.trim() === "" ? null : slot.minPeople,
       minScope: slot.minScope,
+      repeatForever: slot.repeatForever,
+      // Paid venue slots (point 122). Free slots have no walk-in price or refund policy.
+      walkInPrice: slot.ticketType === "free" || slot.priceUnit === "different" ? null : optionalNumber(slot.walkInPrice),
+      refundPolicy: slot.refundPolicy,
+      refundHours: slot.refundPolicy === "flexible" ? optionalNumber(slot.refundHours) : null,
+      houseRules: slot.houseRules.trim() || null,
+      bookingCutoffHours: optionalNumber(slot.cutoffHours),
     };
   };
 
@@ -406,7 +483,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
         || editing.startsOn !== payload.startsOn
         || editing.weekdays.join() !== (payload.weekdays as string[]).join();
       const list = moved && payload.startsOn && payload.startTime < payload.endTime
-        ? overlappingSlots({ ...payload, weekdays: payload.weekdays as string[], repeatWeeks: Number(payload.repeatWeeks) || 1 }, slots, form.editingId)
+        ? overlappingSlots({ ...payload, weekdays: payload.weekdays as string[], repeatWeeks: Number(payload.repeatWeeks) || 1, repeatForever: payload.repeatForever }, slots, form.editingId)
         : [];
       if (list.length) {
         setOverlap({ status, list });
@@ -447,6 +524,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
       });
       // The form is a new slot again: the next Publish is a new row, never this one.
       setForm(emptyForm(form.date));
+      setEditingDay(null);
       setSelection(null);
       setProblem(null);
       setOverlap(null);
@@ -489,7 +567,10 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
         : (await apiRequest("PATCH", `/api/venue-open-slots/${id}`, { status: action })).json(),
     onSuccess: (_result, { action }) => {
       refresh();
-      if (action === "withdrawn") setForm(emptyForm(form.date));
+      if (action === "withdrawn") {
+        setForm(emptyForm(form.date));
+        setEditingDay(null);
+      }
       if (action === "confirm") toast({ title: "Thanks, the slot stays open" });
     },
     onError: (error) => toast({ title: "Could not change that slot", description: readableError(error), variant: "destructive" }),
@@ -611,6 +692,12 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
     priceNote: form.priceNote,
     ticketType: form.ticketType,
   });
+  // The walk-in price crossed out next to the Great price (point 122.1), only when it is higher.
+  const previewWalkIn = form.ticketType !== "free" && form.priceUnit !== "different" && Number(form.walkInPrice) > 0
+    && Number(form.walkInPrice) > (Number(form.price) || 0)
+    ? formatSlotPrice(form.walkInPrice, "EUR")
+    : null;
+  const previewCutoff = slotCutoffLine({ bookingCutoffHours: Number(form.cutoffHours) || null });
   const spotsCount = Number(form.spots) || 0;
   const previewTimes = slotTimes({ startTime: form.from, endTime: form.to, slotMinutes: formMinutes(form) });
   const previewPhoto = form.photoUrl || venue?.coverImageUrl || "";
@@ -778,15 +865,18 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                               const lanes = dayLanes(dayBlocks.map((block) => ({ key: block.key, startTime: block.slot.startTime, endTime: block.slot.endTime })));
                               return dayBlocks.map((block) => {
                                 const isGhost = ghost?.key === block.key;
-                                const color = block.slot.status === "draft" ? COLORS.draft : slotIsExpired(block.slot) ? COLORS.full : COLORS.live;
-                                const selected = form.editingId === block.slot.id;
+                                const cancelled = block.status === "cancelled";
+                                const color = cancelled || block.slot.status !== "draft" && (slotIsExpired(block.slot) || blockLine(block.slot, day) === SLOT_SOLD_OUT)
+                                  ? COLORS.full
+                                  : block.slot.status === "draft" ? COLORS.draft : COLORS.live;
+                                const selected = form.editingId === block.slot.id && (!editingDay || editingDay === day);
                                 const { lane, lanes: count } = lanes[block.key] ?? { lane: 0, lanes: 1 };
-                                const booked = bookedCount(block.slot, day);
                                 return (
                                   <button
                                     key={block.key}
                                     type="button"
-                                    onPointerDown={onBlockDown(block.slot, day)}
+                                    // The series is what the form edits; the date's own actions show above it.
+                                    onPointerDown={onBlockDown(block.series, day)}
                                     onPointerMove={onBlockMove}
                                     onPointerUp={onBlockUp}
                                     className={`absolute cursor-grab overflow-hidden rounded-lg px-1.5 py-1 text-left text-[11px] leading-tight ${color} ${selected ? "ring-2 ring-[#4326E6]" : ""} ${isGhost ? "opacity-40" : ""}`}
@@ -797,10 +887,11 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                                       width: `calc(${100 / count}% - 4px)`,
                                     }}
                                     data-testid="schedule-block"
+                                    data-date-status={block.status}
                                   >
-                                    <div className="truncate font-extrabold">{block.slot.title}</div>
+                                    <div className={`truncate font-extrabold ${cancelled ? "line-through" : ""}`}>{block.slot.title}</div>
                                     <div className="truncate font-semibold opacity-85">
-                                      {block.slot.startTime} · {block.slot.status === "draft" ? "draft" : booked > 0 ? `${booked} booked` : `${block.slot.spots} spots`}
+                                      {block.slot.startTime} · {cancelled ? "Cancelled" : blockLine(block.slot, day)}{block.status === "changed" ? " · this date" : ""}
                                     </div>
                                   </button>
                                 );
@@ -867,12 +958,17 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                         <button
                           key={block.key}
                           type="button"
-                          onClick={() => editSlot(block.slot, day)}
-                          className={`flex w-full justify-between rounded-lg px-3 py-2 text-left text-xs ${block.slot.status === "draft" ? COLORS.draft : COLORS.live}`}
+                          onClick={() => editSlot(block.series, day)}
+                          className={`flex w-full justify-between rounded-lg px-3 py-2 text-left text-xs ${block.status === "cancelled" ? COLORS.full : block.slot.status === "draft" ? COLORS.draft : COLORS.live}`}
+                          data-testid="schedule-list-slot"
+                          data-date-status={block.status}
                         >
-                          <span className="font-extrabold">{block.slot.startTime} to {block.slot.endTime} · {block.slot.title}</span>
+                          <span className={`font-extrabold ${block.status === "cancelled" ? "line-through" : ""}`}>
+                            {block.slot.startTime} to {block.slot.endTime} · {block.slot.title}
+                            {block.status === "changed" && <span className="ml-1 font-semibold opacity-80">(this date only)</span>}
+                          </span>
                           <span className="font-semibold">
-                            {block.slot.status === "draft" ? "Draft" : bookedCount(block.slot, day) > 0 ? `${bookedCount(block.slot, day)} booked` : `${block.slot.spots} spots`}
+                            {block.status === "cancelled" ? "Cancelled" : block.slot.status === "draft" ? "Draft" : blockLine(block.slot, day)}
                           </span>
                         </button>
                       ))}
@@ -891,7 +987,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
 
           <div className="mt-3 flex flex-wrap gap-4 text-xs text-gray-600">
             <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-[#D8F0DF]" />Live</span>
-            <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-[#EDEBF3]" />Full or blocked</span>
+            <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-[#EDEBF3]" />Sold out, cancelled or blocked</span>
             <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-[#FFF1D6]" />Draft</span>
             <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-[#E3EEFF]" />Organiser event</span>
             <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded border-[1.5px] border-dashed border-[#4326E6] bg-[#EEEBFF]" />New</span>
@@ -918,6 +1014,11 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                 Open a new slot instead
               </button>
             </div>
+          )}
+
+          {/* One date of the slot (point 122.2): Edit this date, and the other per-date actions. */}
+          {editing && editingDay && (
+            <SlotDateActions slot={editing} day={editingDay} today={today} onChanged={refresh} />
           )}
 
           {!form.editingId && (
@@ -1094,17 +1195,29 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                   <Label htmlFor="slot-repeat">Repeats</Label>
                   <select
                     id="slot-repeat"
-                    value={form.repeatWeeks}
-                    onChange={(event) => setForm((current) => ({ ...current, repeatWeeks: Number(event.target.value) }))}
+                    value={form.repeatForever ? "forever" : form.repeatWeeks}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setForm((current) => value === "forever"
+                        ? { ...current, repeatForever: true }
+                        : { ...current, repeatForever: false, repeatWeeks: Number(value) });
+                    }}
                     className="h-10 w-full rounded-md border border-input bg-background px-2 text-sm"
                     data-testid="slot-repeat"
                   >
                     {SLOT_REPEAT_OPTIONS.map((weeks) => (
                       <option key={weeks} value={weeks}>{weeks === 1 ? "Just this date" : formatRepeat(weeks)}</option>
                     ))}
+                    <option value="forever">{formatRepeat(1, true)}</option>
                   </select>
                 </div>
               </div>
+              {form.repeatForever && (
+                <p className="text-xs leading-relaxed text-gray-500" data-testid="slot-repeat-forever-help">
+                  Every future date shows by itself, {SLOT_SERIES_WINDOW_WEEKS} weeks ahead. Change or cancel one date in the planner
+                  without changing the rest.
+                </p>
+              )}
 
               {/* Minimum group (Tim, 11 Dec; board SW3b): goes ahead once enough people booked. */}
               <div className="space-y-1">
@@ -1174,7 +1287,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
 
               {form.ticketType === "paid" && (
                 <div className="space-y-1">
-                  <Label htmlFor="slot-price">Compensation</Label>
+                  <Label htmlFor="slot-price">Great price</Label>
                   <div className="flex flex-wrap items-center gap-2">
                     {form.priceUnit !== "different" && (
                       <div className="flex h-10 w-28 items-center rounded-md border border-input px-2">
@@ -1213,8 +1326,8 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                     />
                   )}
                   <p className="text-xs leading-relaxed text-gray-500">
-                    What you ask for this slot. Pick "different" to write it in words, for example a free spot for each 7
-                    people, or a share of ticket sales.
+                    What people pay on Great for this slot. Pick "different" to write it in words, for example a free spot
+                    for each 7 people, or a share of ticket sales.
                   </p>
                 </div>
               )}
@@ -1238,6 +1351,109 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                   </div>
                 </div>
               )}
+
+              {/* Paid venue slots (point 122): walk-in price and refund policy for paid slots only. */}
+              {form.ticketType !== "free" && form.priceUnit !== "different" && (
+                <div className="space-y-1">
+                  <Label htmlFor="slot-walk-in">Walk-in price <span className="font-normal text-gray-500">(optional)</span></Label>
+                  <div className="flex h-10 w-28 items-center rounded-md border border-input px-2">
+                    <span className="text-sm text-gray-500">€</span>
+                    <input
+                      id="slot-walk-in"
+                      type="number"
+                      min={0}
+                      step="0.5"
+                      value={form.walkInPrice}
+                      placeholder="e.g. 25.00"
+                      onChange={(event) => setForm((current) => ({ ...current, walkInPrice: event.target.value }))}
+                      className="w-full bg-transparent pl-1 text-sm outline-none placeholder:text-gray-400"
+                      data-testid="slot-walk-in"
+                    />
+                  </div>
+                  <p className="text-xs leading-relaxed text-gray-500">Shown crossed out next to your Great price.</p>
+                </div>
+              )}
+
+              {form.ticketType !== "free" && (
+                <div className="space-y-1">
+                  <Label>Refund policy</Label>
+                  <div className="flex gap-1 rounded-xl bg-[#EEEBFF] p-1" role="radiogroup" aria-label="Refund policy">
+                    {SLOT_REFUND_POLICIES.map((policy) => (
+                      <button
+                        key={policy.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={form.refundPolicy === policy.id}
+                        onClick={() => setForm((current) => ({
+                          ...current,
+                          refundPolicy: policy.id,
+                          refundHours: current.refundHours.trim() ? current.refundHours : String(SLOT_REFUND_HOURS_DEFAULT),
+                        }))}
+                        className={`flex-1 rounded-[9px] px-1 py-2 text-center text-xs ${form.refundPolicy === policy.id ? "bg-white font-extrabold text-[#4326E6] shadow-sm" : "font-semibold text-gray-800"}`}
+                        data-testid={`slot-refund-${policy.id}`}
+                      >
+                        {policy.label}
+                      </button>
+                    ))}
+                  </div>
+                  {form.refundPolicy === "flexible" ? (
+                    <p className="flex flex-wrap items-center gap-1 text-xs text-gray-700" data-testid="slot-refund-flexible">
+                      Refund if cancelled at least
+                      <Input
+                        type="number"
+                        min={1}
+                        max={SLOT_REFUND_HOURS_MAX}
+                        value={form.refundHours}
+                        onChange={(event) => setForm((current) => ({ ...current, refundHours: event.target.value }))}
+                        className="h-8 w-16"
+                        aria-label="Hours before the start"
+                        data-testid="slot-refund-hours"
+                      />
+                      hours before the start.
+                    </p>
+                  ) : (
+                    <p className="text-xs leading-relaxed text-gray-500">
+                      No refund when a participant cancels or doesn't show up. If you cancel a date, everyone on it is refunded.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <Label htmlFor="slot-house-rules">House rules <span className="font-normal text-gray-500">(optional)</span></Label>
+                <Textarea
+                  id="slot-house-rules"
+                  value={form.houseRules}
+                  maxLength={SLOT_HOUSE_RULES_MAX}
+                  placeholder={venue?.houseRules?.trim() || SLOT_HOUSE_RULES_EXAMPLE}
+                  onChange={(event) => setForm((current) => ({ ...current, houseRules: event.target.value }))}
+                  className="min-h-[64px] placeholder:text-gray-400"
+                  data-testid="slot-house-rules"
+                />
+                <p className="text-xs leading-relaxed text-gray-500">
+                  Shown on the slot, at checkout and in the emails. Empty: your venue's house rules.
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="slot-cutoff">Booking cut-off <span className="font-normal text-gray-500">(optional)</span></Label>
+                <p className="flex flex-wrap items-center gap-1 text-xs text-gray-700">
+                  No bookings in the last
+                  <Input
+                    id="slot-cutoff"
+                    type="number"
+                    min={0}
+                    max={SLOT_CUTOFF_HOURS_MAX}
+                    value={form.cutoffHours}
+                    placeholder="e.g. 2"
+                    onChange={(event) => setForm((current) => ({ ...current, cutoffHours: event.target.value }))}
+                    className="h-8 w-16 placeholder:text-gray-400"
+                    data-testid="slot-cutoff"
+                  />
+                  hours before the start.
+                </p>
+                <p className="text-xs leading-relaxed text-gray-500">Empty: people can book until it starts.</p>
+              </div>
 
               {/* Optional paid extras from the venue's own add-on catalog. */}
               <div className="space-y-1" data-testid="slot-addons">
@@ -1313,8 +1529,14 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                     {chosenAddons.length > 0 && (
                       <p className="text-xs text-gray-500">Add {chosenAddons.map((item) => `${item.name} ${formatSlotPrice(item.venuePrice)}`).join(", ")}</p>
                     )}
+                    {previewCutoff && <p className="text-xs text-gray-500" data-testid="slot-preview-cutoff">{previewCutoff}</p>}
                     <div className="flex items-center justify-between pt-1">
-                      <span className="text-sm font-extrabold">{previewPrice}</span>
+                      <span className="text-sm font-extrabold">
+                        {previewWalkIn && (
+                          <s className="mr-1.5 font-semibold text-gray-400" data-testid="slot-preview-walk-in">{previewWalkIn}</s>
+                        )}
+                        {previewPrice}
+                      </span>
                       <span className="rounded-full bg-primary px-4 py-1.5 text-sm font-extrabold text-white">Book</span>
                     </div>
                   </div>
@@ -1357,7 +1579,11 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
           )}
 
           {problem && <p className="text-sm text-red-600" role="alert">{problem}</p>}
-          {editing && <p className="text-xs text-gray-500">{slotLastUpdated(editing)}{repeatingEdit ? " · Changes every week of this slot" : ""}</p>}
+          {editing && (
+            <p className="text-xs text-gray-500">
+              {slotLastUpdated(editing)}{repeatingEdit ? " · Changes every week of this slot. To change one date only, use Edit this date above." : ""}
+            </p>
+          )}
 
           <div className="flex gap-2">
             {form.kind === "blocked" ? (
@@ -1461,6 +1687,7 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
                     <tr key={key} className="border-t" data-testid="schedule-row">
                       <td className="py-2">
                         {slotIsSingleDate(slot) ? formatSlotDay(slot.startsOn) : `${formatSlotDays(slot.weekdays)}${next ? `, next ${formatSlotDay(next)}` : ""}`} {slot.startTime}
+                        {slot.repeatForever && <span className="block text-[11px] text-gray-500">{formatRepeat(1, true)}</span>}
                       </td>
                       <td className="py-2">
                         <span className="font-semibold">{slot.title}</span>
@@ -1508,7 +1735,8 @@ export function VenueSchedule({ venues }: { venues: VenueOption[] }) {
         )}
         <p className="mt-2 text-xs text-gray-500">
           Events booked by organisers at your venue show here too, with their own status. A slot you have not confirmed
-          for 30 days expires and leaves Events until you press Still open.
+          for 30 days expires and leaves Events until you press Still open. A weekly slot people pay for online, or one
+          that repeats with no end date, stays open.
         </p>
       </div>
 

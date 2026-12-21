@@ -142,6 +142,8 @@ describe('the checkout of a venue slot (122.4)', () => {
     expect(screen.getByTestId('slot-checkout-walk-in')).toHaveTextContent('€20.00');
     // No generic "free cancellation" promise for a slot.
     expect(screen.queryByText(/Free cancellation up to 24 hours/)).toBeNull();
+    expect(screen.getByTestId('slot-checkout-accept-label')).toHaveTextContent('I accept the refund policy and the house rules');
+    expect(screen.getByTestId('slot-pay-locked')).toHaveTextContent('Tick the box above to accept the refund policy and the house rules.');
 
     expect(screen.getByTestId('button-complete-booking')).toBeDisabled();
     expect(intentBodies).toHaveLength(0);
@@ -157,6 +159,55 @@ describe('the checkout of a venue slot (122.4)', () => {
     await userEvent.click(screen.getByTestId('slot-checkout-accept'));
     await waitFor(() => expect(screen.getByTestId('button-complete-booking')).toBeDisabled());
     expect(screen.getByTestId('text-slot-pay-blocked')).toBeInTheDocument();
+  });
+
+  it('pay what you want for two: the amount is per person, and Pay and the summary say the total charged', async () => {
+    window.history.replaceState({}, '', '/checkout/exp-slot?ticketSkuId=slot&quantity=2&paymentMode=full');
+    const pwywEvent = {
+      ...slotEvent,
+      price: 5,
+      pricePerPerson: 5,
+      ticketSkus: [{ id: 'slot', ticketName: '21:00 to 23:00', pricingMode: 'pwyw', pricePerPerson: 5, suggestedPrice: 5, minPrice: 0, ticketCapacity: 9, soldCount: 0 }],
+    };
+    const fetchMock = global.fetch as any;
+    const base = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (input: any, init?: any) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.includes('/api/slot-checkout/exp-slot')) return { ok: true, json: async () => ({ ...terms, pricingMode: 'pwyw', price: 5, walkInPrice: null }) } as any;
+      if (url.includes('/api/experiences/exp-slot')) return { ok: true, json: async () => pwywEvent } as any;
+      // The payment is still being set up.
+      if (url.includes('/api/create-payment-intent')) {
+        intentBodies.push(JSON.parse(init?.body || '{}'));
+        return new Promise(() => {});
+      }
+      return base(input, init);
+    });
+    renderCheckout();
+
+    expect(await screen.findByLabelText('Your price per person (EUR)')).toHaveValue(5);
+    expect(screen.getByTestId('pwyw-total')).toHaveTextContent('2 people × €5.00 = €10.00');
+    await userEvent.click(screen.getByTestId('slot-checkout-accept'));
+    const pay = screen.getByRole('button', { name: 'Continue — Pay €10.00' });
+    await userEvent.click(pay);
+
+    await waitFor(() => expect(intentBodies).toHaveLength(1));
+    expect(intentBodies[0]).toMatchObject({ userPrice: 5, ticketQuantity: 2, acceptSlotPolicy: true });
+    // While the payment is set up, the summary already says what is charged: €5 for each of the two.
+    expect((await screen.findByText('Total')).parentElement!).toHaveTextContent('€10.00');
+  });
+
+  it('asks to accept the refund policy only when neither the slot nor the venue has house rules', async () => {
+    terms.houseRules = null as any;
+    try {
+      renderCheckout();
+      const label = await screen.findByTestId('slot-checkout-accept-label');
+      expect(label.textContent).toBe('I accept the refund policy');
+      expect(screen.queryByTestId('slot-checkout-house-rules')).toBeNull();
+      expect(screen.getByTestId('slot-pay-locked')).toHaveTextContent('Tick the box above to accept the refund policy. Then you can pay.');
+      expect(screen.getByTestId('slot-pay-locked').textContent).not.toContain('house rules');
+    } finally {
+      terms.houseRules = 'Arrive 10 minutes early. Late arrivals cannot join the class.';
+    }
   });
 
   it('says so, and offers no box, when the venue cancelled the date', async () => {

@@ -167,6 +167,24 @@ describe("booking cut-off (122.3)", () => {
     expect(days("16:30")).toEqual(["2026-12-29", "2027-01-05"]);
   });
 
+  it("leaves a time that has begun or is past the cut-off out of the Book a spot rows, as the booking refuses it", () => {
+    const rows = (nowTime: string | null, slot = reboot()) =>
+      upcomingSlotDates([slot], "2026-12-22", 2, nowTime).map((entry) => entry.day);
+    // Without the clock: today stays, as before.
+    expect(rows(null)).toEqual(["2026-12-22", "2026-12-29"]);
+    expect(rows("15:59")).toEqual(["2026-12-22", "2026-12-29"]);
+    // 2 hours before 18:00: bookings closed.
+    expect(rows("16:00")).toEqual(["2026-12-29", "2027-01-05"]);
+    // No cut-off: open until it begins, not until it ends.
+    const noCutoff = reboot({ bookingCutoffHours: null });
+    expect(rows("17:59", noCutoff)).toEqual(["2026-12-22", "2026-12-29"]);
+    expect(rows("18:15", noCutoff)).toEqual(["2026-12-29", "2027-01-05"]);
+    // Cut into hours: the day stays while a later hour can still be booked.
+    const hours = reboot({ bookingCutoffHours: null, endTime: "20:00", slotMinutes: 60 });
+    expect(rows("18:15", hours)).toEqual(["2026-12-22", "2026-12-29"]);
+    expect(rows("19:00", hours)).toEqual(["2026-12-29", "2027-01-05"]);
+  });
+
   it("says Sold out when a time is full", () => {
     expect(formatSpotsLeft(0)).toBe("Sold out");
     expect(formatSpotsLeft(2)).toBe("2 left");

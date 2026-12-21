@@ -1,8 +1,9 @@
 import { formatEventWhen } from "@shared/eventTime";
+import { mapSearchUrl, mapTarget } from "@shared/mapLink";
 import { orderAddons } from "@shared/eventOrders";
 import { venueInviteTerms } from '@shared/venueInviteTerms';
 import { groupPaymentPromise } from "@shared/groupCount";
-import { isSlotEventSlug, slotHoldLine } from "@shared/venueOpenSlots";
+import { isSlotEventSlug, slotBookHref, slotHoldLine } from "@shared/venueOpenSlots";
 import sgMail from '@sendgrid/mail';
 import { createHash } from 'node:crypto';
 import { storage } from './storage';
@@ -367,7 +368,15 @@ export function bookingWhenWhereRows(experience: any): EmailReceiptRow[] {
     : venueName || address;
   if (place) {
     rows.push({ label: 'Where', value: place });
-    rows.push({ label: 'Map', value: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}` });
+    // The same place the event page's map opens: its pin when it has one,
+    // else the words with the city, so "Westerpark" is looked for in Amsterdam.
+    const target = mapTarget({
+      address: place,
+      city: experience?.city,
+      latitude: experience?.latitude,
+      longitude: experience?.longitude,
+    });
+    if (target) rows.push({ label: 'Map', value: mapSearchUrl(target) });
   }
   return rows;
 }
@@ -431,10 +440,23 @@ async function participantGrowthFooterData(userId: string, experience: Experienc
   if (trackedPromotion?.shareToken) {
     params.set('share', trackedPromotion.shareToken);
   }
+  const page = await sharedPagePath(experience);
   return {
     b2cPerk: participantPerkSummary(experience),
-    participantRefLink: `${APP_BASE_URL}/experience/${experienceSlugOrId(experience)}?${params.toString()}`,
+    participantRefLink: `${APP_BASE_URL}${page}${page.includes('?') ? '&' : '?'}${params.toString()}`,
   };
+}
+
+/**
+ * The page a participant's share link opens. A venue slot time is a hidden
+ * event (slot-…) whose page has none of the slot's own price, refund policy or
+ * house rules: friends land on the venue's page instead, with Book a spot open
+ * on the same slot and day.
+ */
+async function sharedPagePath(experience: Experience | any): Promise<string> {
+  const slot = await loadSlotOfEvent(experience);
+  if (slot?.venueSlug) return slotBookHref(slot.venueSlug, slot.slotId, slot.day);
+  return `/experience/${experienceSlugOrId(experience)}`;
 }
 
 class NotificationService {

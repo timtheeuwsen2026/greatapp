@@ -48,6 +48,10 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { useMyBookings } from "@/hooks/useMyBookings";
 import { checkInWaitsForGroup, participantStatus, testBookingNote } from "@shared/participantStatus";
 import { readableCode } from "@shared/readableCode";
+import { isSlotEventSlug } from "@shared/venueOpenSlots";
+import { isSlotTerms, type SlotCheckoutTermsData } from "@/components/SlotCheckoutTerms";
+import { bookingReassurance } from "@/lib/bookingReassurance";
+import { zeroPriceLabel } from "@/components/events/eventBits";
 import { 
   ExperienceWithStats, 
   ConvertReservationResponse, 
@@ -479,6 +483,15 @@ export default function ExperienceDetails() {
     }
   }, [experience?.id, (experience as any)?.slug]);
 
+  // A venue slot time is a hidden event (slot-…): it says the slot's own
+  // refund policy, never the general free cancellation (122.4).
+  const isSlotEvent = isSlotEventSlug((experience as any)?.slug);
+  const { data: slotTermsData } = useQuery<SlotCheckoutTermsData>({
+    queryKey: ["/api/slot-checkout", experience?.id],
+    enabled: !!experience?.id && isSlotEvent,
+  });
+  const slotTerms = isSlotTerms(slotTermsData) ? slotTermsData : null;
+
   // The venue's own card and the event's photos, from the public event data.
   const { data: publicEvent } = useQuery<any>({
     queryKey: ["/api/e", (experience as any)?.slug || experience?.id, previewToken ?? ""],
@@ -722,7 +735,11 @@ export default function ExperienceDetails() {
                             >
                               <div className="flex justify-between items-start mb-2">
                                 <span className="font-semibold text-gray-900 dark:text-white">{ticket.ticketName}</span>
-                                <span className="text-lg font-bold text-primary">{formatCurrency(ticket.pricePerPerson || 0, experience.currency)}</span>
+                                <span className="text-lg font-bold text-primary" data-testid={`ticket-price-${index}`}>
+                                  {Number(ticket.pricePerPerson || 0) === 0
+                                    ? zeroPriceLabel({ ticketSkus: [ticket] })
+                                    : formatCurrency(ticket.pricePerPerson || 0, experience.currency)}
+                                </span>
                               </div>
                               <div className="text-xs text-gray-500 mb-3">per person</div>
                               <div className="flex items-center justify-between mb-3">
@@ -994,7 +1011,7 @@ export default function ExperienceDetails() {
     <div className="flex items-baseline gap-1" data-testid="text-price-line">
       {hasPriceRange && <span className="text-sm text-gray-500">From</span>}
       <span className="text-2xl font-bold text-gray-900" data-testid="text-price-per-person">
-        {formatCurrency(effectivePrice, experience.currency)}
+        {effectivePrice === 0 ? zeroPriceLabel(experience) : formatCurrency(effectivePrice, experience.currency)}
       </span>
       {effectivePrice > 0 && <span className="text-sm text-gray-500">per person</span>}
     </div>
@@ -1135,14 +1152,13 @@ export default function ExperienceDetails() {
       </Button>
       {!eventHasPassed && (
         <p className="text-center text-xs text-gray-500" data-testid="text-booking-reassurance">
-          {[
-            !isFreeExperience ? "Secure payment with Stripe" : null,
-            experience.requireMinimumParticipants ? "refunded if the group doesn't form" : null,
-            (() => {
-              const startsAt = eventStartsAt(experience as any);
-              return startsAt && startsAt.getTime() - Date.now() > 24 * 60 * 60 * 1000 ? "free cancellation up to 24h before" : null;
-            })(),
-          ].filter(Boolean).join(" · ")}
+          {bookingReassurance({
+            paid: !isFreeExperience,
+            refundedIfNoGroup: !!experience.requireMinimumParticipants,
+            startsAt: eventStartsAt(experience as any),
+            slot: isSlotEvent,
+            slotPolicy: slotTerms?.policyText,
+          })}
         </p>
       )}
     </div>

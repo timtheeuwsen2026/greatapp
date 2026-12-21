@@ -222,7 +222,7 @@ import { venueDraftUpdate } from "./venueDraftSave";
 import { adminDraftItems } from "./adminDrafts";
 import { summariseVenueSales } from "@shared/venueSales";
 import { slotBookingMoney, slotMoneyTotals, slotOrdersWithMoney } from "@shared/slotPayout";
-import { isSlotEventSlug } from "@shared/venueOpenSlots";
+import { isSlotEventSlug, slotTimeFullMessage } from "@shared/venueOpenSlots";
 import { SLOT_DATE_CANCELLED_MESSAGE, SLOT_TIME_GONE_MESSAGE } from "@shared/slotRefundPolicy";
 import { listPaymentDifferences, runPaymentCheck } from "./paymentCheck";
 import { countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise } from "@shared/groupCount";
@@ -9438,7 +9438,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           && ticketQuantity > availableTickets
         ) {
           return res.status(409).json({
-            message: `Only ${availableTickets} ticket(s) remain`,
+            // A slot time says it as the rest of the slot screens do: "This time is sold out".
+            message: slotEvent ? slotTimeFullMessage(availableTickets) : `Only ${availableTickets} ticket(s) remain`,
             availableTickets,
           });
         }

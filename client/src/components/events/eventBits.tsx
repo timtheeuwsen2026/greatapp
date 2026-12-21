@@ -1,7 +1,7 @@
 import { Link } from "wouter";
 import { activityById, currentCategory, eventCategoryLabel, type EventCategoryId } from "@shared/eventCategories";
 import { eventStartsAt, eventTimeZone, formatInZone, parseClockTime } from "@shared/eventTime";
-import { formatSlotTime, formatSpotsLeft, slotBookHref, slotIsFree, slotTicketType, slotTimesWithSpots, type ListedOpenSlot, slotBookingLine, slotDaySummary } from "@shared/venueOpenSlots";
+import { formatSlotDay, formatSlotTime, formatSpotsLeft, slotBookHref, slotIsFree, slotTicketType, slotTimesWithSpots, type ListedOpenSlot, slotBookingLine, slotDaySummary, SLOT_SOLD_OUT } from "@shared/venueOpenSlots";
 import { formatSeriesDays, slotPriceView, type SlotExtras } from "@shared/slotCards";
 import { GoingBadge } from "./GoingBadge";
 import { SlotPrice } from "./SlotPrice";
@@ -111,6 +111,17 @@ export function eventTicketLabel(event: any): string {
   return TICKET_TYPE_LABEL[eventTicketType(event)];
 }
 
+/**
+ * What a price of 0 says where an amount is shown (the event page, its ticket
+ * cards, the homepage card): "Free", or "Pay what you want" when the way in
+ * is pay what you want with no minimum, as the Events list says. A free
+ * ticket next to it still makes the event Free. Pass one ticket as
+ * { ticketSkus: [ticket] }.
+ */
+export function zeroPriceLabel(event: any): string {
+  return eventTicketType(event) === "pwyw" ? TICKET_TYPE_LABEL.pwyw : TICKET_TYPE_LABEL.free;
+}
+
 /** The same for a venue's open slot. */
 export function slotTicketLabel(slot: Parameters<typeof slotTicketType>[0]): string {
   return TICKET_TYPE_LABEL[slotTicketType(slot)];
@@ -188,6 +199,17 @@ export function slotSpotsText(slot: ListedOpenSlot, day: string): string {
   return slotDaySummary(slot, day);
 }
 
+/**
+ * A series whose first date is sold out while more dates come: the card and
+ * the row say "Sold out on Wed 23 Dec · other dates open", not a plain Sold
+ * out that reads as if the whole series were full. Null otherwise.
+ */
+export function slotSoldOutOnText(slot: ListedOpenSlot, day: string, days: string[] = [day]): string | null {
+  const times = slotTimesWithSpots(slot, day, slot.booked || {});
+  const soldOut = times.length > 0 && times.every((time) => time.full);
+  return soldOut && days.length > 1 ? `${SLOT_SOLD_OUT} on ${formatSlotDay(day)} · other dates open` : null;
+}
+
 /** What Book does, in a line, when the venue wrote no line of its own. */
 export function slotBookLine(slot: ListedOpenSlot): string {
   return slotBookingLine(slot, slot.venueName);
@@ -203,6 +225,7 @@ export function SlotRow({ slot, day, days, times }: { slot: ListedOpenSlot & Slo
   const href = slotHref(slot, day);
   const cover = slotCover(slot);
   const dates = days && days.length > 1 ? days : null;
+  const spots = slotSoldOutOnText(slot, day, days) ?? slotSpotsText(slot, day);
   return (
     <li className="flex items-center gap-3 rounded-2xl border bg-white p-3 dark:bg-gray-900" data-testid={`slot-row-${slot.id}-${day}`}>
       <Link href={href} className="flex min-w-0 flex-1 items-center gap-3">
@@ -218,8 +241,11 @@ export function SlotRow({ slot, day, days, times }: { slot: ListedOpenSlot & Slo
           </span>
           <span className="block truncate font-bold text-gray-950 dark:text-white">{slot.title}</span>
           {slot.description && <span className="block truncate text-sm text-gray-700 dark:text-gray-300">{slot.description}</span>}
-          <span className="block truncate text-sm text-gray-500">
-            {[formatSlotTime(slot), slot.venueName, slotSpotsText(slot, day)].filter(Boolean).join(" · ")}
+          {/* The venue is named on the first line already. The spots wrap
+              instead of being cut off: they must stay readable on a phone. */}
+          <span className="block text-sm text-gray-500">
+            {formatSlotTime(slot)}
+            {spots && <> · <span data-testid={`slot-row-spots-${slot.id}`}>{spots}</span></>}
           </span>
           {dates && (
             // Two lines on a phone: the dates must stay readable.

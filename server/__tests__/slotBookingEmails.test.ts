@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 /**
  * House rules and the refund policy in the participant's emails of a venue
@@ -109,6 +109,22 @@ afterEach(() => {
 });
 
 describe("booking confirmation of a venue slot", () => {
+  it("shares the venue's page with the slot and day, not the hidden event of the time", async () => {
+    mocks.loadSlotOfEvent.mockResolvedValue({ ...SLOT, venueSlug: "reboot-bruc" });
+    const sent = captureSentEmail();
+    const { notificationService } = await import("../notifications");
+    await notificationService.sendBookingCreatedEmail("ana", SLOT_EVENT, { ...BOOKING, id: "booking-share" });
+    expect(sent[0].text).toContain("/v/reboot-bruc?slot=slot-1&date=2027-01-08&ref=ANA1");
+    expect(sent[0].text).not.toContain("/experience/slot-2027-01-08-1800-ab12cd34");
+  });
+
+  it("shares an event's own page", async () => {
+    const sent = captureSentEmail();
+    const { notificationService } = await import("../notifications");
+    await notificationService.sendBookingCreatedEmail("ana", EVENT, { ...BOOKING, id: "booking-share-event", experienceId: "exp-event" });
+    expect(sent[0].text).toContain("/experience/sunday-run?ref=ANA1");
+  });
+
   it("carries the house rules, the refund policy and the time in Barcelona", async () => {
     const sent = captureSentEmail();
     const { notificationService } = await import("../notifications");
@@ -125,10 +141,24 @@ describe("booking confirmation of a venue slot", () => {
   });
 
   it("gives the free-cancellation deadline the participant accepted", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+    onTestFinished(() => vi.useRealTimers());
     const sent = captureSentEmail();
     const { notificationService } = await import("../notifications");
     await notificationService.sendBookingCreatedEmail("ana", SLOT_EVENT, { ...BOOKING, id: "booking-2", refundPolicy: "flexible", refundHours: 24 });
     expect(sent[0].text).toContain("Flexible: free cancellation until Thu 7 Jan, 18:00. After that, no refund, also if you don't show up.");
+  });
+
+  it("says there is no refund any more when booked after the free-cancellation time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-07T20:00:00Z"));
+    onTestFinished(() => vi.useRealTimers());
+    const sent = captureSentEmail();
+    const { notificationService } = await import("../notifications");
+    await notificationService.sendBookingCreatedEmail("ana", SLOT_EVENT, { ...BOOKING, id: "booking-late", refundPolicy: "flexible", refundHours: 24 });
+    expect(sent[0].text).toContain("Free cancellation ended Thu 7 Jan, 18:00: no refund any more if you cancel or don't show up.");
+    expect(sent[0].text).not.toContain("free cancellation until");
   });
 
   it("leaves the rules out when neither the slot nor the venue has any", async () => {

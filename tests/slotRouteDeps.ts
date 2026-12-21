@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { isSlotEventSlug } from "@shared/venueOpenSlots";
+import { isSlotEventSlug, slotTimeFullMessage } from "@shared/venueOpenSlots";
 import { SLOT_DATE_CANCELLED_MESSAGE, SLOT_TIME_GONE_MESSAGE } from "@shared/slotRefundPolicy";
 
 /**
@@ -10,6 +10,7 @@ import { SLOT_DATE_CANCELLED_MESSAGE, SLOT_TIME_GONE_MESSAGE } from "@shared/slo
  */
 export const slotRouteDeps = {
   isSlotEventSlug,
+  slotTimeFullMessage,
   SLOT_DATE_CANCELLED_MESSAGE,
   SLOT_TIME_GONE_MESSAGE,
   cancelEventAndRefund: vi.fn(async () => ({ ok: true, refunded: 0, freeCancelled: 0, failed: [] })),

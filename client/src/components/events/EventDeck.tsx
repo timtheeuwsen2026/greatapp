@@ -12,7 +12,6 @@ import {
 } from "@shared/venueOpenSlots";
 import {
   SERIES_DAYS_ON_CARD,
-  SOLD_OUT,
   formatSeriesDays,
   houseRulesTeaser,
   slotHouseRules,
@@ -29,6 +28,7 @@ import {
   placeOf,
   slotCover,
   slotHref,
+  slotSoldOutOnText,
   slotSpotsText,
   spotsLeft,
   timeOf,
@@ -137,10 +137,8 @@ function slotFace(slot: ListedOpenSlot & SlotExtras, day: string, days: string[]
   // does not send one yet, say the spots as before.
   const progress = slotMinimumProgress(slot, slot.booked, day);
   const spots = Number(slot.spots) || 0;
-  const firstSoldOut = times.length > 0 && times.every((time) => time.full);
-  const count = firstSoldOut && dates.length > 1
-    ? `${SOLD_OUT} on ${formatSlotDay(day)} · other dates open`
-    : progress ? `${progress.label} · ${spots} ${spots === 1 ? "spot" : "spots"}` : slotSpotsText(slot, day);
+  const count = slotSoldOutOnText(slot, day, dates)
+    ?? (progress ? `${progress.label} · ${spots} ${spots === 1 ? "spot" : "spots"}` : slotSpotsText(slot, day));
   return {
     testId: "slot-card",
     cover: slotCover(slot),

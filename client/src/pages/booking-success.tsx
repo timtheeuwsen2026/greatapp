@@ -6,7 +6,7 @@ import { useStripe, Elements, PaymentElement, useElements } from '@stripe/react-
 import { loadStripe } from '@stripe/stripe-js';
 import Navigation from "@/components/navigation";
 import TicketQr from "@/components/TicketQr";
-import { checkInWaitsForGroup } from "@shared/participantStatus";
+import { checkInWaitsForGroup, testBookingNote } from "@shared/participantStatus";
 import MVGProgressWidget from "@/components/MVGProgressWidget";
 import ParticipantReferralPerkCard from "@/components/participant-referral-perk-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -79,6 +79,8 @@ type Booking = {
   addonName?: string | null;
   addonQuantity?: number | null;
   addonTotal?: string | number | null;
+  /** Made by a test account: holds the place, left out of the counts (Tim, 18 Dec). */
+  testPayment?: boolean | null;
 };
 
 // apiRequest rejects with "<status>: <raw body>"; pull the human message back out.
@@ -384,6 +386,9 @@ export default function BookingSuccess() {
     && parseFloat(String(booking.amount ?? "0")) <= 0
     && !String(booking.stripePaymentIntentId || '').startsWith('pi_');
   const paymentRecordedReturned = !!booking && booking.depositStatus === 'refunded';
+  // "0 / 10 participants" right after booking reads as a mistake to a test
+  // account, whose bookings are left out of the counts: say why, as My bookings does.
+  const testNote = testBookingNote(booking, experience);
 
   const participantProfileMissing = participantProfileStatus?.hasProfile === false;
 
@@ -667,6 +672,9 @@ export default function BookingSuccess() {
                       <Users className="h-4 w-4 mr-3 text-gray-400 flex-shrink-0" />
                       <span>{formatCapacityParticipantCount(experience.currentParticipants, experience.maxParticipants)}</span>
                     </div>
+                    {testNote && (
+                      <p className="text-sm text-amber-800" data-testid="text-booking-success-test">{testNote}</p>
+                    )}
                   </div>
                 </div>
               </CardContent>

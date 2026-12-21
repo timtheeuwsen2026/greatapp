@@ -312,6 +312,47 @@ describe('PublicVenuePage', () => {
       auth.current = { user: null, isAuthenticated: false, isLoading: false };
     }
   });
+  it('offers no time that has begun or is past its booking cut-off in Book a spot (122.3)', async () => {
+    // Tue 22 Dec, 16:30 on the reader's clock.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 22, 16, 30));
+    const base = {
+      venueId: 'venue-1',
+      weekdays: ['tue'],
+      spots: 9,
+      pricePerPerson: '20.00',
+      currency: 'EUR',
+      openTo: ['bookings'],
+      startsOn: '2026-12-22',
+      repeatWeeks: 2,
+      status: 'published',
+    };
+    const slots = [
+      // Bookings close 2 hours before 18:00: closed at 16:30.
+      { ...base, id: 'hyrox', title: 'Hyrox class', startTime: '18:00', endTime: '19:00', bookingCutoffHours: 2 },
+      // Began at 16:00.
+      { ...base, id: 'spin', title: 'Spin class', startTime: '16:00', endTime: '17:00' },
+      // Still to come today.
+      { ...base, id: 'wine', title: 'Wine tasting', startTime: '20:00', endTime: '21:00' },
+    ];
+    (global.fetch as any).mockImplementation((url: string) => {
+      if (url.includes('/api/v/test-venue-slug')) return Promise.resolve({ ok: true, json: async () => mockVenue, status: 200 });
+      if (url.includes('/api/venue-open-slots')) return Promise.resolve({ ok: true, json: async () => slots, status: 200 });
+      return Promise.resolve({ ok: true, json: async () => [], status: 200 });
+    });
+    try {
+      renderComponent();
+      await waitFor(() => expect(screen.getByTestId('section-book')).toBeInTheDocument());
+      expect(screen.getByTestId('book-row-wine|2026-12-22')).toBeInTheDocument();
+      expect(screen.queryByTestId('book-row-hyrox|2026-12-22')).toBeNull();
+      expect(screen.queryByTestId('book-row-spin|2026-12-22')).toBeNull();
+      expect(screen.getByTestId('book-row-hyrox|2026-12-29')).toBeInTheDocument();
+      expect(screen.getByTestId('book-row-spin|2026-12-29')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // Tim, 7 Dec: Book on an open slot card in Events lands on the venue page
   // with ?slot=&date=, and Book a spot opens on that slot and day, even one
   // past the next six days the page lists.

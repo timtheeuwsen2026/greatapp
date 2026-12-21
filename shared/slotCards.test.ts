@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   NON_REFUNDABLE_LINE,
   formatSeriesDays,
@@ -169,7 +169,17 @@ describe("refund policy and cut-off on the detail (122.3, 122.4)", () => {
   it("flexible says until when, in the venue's city", () => {
     const start = slotTimeStartsAt({ venueCity: "Barcelona" }, "2027-01-07", "18:00");
     const after = "After that, no refund, also if you don't show up.";
-    expect(slotRefundLine({ refundPolicy: "flexible", refundHours: 24, venueCity: "Barcelona" }, start)).toBe(`Flexible: free cancellation until Wed 6 Jan, 18:00. ${after}`);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+      expect(slotRefundLine({ refundPolicy: "flexible", refundHours: 24, venueCity: "Barcelona" }, start)).toBe(`Flexible: free cancellation until Wed 6 Jan, 18:00. ${after}`);
+      // Read after that moment: no free cancellation is offered any more.
+      vi.setSystemTime(new Date("2027-01-06T18:00:00Z"));
+      expect(slotRefundLine({ refundPolicy: "flexible", refundHours: 24, venueCity: "Barcelona" }, start))
+        .toBe("Free cancellation ended Wed 6 Jan, 18:00: no refund any more if you cancel or don't show up.");
+    } finally {
+      vi.useRealTimers();
+    }
     expect(slotRefundLine({ refundPolicy: "flexible", refundHours: 2 })).toBe(`Flexible: free cancellation until 2 hours before the start. ${after}`);
     expect(slotRefundLine({ refundPolicy: "flexible", refundHours: null })).toBe(`Flexible: free cancellation until the start. ${after}`);
   });

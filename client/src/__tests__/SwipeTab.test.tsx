@@ -389,15 +389,84 @@ describe('Swipe tab', () => {
     expect(sheet.getAttribute('data-key')).toBe(`hiit|${nextWeek}`);
   });
 
+  it('the detail shows the own time, spots, price and refund deadline of a date the venue changed (122.2)', async () => {
+    const moved = {
+      ...gym,
+      id: 'yoga',
+      title: 'Sunset yoga',
+      startTime: '18:00',
+      endTime: '19:30',
+      slotMinutes: null,
+      spots: 10,
+      pricePerPerson: '15.00',
+      priceUnit: 'person',
+      minPeople: null,
+      refundPolicy: 'flexible',
+      refundHours: 24,
+      // Next week's date was moved an hour earlier and costs more; 3 booked it at its own time.
+      dateExceptions: [{ day: nextWeek, status: 'changed', startTime: '17:00', endTime: '18:30', pricePerPerson: '25.00' }],
+      booked: { [`${nextWeek}|17:00`]: 3 },
+    };
+    data['/api/venue-open-slots'] = [moved];
+    renderSwipe();
+    fireEvent.keyDown(await screen.findByTestId(`deck-card-slot:yoga|${tomorrow}`), { key: 'Enter' });
+    const detail = within(await screen.findByTestId('slot-detail'));
+    expect(detail.getByTestId('slot-detail-day').textContent).toContain('open 18:00 to 19:30');
+    expect(detail.getByTestId('slot-detail-price').textContent).toContain('€15');
+
+    fireEvent.click(detail.getByTestId(`slot-detail-day-${nextWeek}`));
+    expect(detail.getByTestId('slot-detail-day').textContent).toContain('open 17:00 to 18:30');
+    expect(detail.getByTestId('slot-detail-hour-17:00').textContent).toContain('7 spots left');
+    expect(detail.queryByTestId('slot-detail-hour-18:00')).toBeNull();
+    expect(detail.getByTestId('slot-detail-price').textContent).toContain('€25');
+    // 24 hours before its own start, not the series'.
+    expect(detail.getByTestId('slot-detail-policy').textContent).toContain(`free cancellation until ${formatSlotDay(localDay(7))}, 17:00.`);
+  });
+
+  it('a card whose first date was changed still shows the series on the other dates (122.2)', async () => {
+    data['/api/venue-open-slots'] = [{
+      ...gym,
+      id: 'yoga',
+      startTime: '18:00',
+      endTime: '19:30',
+      slotMinutes: null,
+      minPeople: null,
+      pricePerPerson: '15.00',
+      priceUnit: 'person',
+      dateExceptions: [{ day: tomorrow, status: 'changed', startTime: '17:00', endTime: '18:30', pricePerPerson: '25.00' }],
+      booked: {},
+    }];
+    renderSwipe();
+    fireEvent.keyDown(await screen.findByTestId(`deck-card-slot:yoga|${tomorrow}`), { key: 'Enter' });
+    const detail = within(await screen.findByTestId('slot-detail'));
+    expect(detail.getByTestId('slot-detail-day').textContent).toContain('open 17:00 to 18:30');
+    expect(detail.getByTestId('slot-detail-price').textContent).toContain('€25');
+    fireEvent.click(detail.getByTestId(`slot-detail-day-${nextWeek}`));
+    expect(detail.getByTestId('slot-detail-day').textContent).toContain('open 18:00 to 19:30');
+    expect(detail.getByTestId('slot-detail-hour-18:00')).toBeTruthy();
+    expect(detail.getByTestId('slot-detail-price').textContent).toContain('€15');
+  });
+
   it('the detail says until when a flexible slot can be cancelled for free', async () => {
     data['/api/venue-open-slots'] = [{
-      ...gym, id: 'flex', slotMinutes: null, minPeople: null, booked: {}, refundPolicy: 'flexible', refundHours: 24,
+      ...gym, id: 'flex', slotMinutes: null, minPeople: null, booked: {}, refundPolicy: 'flexible', refundHours: 1,
     }];
     renderSwipe();
     fireEvent.keyDown(await screen.findByTestId(/^deck-card-slot:flex\|/), { key: 'Enter' });
     const policy = (await screen.findByTestId('slot-detail-policy')).textContent;
-    // 24 hours before tomorrow 10:00 is today at 10:00.
-    expect(policy).toBe(`Flexible: free cancellation until ${formatSlotDay(localDay(0))}, 10:00. After that, no refund, also if you don't show up.`);
+    // An hour before tomorrow 10:00.
+    expect(policy).toBe(`Flexible: free cancellation until ${formatSlotDay(tomorrow)}, 09:00. After that, no refund, also if you don't show up.`);
+  });
+
+  it('the detail says there is no refund any more once the free cancellation time has passed', async () => {
+    data['/api/venue-open-slots'] = [{
+      ...gym, id: 'flex', slotMinutes: null, minPeople: null, booked: {}, refundPolicy: 'flexible', refundHours: 48,
+    }];
+    renderSwipe();
+    fireEvent.keyDown(await screen.findByTestId(/^deck-card-slot:flex\|/), { key: 'Enter' });
+    const policy = (await screen.findByTestId('slot-detail-policy')).textContent;
+    // 48 hours before tomorrow 10:00 is yesterday at 10:00: gone.
+    expect(policy).toBe(`Free cancellation ended ${formatSlotDay(localDay(-1))}, 10:00: no refund any more if you cancel or don't show up.`);
   });
 
   it('tapping an event opens the event page', async () => {

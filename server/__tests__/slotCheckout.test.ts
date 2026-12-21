@@ -16,7 +16,7 @@ import {
   slotCheckoutMetadata,
   slotCheckoutRefusal,
 } from "@shared/slotRefundPolicy";
-import { isSlotEventSlug } from "@shared/venueOpenSlots";
+import { isSlotEventSlug, slotTimeFullMessage } from "@shared/venueOpenSlots";
 
 /**
  * Paid open slot times are real bookings (Tim, 11 Dec): a hidden event per
@@ -125,16 +125,16 @@ function experience(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function intentRoute(event: any, slotEvents: any) {
+function intentRoute(event: any, slotEvents: any, available = 10) {
   const create = vi.fn(async (_data: any) => ({ id: "pi_1", client_secret: "pi_1_secret" }));
   const route = routeFunction("/api/create-payment-intent", {
     slotEvents, ...slotFeeDeps, bookingClosedMessage, getOrCreateStripeCustomer: vi.fn(async () => "cus_buyer"),
-    isSlotEventSlug, SLOT_TIME_GONE_MESSAGE, SLOT_DATE_CANCELLED_MESSAGE,
+    isSlotEventSlug, slotTimeFullMessage, SLOT_TIME_GONE_MESSAGE, SLOT_DATE_CANCELLED_MESSAGE,
     ...choices, getTicketAddon, eventFeeRates, depositAfterDiscount,
     stripe: { paymentIntents: { create } },
     storage: { getExperience: async () => event, getAcceptedVenueContractForExperience: async () => null },
     parseRequestedTicketQuantity: (v: unknown) => Number(v) || 1,
-    hasExperiencePassed: () => false, getAvailableTicketQuantity: async () => 10,
+    hasExperiencePassed: () => false, getAvailableTicketQuantity: async () => available,
     getSoldAddonQuantity: async () => 0, resolveCheckoutDiscount: async () => ({ linkId: null, perTicket: 0, reason: null }),
     getDepositSchedule: () => ({ available: false }), getStripeMinimumChargeMinorUnits: () => 50,
   }, "post");
@@ -157,6 +157,20 @@ describe("create-payment-intent for a slot time", () => {
     await route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 1, acceptSlotPolicy: true } }, response);
     expect(response.body.cardHold).toBe(false);
     expect(create.mock.calls[0][0].capture_method).toBeUndefined();
+  });
+
+  it("says a full time is sold out, as the slot screens do, not that 0 tickets remain", async () => {
+    const { route, create } = intentRoute(experience({ requireMinimumParticipants: false }), slotEventsFor(false), 0);
+    const response = routeResponse();
+    await route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 1, acceptSlotPolicy: true } }, response);
+    expect(response.statusCode).toBe(409);
+    expect(response.body.message).toBe("This time is sold out. Pick another one.");
+    expect(create).not.toHaveBeenCalled();
+
+    const two = intentRoute(experience({ requireMinimumParticipants: false }), slotEventsFor(false), 1);
+    const short = routeResponse();
+    await two.route({ user: { claims: { sub: "buyer" } }, body: { experienceId: "exp-1", ticketSkuId: "slot", ticketQuantity: 2, acceptSlotPolicy: true } }, short);
+    expect(short.body.message).toBe("Only 1 spot left at this time");
   });
 
   // Points 122.2 and 122.3: a cancelled date or a time past the booking

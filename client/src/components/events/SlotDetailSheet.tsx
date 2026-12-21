@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import {
+  applySlotDate,
   formatSlotDay,
   formatSlotPrice,
   formatSlotTime,
+  slotDateException,
   slotMinimumProgress,
   slotPaysOnline,
   slotTicketType,
@@ -40,6 +42,10 @@ export function SlotDetailSheet({
   onSkip,
   bookPending = false,
 }: {
+  /**
+   * The series as the venue saved it, with its dateExceptions: each picked
+   * date shows its own time, spots and price when the venue changed it.
+   */
   slot: (ListedOpenSlot & SlotExtras) | null;
   /** The date the sheet opens on. */
   day: string | null;
@@ -65,18 +71,22 @@ export function SlotDetailSheet({
   const venue = slot.venueName || "The venue";
   const cover = slotCover(slot);
   const booked = slot.booked || {};
-  const timesOf = (date: string) => slotTimesWithSpots(slot, date, booked);
+  // The slot as it is on a date: a date moved or repriced with Edit this date
+  // (122.2) has its own time, spots and price, as Book a spot and the checkout have.
+  const onDate = (date: string) => applySlotDate(slot, slotDateException(slot, date));
+  const dated = onDate(current);
+  const timesOf = (date: string) => slotTimesWithSpots(onDate(date), date, booked);
   const times = timesOf(current);
   const progress = slotMinimumProgress(slot, slot.booked, current);
   const minimum = Math.floor(Number(slot.minPeople) || 0);
-  const type = slotTicketType(slot);
+  const type = slotTicketType(dated);
   const addons = Array.isArray(slot.addons) ? slot.addons : [];
   const soldOut = (date: string) => {
     const list = timesOf(date);
     return list.length > 0 && list.every((time) => time.full);
   };
   const allFull = soldOut(current);
-  const price = slotPriceView(slot);
+  const price = slotPriceView(dated);
   const rules = slotHouseRules(slot);
   const cutoff = slotCutoffLine(slot);
   // One time on the day: the free cancellation runs until a moment. Several: per time.
@@ -131,7 +141,7 @@ export function SlotDetailSheet({
             <div className="flex items-baseline justify-between gap-3 px-4 py-3">
               <dt className="text-gray-500">Day</dt>
               <dd className="text-right font-semibold text-gray-950 dark:text-white" data-testid="slot-detail-day">
-                {formatSlotDay(current)} · open {formatSlotTime(slot)}
+                {formatSlotDay(current)} · open {formatSlotTime(dated)}
               </dd>
             </div>
 
@@ -161,7 +171,7 @@ export function SlotDetailSheet({
               </dd>
             </div>
 
-            {slotPaysOnline(slot) && (
+            {slotPaysOnline(dated) && (
               <div className="flex items-baseline justify-between gap-3 px-4 py-3">
                 <dt className="shrink-0 text-gray-500">Cancelling</dt>
                 <dd className="text-right font-semibold text-gray-950 dark:text-white" data-testid="slot-detail-policy">{refund}</dd>
@@ -212,7 +222,7 @@ export function SlotDetailSheet({
             <p className="mt-1">
               {minimum >= 2
                 ? `You book an hour. ${type === "free" ? "Your spot is held." : "Nothing is charged until the minimum is reached."} It goes ahead when ${minimum} people are in. ${venue} runs the slot.${type === "free" ? "" : " If it does not go ahead, you are not charged."}`
-                : `${slotBookLine(slot)} ${venue} runs the slot.`}
+                : `${slotBookLine(dated)} ${venue} runs the slot.`}
             </p>
           </div>
 

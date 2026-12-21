@@ -17,6 +17,7 @@ import {
   slotMinScope,
   slotDatesBetween,
   slotTicketType,
+  slotTimeFullMessage,
   slotTimeKey,
   slotTimesWithSpots,
   type OpenSlotInput,
@@ -434,8 +435,7 @@ export function registerSlotBookingRoutes(app: Express) {
           ));
         // The date's own spots: a changed date can have more or fewer.
         const left = Math.max(0, spots - (Number(taken) || 0));
-        if (left <= 0) throw new BookingProblem(409, "This time is sold out. Pick another one.");
-        if (input.people > left) throw new BookingProblem(409, `Only ${left} ${left === 1 ? "spot" : "spots"} left at this time`);
+        if (input.people > left) throw new BookingProblem(409, slotTimeFullMessage(left));
         const [booking] = await tx
           .insert(venueSlotBookings)
           .values({

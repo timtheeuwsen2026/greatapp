@@ -1,5 +1,5 @@
 import { ShieldAlert } from "lucide-react";
-import { SLOT_POLICY_ACCEPT_LABEL } from "@shared/slotRefundPolicy";
+import { slotPayBlockedLine, slotPolicyAcceptLabel } from "@shared/slotRefundPolicy";
 
 /**
  * GET /api/slot-checkout/:experienceId. For any event that is not a venue
@@ -109,14 +109,14 @@ export function SlotCheckoutTerms({
           onChange={(event) => onAcceptedChange(event.target.checked)}
           data-testid="slot-checkout-accept"
         />
-        <span className="font-medium text-gray-900">{SLOT_POLICY_ACCEPT_LABEL}</span>
+        <span className="font-medium text-gray-900">{slotPolicyAcceptLabel(!!terms.houseRules)}</span>
       </label>
     </div>
   );
 }
 
 /** Where the payment form goes until the box is ticked. */
-export function SlotPayLocked({ loading }: { loading?: boolean }) {
+export function SlotPayLocked({ loading, houseRules = false }: { loading?: boolean; houseRules?: boolean }) {
   return (
     <div className="space-y-4" data-testid="slot-pay-locked">
       {loading ? (
@@ -126,7 +126,7 @@ export function SlotPayLocked({ loading }: { loading?: boolean }) {
       ) : (
         <p className="flex items-start gap-2 rounded-md bg-gray-50 p-3 text-sm text-gray-600">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-gray-400" />
-          Tick the box above to accept the refund policy and the house rules. Then you can pay.
+          {slotPayBlockedLine(houseRules)}
         </p>
       )}
       <button

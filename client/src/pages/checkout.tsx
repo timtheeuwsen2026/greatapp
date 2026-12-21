@@ -26,6 +26,7 @@ import { getAttribution, clearAttribution } from "@/hooks/usePromoterAttribution
 import { ensurePostCheckoutReferral } from "@/lib/postCheckoutReferral";
 import { formatGroupNumbers } from "@/lib/participantCounts";
 import { SlotCheckoutTerms, SlotPayLocked, isSlotTerms, type SlotCheckoutTermsData } from "@/components/SlotCheckoutTerms";
+import { slotPayBlockedLine } from "@shared/slotRefundPolicy";
 
 type Experience = {
   id: string;
@@ -78,11 +79,13 @@ const stripePromise = stripePublishableKey
   ? loadStripe(stripePublishableKey)
   : Promise.resolve(null);
 
-const CheckoutForm = ({ experience, paymentInfo, paymentMode, payBlocked = false }: {
+const CheckoutForm = ({ experience, paymentInfo, paymentMode, payBlocked = false, slotHouseRules = false }: {
   experience: Experience;
   paymentMode: 'deposit' | 'full';
   /** A venue slot whose refund policy and house rules are not ticked (122.4): Pay stays off. */
   payBlocked?: boolean;
+  /** The slot or its venue has house rules, so the tick covers them too. */
+  slotHouseRules?: boolean;
   paymentInfo: {
     isMVGExperience: boolean;
     isDepositPayment: boolean;
@@ -309,7 +312,7 @@ const CheckoutForm = ({ experience, paymentInfo, paymentMode, payBlocked = false
       
       {payBlocked && (
         <p className="text-sm text-amber-700" data-testid="text-slot-pay-blocked">
-          Tick the box above to accept the refund policy and the house rules. Then you can pay.
+          {slotPayBlockedLine(slotHouseRules)}
         </p>
       )}
 
@@ -1003,6 +1006,10 @@ export default function Checkout() {
     // A price of exactly 0 skips Stripe entirely, so only amounts that will
     // actually be charged have to clear the floor.
     const isUnchargeable = pwywPrice > 0 && pwywPrice < minimumCharge;
+    // The amount is per person: the server charges it for everyone booked,
+    // so the button says that total, never the price of one.
+    const pwywPeople = Math.max(1, ticketQuantity);
+    const pwywTotal = Math.round(pwywPrice * pwywPeople * 100) / 100;
     const handlePwywSubmit = () => {
       if (pwywPrice < pwywMin) {
         toast({
@@ -1038,7 +1045,9 @@ export default function Checkout() {
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="space-y-2">
-                <Label htmlFor="pwyw-price">Your price ({currency.toUpperCase()})</Label>
+                <Label htmlFor="pwyw-price">
+                  {pwywPeople > 1 ? `Your price per person (${currency.toUpperCase()})` : `Your price (${currency.toUpperCase()})`}
+                </Label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 font-medium select-none">
                     {currency.toUpperCase() === 'EUR' ? '€' : currency.toUpperCase() === 'GBP' ? '£' : '$'}
@@ -1054,9 +1063,14 @@ export default function Checkout() {
                     onWheel={(e) => (e.target as HTMLInputElement).blur()}
                   />
                 </div>
+                {pwywPeople > 1 && (
+                  <p className="text-sm font-medium text-gray-900" data-testid="pwyw-total">
+                    {pwywPeople} people × {formatCurrency(pwywPrice, currency)} = {formatCurrency(pwywTotal, currency)}
+                  </p>
+                )}
                 {pwywMin > 0 && (
                   <p className="text-xs text-gray-500">
-                    Minimum contribution: {formatCurrency(pwywMin, currency)}
+                    Minimum contribution: {formatCurrency(pwywMin, currency)}{pwywPeople > 1 ? " per person" : ""}
                   </p>
                 )}
                 {pwywMin === 0 && !isUnchargeable && (
@@ -1096,7 +1110,7 @@ export default function Checkout() {
               >
                 {pwywPrice === 0 && pwywMin === 0
                   ? 'Confirm Free RSVP'
-                  : `Continue — Pay ${formatCurrency(pwywPrice, currency)}`}
+                  : `Continue — Pay ${formatCurrency(pwywTotal, currency)}`}
               </Button>
             </CardContent>
           </Card>
@@ -1135,10 +1149,13 @@ export default function Checkout() {
   const summaryQuantity = paymentInfo?.ticketQuantity || ticketQuantity;
   // A venue slot sets up its payment, and with it the server's price, only
   // once the box is ticked (122.4). Until then the summary works the total
-  // out the same way: the great price for each person and the add-ons chosen,
-  // so two people never read as the price of one.
+  // out the same way: the great price (pay what you want: the amount given)
+  // for each person and the add-ons chosen, so two people never read as the
+  // price of one.
   const slotEstimate = (() => {
-    if (paymentInfo || !slotTerms || slotTerms.pricingMode !== "fixed") return null;
+    if (paymentInfo || !slotTerms) return null;
+    const perPerson = slotTerms.pricingMode === "fixed" ? slotTerms.price : pwywSubmitted ? pwywPrice : null;
+    if (perPerson === null) return null;
     const sku = ((experience.ticketSkus as any[]) || []).find((entry: any) => entry?.id === (ticketSkuId || "slot")) ?? null;
     let addonItems: BookingAddonItem[] = [];
     try {
@@ -1150,7 +1167,7 @@ export default function Checkout() {
     return {
       ticketName: (sku?.ticketName as string | undefined) ?? null,
       addonItems,
-      fullPrice: Math.round((slotTerms.price * summaryQuantity + addons) * 100) / 100,
+      fullPrice: Math.round((perPerson * summaryQuantity + addons) * 100) / 100,
     };
   })();
   const summaryInfo = paymentInfo ?? slotEstimate;
@@ -1417,10 +1434,11 @@ export default function Checkout() {
                     paymentInfo={paymentInfo}
                     paymentMode={paymentMode}
                     payBlocked={!!slotTerms && !slotAccepted}
+                    slotHouseRules={!!slotTerms?.houseRules}
                   />
                 </Elements>
               ) : (
-                <SlotPayLocked loading={paymentIntentLoading} />
+                <SlotPayLocked loading={paymentIntentLoading} houseRules={!!slotTerms?.houseRules} />
               )}
             </CardContent>
           </Card>

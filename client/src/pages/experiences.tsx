@@ -10,7 +10,8 @@ import { useCity } from "@/hooks/useCity";
 import { useMyBookings } from "@/hooks/useMyBookings";
 import { ideaWhenText, useIdeaJoin, type IdeaForCard } from "@/components/events/IdeaCard";
 import { EventRow, SlotRow, dayOf, eventHref, eventTicketLabel, eventTicketType, placeOf, priceOf, spotsLeft, toneOf } from "@/components/events/eventBits";
-import { liveSlotOccurrences, localClock, localToday, type ListedOpenSlot, type SlotOccurrence } from "@shared/venueOpenSlots";
+import { localClock, localToday, type ListedOpenSlot } from "@shared/venueOpenSlots";
+import { slotSeries, type SlotExtras, type SlotSeries } from "@shared/slotCards";
 import { ALL_CITIES, LIVE_CITIES, cityOfEvent, inCity, liveCityByName } from "@shared/cities";
 import { searchEvents } from "@shared/eventSearch";
 import { eventStartsAt } from "@shared/eventTime";
@@ -34,13 +35,15 @@ import {
  * - Typing a search turns the page into search results (board U2f, search):
  *   All | Events | Ideas | Communities, with the quick filters.
  *
- * Venues' open slots that are Live show here too (Tim, 7 Dec), each coming day
- * among the events of that day, with Book. A slot says what the
- * venue opens ("Day pass"), not an activity, so it shows under All only.
- * Events you booked say Going.
+ * Venues' open slots that are Live show here too (Tim, 7 Dec), among the
+ * events of their next day, with Book: one row per slot series with its
+ * coming dates (point 121), as on Swipe. A slot says what the venue opens
+ * ("Day pass"), not an activity, so it shows under All only. Events you booked
+ * say Going.
  *
- * Rows say Free, Paid or Pay what you want, as the Swipe cards do (Tim,
- * 14 Dec); the amount is on the event's page.
+ * Event rows say Free, Paid or Pay what you want, as the Swipe cards do (Tim,
+ * 14 Dec); the amount is on the event's page. A venue slot shows its amount,
+ * with the walk-in price crossed out (point 122).
  */
 
 type ResultTab = "all" | "events" | "ideas" | "communities";
@@ -107,17 +110,19 @@ function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: numb
 
 const NEAR_KM = 5;
 
-/** How many coming days of each open slot Events shows. */
+/** How many coming dates of each open slot Events names on its row. */
 const SLOT_DAYS_SHOWN = 4;
 
+type ListedSlot = ListedOpenSlot & SlotExtras;
+
 /** A slot's day as an event's time fields, so it sorts, groups and filters like one. */
-function slotWhen(entry: SlotOccurrence<ListedOpenSlot>) {
-  return { startDate: entry.day, startTime: entry.slot.startTime, city: entry.slot.venueCity };
+function slotWhen(slot: ListedSlot, day: string) {
+  return { startDate: day, startTime: slot.startTime, city: slot.venueCity };
 }
 
 type ListEntry =
   | { kind: "event"; key: string; at: number; day: string; event: any }
-  | { kind: "slot"; key: string; at: number; day: string; entry: SlotOccurrence<ListedOpenSlot> };
+  | { kind: "slot"; key: string; at: number; day: string; entry: SlotSeries<ListedSlot> };
 
 function ideaWhen(idea: PublicIdea): string {
   if (idea.dateOptions?.length) return ideaWhenText(idea);
@@ -180,7 +185,7 @@ export default function Experiences() {
     retry: false,
   });
   // Live venue slots (Tim, 7 Dec): the same list and cache as Venues.
-  const { data: openSlots = [] } = useQuery<ListedOpenSlot[]>({
+  const { data: openSlots = [] } = useQuery<ListedSlot[]>({
     queryKey: ["/api/venue-open-slots"],
     retry: false,
     // Read again when Events opens after a minute: a slot that went live (its
@@ -266,18 +271,22 @@ export default function Experiences() {
     ? ideasInGroup.filter((idea) => `${idea.title} ${idea.description ?? ""} ${eventCategoryLabel({ activity: idea.activity, category: idea.category })}`.toLowerCase().includes(words))
     : ideasInGroup;
   // Open slots: under All only (no activity to match), in the city, through
-  // the same quick filters and search words as an event.
+  // the same quick filters and search words as an event. One row per series,
+  // with the dates that pass the filters.
   const shownSlots = group !== "all" || activity
     ? []
-    : liveSlotOccurrences(Array.isArray(openSlots) ? openSlots : [], localToday(), { perSlot: SLOT_DAYS_SHOWN, nowTime: localClock() })
+    : slotSeries(Array.isArray(openSlots) ? openSlots : [], localToday(), {
+      days: SLOT_DAYS_SHOWN,
+      nowTime: localClock(),
+      keep: (slot, day) => passesFilters({
+        ...slotWhen(slot, day),
+        pricePerPerson: slot.pricePerPerson,
+        latitude: slot.venueLatitude,
+        longitude: slot.venueLongitude,
+      }),
+    })
       .filter((entry) => inCity(cityOfEvent({ city: entry.slot.venueCity }), siteCity))
-      .filter((entry) => !searching || `${entry.slot.title} ${entry.slot.venueName ?? ""}`.toLowerCase().includes(words))
-      .filter((entry) => passesFilters({
-        ...slotWhen(entry),
-        pricePerPerson: entry.slot.pricePerPerson,
-        latitude: entry.slot.venueLatitude,
-        longitude: entry.slot.venueLongitude,
-      }));
+      .filter((entry) => !searching || `${entry.slot.title} ${entry.slot.venueName ?? ""}`.toLowerCase().includes(words));
   const shownCommunities = searching
     ? (Array.isArray(communities) ? communities : [])
       .filter((community) => !community.isPrivate)
@@ -297,8 +306,8 @@ export default function Experiences() {
       ...shownSlots.map((entry) => ({
         kind: "slot" as const,
         key: `slot:${entry.key}`,
-        at: eventStartsAt(slotWhen(entry))?.getTime() ?? Number.MAX_SAFE_INTEGER,
-        day: dayOf(slotWhen(entry)),
+        at: eventStartsAt(slotWhen(entry.slot, entry.day))?.getTime() ?? Number.MAX_SAFE_INTEGER,
+        day: dayOf(slotWhen(entry.slot, entry.day)),
         entry,
       })),
     ].sort((a, b) => a.at - b.at);
@@ -632,7 +641,7 @@ export default function Experiences() {
                   <ul className="space-y-3">
                     {items.map((item) => item.kind === "event"
                       ? <EventRow key={item.key} event={item.event} going={isGoing(item.event.id)} ticket />
-                      : <SlotRow key={item.key} slot={item.entry.slot} day={item.entry.day} />)}
+                      : <SlotRow key={item.key} slot={item.entry.slot} day={item.entry.day} days={item.entry.days} />)}
                   </ul>
                 </div>
               ))}

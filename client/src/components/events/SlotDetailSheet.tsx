@@ -1,58 +1,86 @@
+import { useEffect, useState } from "react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import {
   formatSlotDay,
   formatSlotPrice,
-  formatSlotPriceWithUnit,
   formatSlotTime,
   slotMinimumProgress,
+  slotPaysOnline,
   slotTicketType,
   slotTimesWithSpots,
   type ListedOpenSlot,
 } from "@shared/venueOpenSlots";
+import {
+  SOLD_OUT,
+  slotCutoffLine,
+  slotHouseRules,
+  slotPriceView,
+  slotRefundLine,
+  slotTimeStartsAt,
+  type SlotExtras,
+} from "@shared/slotCards";
 import { slotBookLine, slotCover } from "./eventBits";
+import { SlotPrice } from "./SlotPrice";
 
 /**
  * The detail of an open slot (Tim, 11 Dec; board SW3b), opened by tapping its
- * card on Swipe: the day and the opening hours, the hours with their spots
- * left, the price, the minimum group, the venue's optional add-ons and how it
- * works. Book opens the venue's Book a spot sheet on this day.
- *
- * The amount shows here, never on the card.
+ * card on Swipe: the coming dates of the series to pick from (point 121), the
+ * opening hours with their spots left, the price with the walk-in price
+ * crossed out, the refund policy, the booking cut-off and the house rules
+ * (point 122), the minimum group and the venue's optional add-ons. Book opens
+ * the venue's Book a spot sheet on the picked day, where the time is picked.
  */
 export function SlotDetailSheet({
   slot,
   day,
+  days,
   open,
   onOpenChange,
   onBook,
   onSkip,
   bookPending = false,
 }: {
-  slot: ListedOpenSlot | null;
+  slot: (ListedOpenSlot & SlotExtras) | null;
+  /** The date the sheet opens on. */
   day: string | null;
+  /** The series' coming dates to pick from. Without: `day` only. */
+  days?: string[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onBook: () => void;
+  /** Book on the picked day. */
+  onBook: (day: string) => void;
   /** Not this time: close and skip the card. */
   onSkip: () => void;
   bookPending?: boolean;
 }) {
+  const [picked, setPicked] = useState<string | null>(day);
+  const choices = days && days.length ? days : day ? [day] : [];
+  // A new card, or the sheet opened again: start on its first date.
+  useEffect(() => {
+    if (open) setPicked(day);
+  }, [open, day, slot?.id]);
+
   if (!slot || !day) return null;
+  const current = picked && choices.includes(picked) ? picked : day;
   const venue = slot.venueName || "The venue";
   const cover = slotCover(slot);
-  const times = slotTimesWithSpots(slot, day, slot.booked || {});
-  const progress = slotMinimumProgress(slot, slot.booked, day);
+  const booked = slot.booked || {};
+  const timesOf = (date: string) => slotTimesWithSpots(slot, date, booked);
+  const times = timesOf(current);
+  const progress = slotMinimumProgress(slot, slot.booked, current);
   const minimum = Math.floor(Number(slot.minPeople) || 0);
   const type = slotTicketType(slot);
   const addons = Array.isArray(slot.addons) ? slot.addons : [];
-  const allFull = times.length > 0 && times.every((time) => time.full);
-
-  const priceLine = (() => {
-    const price = formatSlotPriceWithUnit(slot);
-    if (type === "free") return "Free";
-    if (progress) return `${price} · pay when the slot goes ahead`;
-    return price;
-  })();
+  const soldOut = (date: string) => {
+    const list = timesOf(date);
+    return list.length > 0 && list.every((time) => time.full);
+  };
+  const allFull = soldOut(current);
+  const price = slotPriceView(slot);
+  const rules = slotHouseRules(slot);
+  const cutoff = slotCutoffLine(slot);
+  // One time on the day: the free cancellation runs until a moment. Several: per time.
+  const refund = slotRefundLine(slot, times.length === 1 ? slotTimeStartsAt(slot, current, times[0].start) : null);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -71,11 +99,39 @@ export function SlotDetailSheet({
             </SheetDescription>
           </SheetHeader>
 
+          {choices.length > 1 && (
+            <div>
+              <p className="text-sm font-semibold text-gray-950 dark:text-white" id="slot-detail-days-label">Pick a day</p>
+              <div className="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-labelledby="slot-detail-days-label" data-testid="slot-detail-days">
+                {choices.map((date) => {
+                  const active = date === current;
+                  const full = soldOut(date);
+                  return (
+                    <button
+                      key={date}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setPicked(date)}
+                      className={`rounded-xl border px-3 py-1.5 text-left text-sm ${
+                        active ? "border-primary bg-primary/10 font-bold text-gray-950 dark:text-white" : "bg-white text-gray-800 dark:bg-gray-900 dark:text-gray-200"
+                      }`}
+                      data-testid={`slot-detail-day-${date}`}
+                    >
+                      {formatSlotDay(date)}
+                      {full && <span className="ml-1.5 text-xs font-normal text-gray-500">{SOLD_OUT}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <dl className="divide-y rounded-2xl border bg-white text-sm dark:bg-gray-900">
             <div className="flex items-baseline justify-between gap-3 px-4 py-3">
               <dt className="text-gray-500">Day</dt>
               <dd className="text-right font-semibold text-gray-950 dark:text-white" data-testid="slot-detail-day">
-                {formatSlotDay(day)} · open {formatSlotTime(slot)}
+                {formatSlotDay(current)} · open {formatSlotTime(slot)}
               </dd>
             </div>
 
@@ -86,11 +142,11 @@ export function SlotDetailSheet({
                   {times.map((time) => (
                     <span
                       key={time.start}
-                      className={`rounded-xl border px-3 py-1.5 text-sm ${time.full ? "border-gray-200 text-gray-400 line-through" : "border-primary/30 bg-primary/5 text-gray-950 dark:text-white"}`}
+                      className={`rounded-xl border px-3 py-1.5 text-sm ${time.full ? "border-gray-200 text-gray-400" : "border-primary/30 bg-primary/5 text-gray-950 dark:text-white"}`}
                       data-testid={`slot-detail-hour-${time.start}`}
                     >
-                      <span className="font-bold">{times.length > 1 ? time.start : `${time.start} to ${time.end}`}</span>
-                      <span className="ml-1.5 text-xs text-gray-500">{time.full ? "Full" : `${time.left} ${time.left === 1 ? "spot" : "spots"} left`}</span>
+                      <span className={`font-bold ${time.full ? "line-through" : ""}`}>{times.length > 1 ? time.start : `${time.start} to ${time.end}`}</span>
+                      <span className="ml-1.5 text-xs text-gray-500">{time.full ? SOLD_OUT : `${time.left} ${time.left === 1 ? "spot" : "spots"} left`}</span>
                     </span>
                   ))}
                 </dd>
@@ -99,8 +155,25 @@ export function SlotDetailSheet({
 
             <div className="flex items-baseline justify-between gap-3 px-4 py-3">
               <dt className="text-gray-500">Price</dt>
-              <dd className="text-right font-semibold text-gray-950 dark:text-white" data-testid="slot-detail-price">{priceLine}</dd>
+              <dd className="text-right font-semibold text-gray-950 dark:text-white" data-testid="slot-detail-price">
+                {type === "free" ? "Free" : <SlotPrice price={price} className="justify-end" testId="slot-detail-price-tag" />}
+                {type !== "free" && progress ? " · pay when the slot goes ahead" : ""}
+              </dd>
             </div>
+
+            {slotPaysOnline(slot) && (
+              <div className="flex items-baseline justify-between gap-3 px-4 py-3">
+                <dt className="shrink-0 text-gray-500">Cancelling</dt>
+                <dd className="text-right font-semibold text-gray-950 dark:text-white" data-testid="slot-detail-policy">{refund}</dd>
+              </div>
+            )}
+
+            {cutoff && (
+              <div className="flex items-baseline justify-between gap-3 px-4 py-3">
+                <dt className="shrink-0 text-gray-500">Booking</dt>
+                <dd className="text-right font-semibold text-gray-950 dark:text-white" data-testid="slot-detail-cutoff">{cutoff}</dd>
+              </div>
+            )}
 
             {progress && (
               <div className="flex items-baseline justify-between gap-3 px-4 py-3">
@@ -127,6 +200,13 @@ export function SlotDetailSheet({
             )}
           </dl>
 
+          {rules && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-gray-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-gray-200" data-testid="slot-detail-rules">
+              <p className="font-bold text-gray-950 dark:text-white">House rules of {venue}</p>
+              <p className="mt-1 whitespace-pre-wrap">{rules}</p>
+            </div>
+          )}
+
           <div className="rounded-2xl bg-primary/5 p-4 text-sm text-gray-800 dark:text-gray-200" data-testid="slot-detail-how">
             <p className="font-bold text-gray-950 dark:text-white">How it works</p>
             <p className="mt-1">
@@ -147,12 +227,12 @@ export function SlotDetailSheet({
             </button>
             <button
               type="button"
-              onClick={onBook}
+              onClick={() => onBook(current)}
               disabled={allFull || bookPending}
               className="h-[54px] flex-[2] rounded-2xl bg-primary text-[17px] font-extrabold text-white disabled:opacity-50"
               data-testid="slot-detail-book"
             >
-              {allFull ? "Full" : bookPending ? "Opening…" : "Book"}
+              {allFull ? SOLD_OUT : bookPending ? "Opening…" : choices.length > 1 ? `Book ${formatSlotDay(current)}` : "Book"}
             </button>
           </div>
         </div>

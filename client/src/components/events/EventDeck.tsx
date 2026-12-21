@@ -7,10 +7,19 @@ import {
   formatSlotDay,
   formatSlotTime,
   slotMinimumProgress,
-  slotTicketType,
   slotTimesWithSpots,
   type ListedOpenSlot,
 } from "@shared/venueOpenSlots";
+import {
+  SERIES_DAYS_ON_CARD,
+  SOLD_OUT,
+  formatSeriesDays,
+  houseRulesTeaser,
+  slotHouseRules,
+  slotPriceView,
+  type SlotExtras,
+  type SlotPriceView,
+} from "@shared/slotCards";
 import {
   TICKET_TYPE_LABEL,
   coverOf,
@@ -24,6 +33,7 @@ import {
   spotsLeft,
   timeOf,
 } from "./eventBits";
+import { SlotPrice } from "./SlotPrice";
 import { ideaWhenText, type IdeaForCard } from "./IdeaCard";
 import { useSwipeCard } from "@/components/swipe/useSwipeCard";
 import { CoverImage } from "@/components/CoverImage";
@@ -35,11 +45,14 @@ import { CoverImage } from "@/components/CoverImage";
  *
  * Three kinds of card share one face:
  * - an event: its date and time, the place, "Event · On Great" and the ticket type;
- * - an open slot from a venue: the day and opening hours, "2 of 4 needed";
+ * - an open slot from a venue: one card per slot series (Tim, point 121) with
+ *   its next dates and hours, the great price with the walk-in price crossed
+ *   out, a line on the house rules (point 122) and "2 of 4 needed";
  * - an idea: no price at all.
  *
- * A card says Free, Paid or Pay what you want, never the amount. The amount,
- * the hours and the add-ons are on the detail.
+ * An event card says Free, Paid or Pay what you want, never the amount
+ * (point 88). A venue slot shows its amount (point 122). The hours, the add-ons
+ * and the refund policy are on the detail.
  *
  * What yes does is up to the page (onSave): the Swipe tab saves an event,
  * says I'm in to an idea and saves a slot.
@@ -50,8 +63,9 @@ export type DeckItem =
   | { kind: "event"; id: string; event: any; going?: boolean; testBooking?: boolean }
   // Ideas are cards too (Tim, 30 Nov; board SW2): I'm in, no price.
   | { kind: "idea"; id: string; idea: IdeaForCard & { id: string; joinedByMe?: boolean; mine?: boolean } }
-  // A venue's open slot on one day (Tim, 7 Dec; board SW1b).
-  | { kind: "slot"; id: string; slot: ListedOpenSlot; day: string };
+  // A venue's open slot (Tim, 7 Dec; board SW1b): one card per series (point
+  // 121), `day` its next date and `days` the coming dates the detail offers.
+  | { kind: "slot"; id: string; slot: ListedOpenSlot & SlotExtras; day: string; days?: string[] };
 
 /** Where a card's detail is: the event page, the idea page, or the venue page with the slot. */
 export function deckItemHref(item: DeckItem): string {
@@ -86,6 +100,10 @@ type Face = {
   origin: string;
   originTone: string;
   ticket: string | null;
+  /** A venue slot's amount, with the walk-in price crossed out (point 122). */
+  price?: SlotPriceView | null;
+  /** A venue slot's house rules in one line. */
+  rules?: string | null;
   going?: boolean;
   count: string;
   aside: string | null;
@@ -112,25 +130,35 @@ function eventFace(event: any, going = false, testBooking = false): Face {
   };
 }
 
-function slotFace(slot: ListedOpenSlot, day: string): Face {
+function slotFace(slot: ListedOpenSlot & SlotExtras, day: string, days: string[] = [day]): Face {
+  const dates = days.length ? days : [day];
   const times = slotTimesWithSpots(slot, day, slot.booked || {});
   // "2 of 4 needed" (Tim, 11 Dec). Slots without a minimum, or a list that
   // does not send one yet, say the spots as before.
   const progress = slotMinimumProgress(slot, slot.booked, day);
   const spots = Number(slot.spots) || 0;
+  const firstSoldOut = times.length > 0 && times.every((time) => time.full);
+  const count = firstSoldOut && dates.length > 1
+    ? `${SOLD_OUT} on ${formatSlotDay(day)} · other dates open`
+    : progress ? `${progress.label} · ${spots} ${spots === 1 ? "spot" : "spots"}` : slotSpotsText(slot, day);
   return {
     testId: "slot-card",
     cover: slotCover(slot),
     backdrop: "bg-gradient-to-b from-amber-600 to-amber-950",
-    when: [formatSlotDay(day), formatSlotTime(slot)].filter(Boolean).join(" · "),
+    // The series' next dates on one card (point 121): "Thu 8, Thu 15, Thu 22 Jan · 18:00 to 19:00".
+    when: [dates.length > 1 ? formatSeriesDays(dates.slice(0, SERIES_DAYS_ON_CARD)) : formatSlotDay(day), formatSlotTime(slot)]
+      .filter(Boolean)
+      .join(" · "),
     label: "Open slot",
     title: slot.title,
     where: [slot.venueName, slot.venueCity].filter(Boolean).join(" · "),
     origin: "Slot · On Great",
     originTone: "bg-emerald-700",
-    ticket: TICKET_TYPE_LABEL[slotTicketType(slot)],
-    count: progress ? `${progress.label} · ${spots} ${spots === 1 ? "spot" : "spots"}` : slotSpotsText(slot, day),
-    aside: times.length > 1 ? "Pick your hour next" : null,
+    ticket: null,
+    price: slotPriceView(slot),
+    rules: houseRulesTeaser(slotHouseRules(slot)),
+    count,
+    aside: dates.length > 1 ? "Pick your day next" : times.length > 1 ? "Pick your hour next" : null,
   };
 }
 
@@ -156,7 +184,7 @@ function ideaFace(idea: IdeaForCard & { id: string }): Face {
 
 function faceOf(item: DeckItem): Face {
   if (item.kind === "event") return eventFace(item.event, item.going, item.testBooking);
-  if (item.kind === "slot") return slotFace(item.slot, item.day);
+  if (item.kind === "slot") return slotFace(item.slot, item.day, item.days);
   return ideaFace(item.idea);
 }
 
@@ -181,8 +209,20 @@ export function SwipeCardFace({ item, children }: { item: DeckItem; children?: R
         <div className="flex flex-wrap gap-1.5">
           <Pill className={face.originTone}>{face.origin}</Pill>
           {face.ticket && <Pill className="bg-black/30" testId="card-ticket-type">{face.ticket}</Pill>}
+          {face.price && (
+            <SlotPrice
+              price={face.price}
+              className="rounded-xl bg-white px-2.5 py-1 text-xs font-extrabold text-gray-950"
+              testId="card-price"
+            />
+          )}
           {face.going && <Pill className="bg-emerald-500" testId="card-going">Going ✓</Pill>}
         </div>
+        {face.rules && (
+          <p className="truncate text-sm text-white/90" data-testid="card-rules">
+            <span className="font-bold">House rules:</span> {face.rules}
+          </p>
+        )}
         <div className="flex items-baseline justify-between gap-3">
           <p className="text-[15px] font-extrabold" data-testid="card-count">{face.count}</p>
           {face.aside && <p className="shrink-0 text-xs text-white/85">{face.aside}</p>}

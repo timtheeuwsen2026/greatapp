@@ -214,6 +214,8 @@ import { autoApprovedVenueUpdate, venueSubmitOutcome } from "@shared/venueAutoAp
 import { venueDraftUpdate } from "./venueDraftSave";
 import { adminDraftItems } from "./adminDrafts";
 import { summariseVenueSales } from "@shared/venueSales";
+import { slotBookingMoney, slotMoneyTotals, slotOrdersWithMoney } from "@shared/slotPayout";
+import { isSlotEventSlug } from "@shared/venueOpenSlots";
 import { listPaymentDifferences, runPaymentCheck } from "./paymentCheck";
 import { countsTowardsGroup, countsTowardsMinimum, groupPaymentPromise } from "@shared/groupCount";
 import { describeInviteHold, invitedSlotHold, invitesSomeoneSpecific, openPartnerTypes } from "@shared/invitedSlotHold";
@@ -19812,11 +19814,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ? (await storage.getAllScheduledPayouts()).filter((row: any) => eventsById.has(row.experienceId))
         : [];
       res.json(sales.map((row: any) => {
-        if (row.timing === "cancelled") return { ...row, payout: null };
         const event: any = eventsById.get(row.experienceId);
+        // A time of the venue's own slot (point 122.8): the great price, Great's
+        // fee and what the venue receives. Events keep hiding the fee.
+        const slotMoney = isSlotEventSlug(event?.slug)
+          ? slotMoneyTotals(bookings.filter((booking: any) => booking.experienceId === row.experienceId).map(slotBookingMoney))
+          : null;
+        if (row.timing === "cancelled") return { ...row, payout: null, slotMoney };
         const payout: any = payouts.find((item: any) => item.experienceId === row.experienceId && item.status !== "cancelled");
         return {
           ...row,
+          slotMoney,
           payout: eventPayoutStage({
             eventEnd: event?.endDate ?? event?.startDate,
             requireMinimumParticipants: event?.requireMinimumParticipants,
@@ -19843,6 +19851,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const users = await Promise.all(userIds.map((id: any) => storage.getUser(id)));
     const people = new Map(users.filter(Boolean).map((user: any) => [user.id, user]));
     const orders = buildEventOrders(rows as any, people as any, viewer);
+    // The venue's own slot time (point 122.8): per booking the great price,
+    // Great's fee and what the venue receives. Events keep hiding the fee.
+    const slotMoney = viewer === 'venue' && isSlotEventSlug(event.slug) ? slotOrdersWithMoney(orders, rows as any) : null;
     return {
       event: {
         id: event.id,
@@ -19854,8 +19865,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         capacity: Number(event.maxParticipants) || null,
         status: event.status,
       },
-      orders,
+      orders: slotMoney ? slotMoney.orders : orders,
       totals: eventOrderTotals(orders, { organiser: viewer === 'organiser' }),
+      ...(slotMoney ? { slotMoney: slotMoney.totals } : {}),
     };
   }
 

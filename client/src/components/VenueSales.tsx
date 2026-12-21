@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Calendar, CheckCircle2, ShoppingBag, Users } from "lucide-react";
 import type { VenueEventSales } from "@shared/venueSales";
+import { slotMoneyLine } from "@shared/slotPayout";
 
 // Always "€2.00", sign in front, whatever the browser language (Tim: everything in euro).
 function money(amount: number, _currency?: string): string {
@@ -114,6 +115,16 @@ export default function VenueSales() {
                   <p className="text-2xl font-bold text-gray-900 dark:text-white">{event.checkedIn}</p>
                 </div>
               </div>
+
+              {event.slotMoney && (
+                <div className="rounded-lg border bg-emerald-50/60 p-3 text-sm dark:bg-emerald-950/30" data-testid={`venue-sales-slot-money-${event.experienceId}`}>
+                  <p className="font-semibold text-gray-900 dark:text-white">
+                    You receive {money(event.slotMoney.venueAmount)}
+                    <span className="font-normal text-gray-500"> · {event.slotMoney.spots} {event.slotMoney.spots === 1 ? "spot" : "spots"} paid</span>
+                  </p>
+                  <p className="text-gray-600 dark:text-gray-400">{slotMoneyLine(event.slotMoney)}</p>
+                </div>
+              )}
 
               {event.payout && (
                 <p

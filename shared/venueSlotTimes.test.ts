@@ -170,24 +170,27 @@ describe("overlapping slots", () => {
   });
 });
 
-describe("payout per booking (La Huella, 10 Dec)", () => {
-  it("takes the 15% ticket fee and pays out a day after the session", () => {
+describe("payout per booking (La Huella, 10 Dec; Great's slot fee since point 122)", () => {
+  it("takes Great's slot fee from the great price and pays out a day after the session", () => {
     expect(payoutDelayWords()).toBe("1 day");
+    // Platform default bands: up to €14.99 pays €2.
     const per = slotPayout(slot({ pricePerPerson: 10, ticketType: "paid", priceUnit: "person" }), { onlinePayment: true });
-    expect(per.perBooking).toBe(8.5);
-    expect(per.line).toBe("You get €8.50 per person · paid out 1 day after the session");
+    expect(per).toMatchObject({ price: 10, fee: 2, perBooking: 8 });
+    expect(per.line).toBe("Great price €10 · Great's fee €2 · You receive €8 per person · paid out 1 day after the session");
   });
 
   it("counts an hourly price over the length of a time", () => {
     const hourly = slotPayout(slot({ pricePerPerson: 20, ticketType: "paid", priceUnit: "hour", slotMinutes: 30 }));
-    expect(hourly.perBooking).toBe(8.5);
+    expect(hourly.perBooking).toBe(8);
     // Paid online per person: each person books a time of that length.
-    expect(hourly.line).toBe("You get €8.50 per person · paid out 1 day after the session");
+    expect(hourly.line).toBe("Great price €10 · Great's fee €2 · You receive €8 per person · paid out 1 day after the session");
   });
 
   it("says free, pay what you want and words plainly", () => {
     expect(slotPayout(slot({ ticketType: "free" })).line).toBe("Free: nothing to pay out");
-    expect(slotPayout(slot({ ticketType: "pwyw" }), { onlinePayment: true }).line).toBe("You get 85% of what each person pays · paid out 1 day after the session");
+    expect(slotPayout(slot({ ticketType: "pwyw" }), { onlinePayment: true }).line).toBe(
+      "You receive what each person pays, minus Great's fee per person by amount: €2 up to €14.99, €4 up to €30, €6 above €30 · paid out 1 day after the session",
+    );
     expect(slotPayout(slot({ ticketType: "paid", priceUnit: "different", priceNote: "A share" })).perBooking).toBeNull();
     expect(slotPayout(slot({ ticketType: "paid", pricePerPerson: 10, addons: [{ id: "c", name: "Coffee", price: 2.5 }] })).line)
       .toContain("add-ons: you get the full price");
@@ -195,10 +198,10 @@ describe("payout per booking (La Huella, 10 Dec)", () => {
 
   it("says paid times are paid online now, and what still goes through the chat", () => {
     expect(slotPayout(slot({ pricePerPerson: 10, ticketType: "paid", priceUnit: "person" })).line).toBe(
-      "You get €8.50 per person · paid out 1 day after the session",
+      "Great price €10 · Great's fee €2 · You receive €8 per person · paid out 1 day after the session",
     );
     expect(slotPayout(slot({ pricePerPerson: 10, ticketType: "paid", priceUnit: "person" }), { onlinePayment: false }).line).toBe(
-      "For now people pay you as agreed in the chat. Once online payment is on: you get €8.50 per person · paid out 1 day after the session",
+      "For now people pay you as agreed in the chat. Once online payment is on: Great price €10 · Great's fee €2 · You receive €8 per person · paid out 1 day after the session",
     );
     // One price for the whole time is agreed in the chat.
     expect(slotPayout(slot({ pricePerPerson: 80, ticketType: "paid", priceUnit: "slot" })).line).toBe("Paid as you agree in the chat");
@@ -207,7 +210,7 @@ describe("payout per booking (La Huella, 10 Dec)", () => {
 
   it("says a minimum group is charged only once it is reached", () => {
     expect(slotPayout(slot({ pricePerPerson: 10, ticketType: "paid", priceUnit: "person", minPeople: 4 })).line).toBe(
-      "You get €8.50 per person · paid out 1 day after the session · charged only once the minimum is reached",
+      "Great price €10 · Great's fee €2 · You receive €8 per person · paid out 1 day after the session · charged only once the minimum is reached",
     );
   });
 });

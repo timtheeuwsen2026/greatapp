@@ -66,6 +66,11 @@ export type VenueEventSales = {
   addonEarned: number;
   /** Coming, secured or paid, with a date (added by the route from the payout). */
   payout?: { stage: "coming" | "secured" | "paid"; date: string | null; label: string } | null;
+  /**
+   * A time of the venue's own slot (point 122.8, added by the route): the great
+   * price paid, Great's fee and what the venue receives (@shared/slotPayout).
+   */
+  slotMoney?: { paid: number; fee: number; venueAmount: number; addons: number; spots: number; bookings: number } | null;
 };
 
 const PAID = new Set(["confirmed", "fully_paid", "deposit_paid"]);

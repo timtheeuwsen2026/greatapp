@@ -3,14 +3,17 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import fs from 'fs';
 import path from 'path';
-import { weekdayOf } from '@shared/venueOpenSlots';
+import { formatSlotDay, weekdayOf } from '@shared/venueOpenSlots';
 
 // Tim, 11 Dec (boards T1, T2, SW1, SW1b, SW3b): Swipe is the first tab, a full
 // screen of cards with the ask bar and a microphone. Since 14 Dec it lives at
-// /swipe; the homepage at "/" sends its asks here as /swipe?q=... Cards say Free, Paid or
-// Pay what you want, never the amount; ideas show no price. Swipe right saves
-// an event or a slot and says I'm in to an idea. Tap a slot for its detail,
-// where Book opens the venue's Book a spot sheet.
+// /swipe; the homepage at "/" sends its asks here as /swipe?q=... Event cards say Free,
+// Paid or Pay what you want, never the amount; ideas show no price. A venue
+// slot is one card per series with its dates and its amount, the walk-in price
+// crossed out and a line on the house rules (points 121, 122); card types are
+// mixed. Swipe right saves an event or a slot and says I'm in to an idea. Tap
+// a slot for its detail, where the day is picked and Book opens the venue's
+// Book a spot sheet on it.
 
 const navigate = vi.fn();
 const toast = vi.fn();
@@ -47,6 +50,7 @@ function localDay(offset: number): string {
 }
 
 const tomorrow = localDay(1);
+const nextWeek = localDay(8);
 
 const event = (id: string, title: string, offset: number, extra: Record<string, unknown> = {}) => ({
   id,
@@ -165,40 +169,100 @@ describe('Swipe tab', () => {
     delete (window as any).webkitSpeechRecognition;
   });
 
-  it('stacks the city\'s events, ideas and open slots, soonest first, with the ask bar on top', async () => {
+  it('stacks the city\'s events, ideas and open slots, soonest first and mixed, with the ask bar on top', async () => {
     renderSwipe();
     const top = await screen.findByTestId(/^deck-card-slot:gym\|/);
     // The slot is tomorrow, the events later; Amsterdam is not in Barcelona.
     expect(within(top).getByTestId('slot-card')).toBeTruthy();
     expect(screen.getByTestId('swipe-ask-input').getAttribute('placeholder')).toBe('What do you feel like doing?');
-    expect(screen.getByTestId('event-deck').textContent).toMatch(/1 of 5/);
+    // One card for the weekly slot (point 121), two events and the idea.
+    expect(screen.getByTestId('event-deck').textContent).toMatch(/1 of 4/);
+    // Mixed (point 121): the idea comes between the two events.
+    expect(within(await skipTo('event-card')).getByText('Sauna at Yskamer')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('deck-skip'));
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    expect(within(screen.getAllByTestId(/^deck-card-/)[0]).getByTestId('idea-card')).toBeTruthy();
   });
 
-  it('shows the ticket type and never the amount; an idea shows no price', async () => {
+  it('shows the ticket type on events and the amount on a venue slot; an idea shows no price', async () => {
     renderSwipe();
     const slotCard = within(await screen.findByTestId(/^deck-card-slot:gym\|/));
-    expect(slotCard.getByTestId('card-ticket-type').textContent).toBe('Paid');
+    // Point 122: a venue slot shows its amount, not the word Paid.
+    expect(slotCard.queryByTestId('card-ticket-type')).toBeNull();
+    expect(slotCard.getByTestId('card-price').textContent).toBe('€10 per hour');
     expect(slotCard.getByTestId('card-count').textContent).toBe('2 of 4 needed · 10 spots');
     expect(slotCard.getByTestId('card-when').textContent).toContain('10:00 to 13:00');
-    expect(slotCard.getByText('Pick your hour next')).toBeTruthy();
-    expect(screen.getByTestId('event-deck').textContent).not.toContain('€');
+    expect(slotCard.getByText('Pick your day next')).toBeTruthy();
 
     const sauna = within(await skipTo('event-card'));
     expect(sauna.getByTestId('card-ticket-type').textContent).toBe('Paid');
     expect(sauna.getByText('Event · On Great')).toBeTruthy();
-    expect(screen.getByTestId('event-deck').textContent).not.toContain('€');
-
-    const free = within(await skipTo('event-card').then(async (card) => {
-      fireEvent.click(screen.getByTestId('deck-skip'));
-      await new Promise((resolve) => setTimeout(resolve, 220));
-      return screen.getAllByTestId(/^deck-card-/)[0];
-    }));
-    expect(free.getByTestId('card-ticket-type').textContent).toBe('Free');
+    expect(sauna.getByTestId('event-card').textContent).not.toContain('€');
 
     const ideaCard = within(await skipTo('idea-card'));
     expect(ideaCard.queryByTestId('card-ticket-type')).toBeNull();
     expect(ideaCard.getByTestId('idea-card').textContent).not.toMatch(/Free|€/);
     expect(ideaCard.getByText('Idea · From Anna')).toBeTruthy();
+
+    const free = within(await skipTo('event-card'));
+    expect(free.getByTestId('card-ticket-type').textContent).toBe('Free');
+  });
+
+  it('shows one card per slot series: its dates, the great price with the walk-in price crossed out, and the house rules', async () => {
+    data['/api/venue-open-slots'] = [{
+      ...gym,
+      id: 'hiit',
+      venueId: 'reboot',
+      title: 'Morning HIIT',
+      venueName: 'Reboot Bruc',
+      venueSlug: 'reboot-bruc',
+      startTime: '18:00',
+      endTime: '19:00',
+      slotMinutes: null,
+      spots: 9,
+      pricePerPerson: '20.00',
+      priceUnit: 'person',
+      minPeople: null,
+      booked: {},
+      walkInPrice: '25.00',
+      houseRules: null,
+      venueHouseRules: 'Arrive 10 minutes early. Late arrivals cannot join the class.',
+    }];
+    renderSwipe();
+    const card = within(await screen.findByTestId(`deck-card-slot:hiit|${tomorrow}`));
+    expect(screen.getAllByTestId(/^deck-card-slot:hiit/)).toHaveLength(1);
+    // Its next dates on the card (point 121).
+    expect(card.getByTestId('card-when').textContent).toContain(`${formatSlotDay(tomorrow).split(' ').slice(0, 2).join(' ')}`);
+    expect(card.getByTestId('card-when').textContent).toContain('18:00 to 19:00');
+    expect(card.getByTestId('card-when').textContent!.split(',').length).toBeGreaterThanOrEqual(3);
+    // €20 with €25 crossed out (122.1).
+    expect(card.getByTestId('card-price-amount').textContent).toBe('€20 per person');
+    expect(card.getByTestId('card-price-walk-in').textContent).toBe('€25');
+    expect(card.getByTestId('card-price-walk-in').tagName).toBe('S');
+    expect(card.getByTestId('card-price-discount').textContent).toBe('−20%');
+    // The venue's house rules, in one line.
+    expect(card.getByTestId('card-rules').textContent).toBe('House rules: Arrive 10 minutes early…');
+  });
+
+  it('says Pay what you want and Free on a slot card', async () => {
+    data['/api/venue-open-slots'] = [
+      { ...gym, id: 'jam', venueId: 'v1', ticketType: 'pwyw', pricePerPerson: '5.00', walkInPrice: '25', minPeople: null },
+      { ...gym, id: 'walk', venueId: 'v2', ticketType: 'free', pricePerPerson: null, minPeople: null },
+    ];
+    renderSwipe();
+    const jam = within(await screen.findByTestId(/^deck-card-slot:jam\|/));
+    expect(jam.getByTestId('card-price').textContent).toBe('Pay what you want');
+    expect(jam.queryByTestId('card-price-walk-in')).toBeNull();
+    const walk = within(await skipTo('slot-card').then(async () => {
+      for (let i = 0; i < 6; i += 1) {
+        const top = screen.getAllByTestId(/^deck-card-/)[0];
+        if (/^deck-card-slot:walk/.test(top.getAttribute('data-testid') || '')) return top;
+        fireEvent.click(screen.getByTestId('deck-skip'));
+        await new Promise((resolve) => setTimeout(resolve, 220));
+      }
+      throw new Error('No free slot card');
+    }));
+    expect(walk.getByTestId('card-price').textContent).toBe('Free');
   });
 
   it('works without the minimum fields: the slot card says its spots', async () => {
@@ -220,6 +284,8 @@ describe('Swipe tab', () => {
   });
 
   it('swipe right saves a slot, and says so politely while saving slots is not there yet', async () => {
+    // A second venue's slot, so there is a second slot card.
+    data['/api/venue-open-slots'] = [gym, { ...gym, id: 'yoga', venueId: 'yoga-one', title: 'Yoga', weekdays: [weekdayOf(localDay(2))], startsOn: localDay(2) }];
     apiRequest.mockResolvedValueOnce({ json: async () => ({}) });
     renderSwipe();
     await screen.findByTestId(/^deck-card-slot:gym\|/);
@@ -254,6 +320,7 @@ describe('Swipe tab', () => {
     fireEvent.keyDown(top, { key: 'Enter' });
     const detail = await screen.findByTestId('slot-detail');
     expect(within(detail).getByTestId('slot-detail-price').textContent).toBe('€10 per hour · pay when the slot goes ahead');
+    expect(within(detail).getByTestId('slot-detail-policy').textContent).toBe("Non-refundable: no refund if you cancel or don't show up.");
     expect(within(detail).getByTestId('slot-detail-minimum').textContent).toBe('4 people to go ahead · 2 in so far');
     expect(within(detail).getByTestId('slot-detail-hour-10:00').textContent).toContain('8 spots left');
     expect(within(detail).getByTestId('slot-detail-hour-12:00').textContent).toContain('10 spots left');
@@ -265,6 +332,61 @@ describe('Swipe tab', () => {
     expect(sheet.getAttribute('data-key')).toBe(`gym|${tomorrow}`);
     expect(sheet.getAttribute('data-owner')).toBe('rosa');
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('the detail picks the day of the series, shows the policy, cut-off, rules and Sold out, and Book opens on that day', async () => {
+    data['/api/venue-open-slots'] = [{
+      ...gym,
+      id: 'hiit',
+      venueId: 'reboot',
+      title: 'Morning HIIT',
+      startTime: '18:00',
+      endTime: '19:00',
+      slotMinutes: null,
+      spots: 9,
+      pricePerPerson: '20.00',
+      priceUnit: 'person',
+      minPeople: null,
+      walkInPrice: '25.00',
+      refundPolicy: 'non_refundable',
+      bookingCutoffHours: 2,
+      houseRules: 'Arrive 10 minutes early.\nLate arrivals cannot join the class.',
+      // Tomorrow is full.
+      booked: { [`${tomorrow}|18:00`]: 9 },
+    }];
+    renderSwipe();
+    const top = await screen.findByTestId(`deck-card-slot:hiit|${tomorrow}`);
+    expect(within(top).getByTestId('card-count').textContent).toBe(`Sold out on ${formatSlotDay(tomorrow)} · other dates open`);
+    fireEvent.keyDown(top, { key: 'Enter' });
+    const detail = within(await screen.findByTestId('slot-detail'));
+    // The first date is sold out: Book can't be pressed on it.
+    expect(detail.getByTestId(`slot-detail-day-${tomorrow}`).textContent).toContain('Sold out');
+    expect(detail.getByTestId('slot-detail-hour-18:00').textContent).toContain('Sold out');
+    expect(detail.getByTestId('slot-detail-book').textContent).toBe('Sold out');
+    expect((detail.getByTestId('slot-detail-book') as HTMLButtonElement).disabled).toBe(true);
+    expect(detail.getByTestId('slot-detail-price-tag-walk-in').textContent).toBe('€25');
+    expect(detail.getByTestId('slot-detail-policy').textContent).toBe("Non-refundable: no refund if you cancel or don't show up.");
+    expect(detail.getByTestId('slot-detail-cutoff').textContent).toBe('Bookings close 2 hours before the start.');
+    expect(detail.getByTestId('slot-detail-rules').textContent).toContain('Late arrivals cannot join the class.');
+
+    // Pick next week: 9 spots left, and Book opens Book a spot on that day.
+    fireEvent.click(detail.getByTestId(`slot-detail-day-${nextWeek}`));
+    expect(detail.getByTestId('slot-detail-day').textContent).toContain(formatSlotDay(nextWeek));
+    expect(detail.getByTestId('slot-detail-hour-18:00').textContent).toContain('9 spots left');
+    fireEvent.click(detail.getByTestId('slot-detail-book'));
+    const sheet = await screen.findByTestId('slot-book-sheet');
+    expect(sheet.getAttribute('data-key')).toBe(`hiit|${nextWeek}`);
+  });
+
+  it('the detail says until when a flexible slot can be cancelled for free', async () => {
+    data['/api/venue-open-slots'] = [{
+      ...gym, id: 'flex', slotMinutes: null, minPeople: null, booked: {}, refundPolicy: 'flexible', refundHours: 24,
+    }];
+    renderSwipe();
+    fireEvent.keyDown(await screen.findByTestId(/^deck-card-slot:flex\|/), { key: 'Enter' });
+    const policy = (await screen.findByTestId('slot-detail-policy')).textContent;
+    // 24 hours before tomorrow 10:00 is today at 10:00.
+    expect(policy).toBe(`Free cancellation until ${formatSlotDay(localDay(0))}, 10:00.`);
   });
 
   it('tapping an event opens the event page', async () => {

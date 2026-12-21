@@ -19,6 +19,7 @@ import { refuseSlotOnUnapprovedVenue } from "./venueSlotGate";
 import { bookedBySlot, cityNow, registerSlotBookingRoutes, slotAsInput, slotColumns } from "./slotBookings";
 import { registerSlotCheckoutRoutes } from "./slotCheckout";
 import { registerSavedSlotRoutes } from "./savedSlots";
+import { registerVenueSlotMoneyRoutes } from "./venueSlotMoney";
 
 /**
  * Venue open slots (board PF4) and the public community and brand profiles
@@ -152,6 +153,8 @@ async function currentSlots(venueId?: string) {
       venueCover: venues.coverImageUrl,
       venueLatitude: venues.latitude,
       venueLongitude: venues.longitude,
+      // A slot without its own house rules shows the venue's (point 122.5).
+      venueHouseRules: venues.houseRules,
     })
     .from(venueOpenSlots)
     .innerJoin(venues, eq(venueOpenSlots.venueId, venues.id))
@@ -387,6 +390,7 @@ export function registerProfileAndSlotRoutes(app: Express) {
   registerSlotBookingRoutes(app);
   registerSlotCheckoutRoutes(app);
   registerSavedSlotRoutes(app);
+  registerVenueSlotMoneyRoutes(app);
 
   // ── Communities ───────────────────────────────────────────────────────────
 

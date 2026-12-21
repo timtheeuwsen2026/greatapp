@@ -12,7 +12,6 @@ import { apiRequest, queryClient, readableError } from "@/lib/queryClient";
 import {
   formatSlotDay,
   formatSlotPrice,
-  formatSlotPriceWithUnit,
   formatSlotTime,
   formatSpotsLeft,
   slotHoldLine,
@@ -30,6 +29,8 @@ import {
   type SlotTimeSpots,
 } from "@shared/venueOpenSlots";
 import { formatInZone } from "@shared/eventTime";
+import { slotPriceView } from "@shared/slotCards";
+import { SlotPrice } from "@/components/events/SlotPrice";
 import { primaryButton, secondaryButton } from "./ProfileBits";
 import { loginHref, useOpenDealRoom } from "./partnerActions";
 
@@ -337,7 +338,9 @@ export function SlotBookSheet({
               <div className="rounded-2xl border p-3 text-sm">
                 <p className="font-bold text-gray-950 dark:text-white">{slot.title}</p>
                 {slot.description && <p className="mt-0.5 text-gray-700 dark:text-gray-300">{slot.description}</p>}
-                <p className="mt-0.5 text-gray-600 dark:text-gray-400">{formatSlotTime(slot)} · {formatSlotPriceWithUnit(slot)}</p>
+                <p className="mt-0.5 text-gray-600 dark:text-gray-400">
+                  {formatSlotTime(slot)} · <SlotPrice price={slotPriceView(slot)} testId="slot-book-price" />
+                </p>
               </div>
             )}
 

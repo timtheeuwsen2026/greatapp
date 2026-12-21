@@ -34,6 +34,7 @@ import { groupEventIds, peopleInEvents, slotEventForExperience, type SlotOfEvent
 import { processMVGSuccess } from "./mvg-scheduler";
 import { slotDateExceptions } from "./slotDates";
 import { refundIfDateCancelled } from "./slotDateCancellation";
+import { reopenSlotEvent } from "./slotEventRetire";
 
 /** The venue cancelled this date of the slot (122.4): it can't be booked. */
 export class SlotDateCancelledError extends Error {
@@ -265,6 +266,8 @@ export async function ensureSlotEvent(slot: any, venue: VenueForEvent, day: stri
       .where(and(eq(venueSlotEvents.slotId, slot.id), eq(venueSlotEvents.day, day), eq(venueSlotEvents.startTime, time.start)))
       .limit(1);
     if (existing) {
+      // Cancelled while the slot was down or the day closed: it is bookable again.
+      await reopenSlotEvent(tx, existing.experienceId);
       await syncSlotEvent(tx, existing.experienceId, slot, venue, day, time);
       return existing.experienceId;
     }

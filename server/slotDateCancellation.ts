@@ -505,6 +505,13 @@ async function guardDates(
  * instead of landing on a slot that was taken down or a day that was closed.
  * Dates with people were cancelled with their refunds first (`handled`); a
  * time that has begun is left alone.
+ *
+ * A time someone booked before keeps its link: its guest list still shows
+ * who booked and was refunded, and the venue's calendar its Cancelled entry.
+ * A date the venue had already cancelled is left as it is (its events were
+ * cancelled and refunded then). A time whose people all cancelled since only
+ * has its event cancelled, so a late payment is still refunded; it opens again
+ * if the time can be booked again (reopenSlotEvent).
  */
 async function retireEmptySlotTimes(
   slotIds: string[],
@@ -517,19 +524,38 @@ async function retireEmptySlotTimes(
   const today = cityNow(now).day;
   const from = range.from && range.from > today ? range.from : today;
   const done = new Set(handled.map((date) => `${date.slotId}|${date.day}`));
-  const links = await db
-    .select()
-    .from(venueSlotEvents)
-    .where(and(inArray(venueSlotEvents.slotId, slotIds), gte(venueSlotEvents.day, from), range.to ? lte(venueSlotEvents.day, range.to) : undefined));
+  const [links, cancelledDates] = await Promise.all([
+    db
+      .select()
+      .from(venueSlotEvents)
+      .where(and(inArray(venueSlotEvents.slotId, slotIds), gte(venueSlotEvents.day, from), range.to ? lte(venueSlotEvents.day, range.to) : undefined)),
+    db
+      .select({ slotId: venueOpenSlotDates.slotId, day: venueOpenSlotDates.day })
+      .from(venueOpenSlotDates)
+      .where(and(
+        inArray(venueOpenSlotDates.slotId, slotIds),
+        gte(venueOpenSlotDates.day, from),
+        range.to ? lte(venueOpenSlotDates.day, range.to) : undefined,
+        eq(venueOpenSlotDates.status, "cancelled"),
+      )),
+  ]);
+  const cancelled = new Set(cancelledDates.map((row) => `${row.slotId}|${String(row.day).slice(0, 10)}`));
   let retired = 0;
   for (const link of links) {
     const day = String(link.day).slice(0, 10);
-    if (done.has(`${link.slotId}|${day}`) || hasStarted(day, link.startTime, now)) continue;
+    const key = `${link.slotId}|${day}`;
+    if (done.has(key) || cancelled.has(key) || hasStarted(day, link.startTime, now)) continue;
+    const history = await db.select().from(bookings).where(eq(bookings.experienceId, link.experienceId));
     // Someone booked it meanwhile: their date is the guard's to cancel, never let go here.
-    const held = (await db.select().from(bookings).where(eq(bookings.experienceId, link.experienceId)))
-      .some((booking) => countsTowardsGroup(booking) || keptPayment(booking));
-    if (held) continue;
-    await retireSlotEvent(db, link, reason, now);
+    if (history.some((booking) => countsTowardsGroup(booking) || keptPayment(booking))) continue;
+    if (history.length) {
+      await db
+        .update(experiences)
+        .set({ status: "cancelled", cancelledAt: now, cancellationReason: reason } as any)
+        .where(eq(experiences.id, link.experienceId));
+    } else {
+      await retireSlotEvent(db, link, reason, now);
+    }
     retired += 1;
   }
   return retired;

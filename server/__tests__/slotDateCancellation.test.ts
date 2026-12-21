@@ -137,6 +137,7 @@ vi.mock("../supabaseAuth", () => ({ isAuthenticated: () => undefined }));
 const { getTableColumns } = await import("drizzle-orm");
 const schema = await import("@shared/schema");
 const { cancelSlotDate, withdrawSlotGuard, blockDaysGuard, slotDateStarted, slotDateCancelledSummary } = await import("../slotDateCancellation");
+const { reopenSlotEvent } = await import("../slotEventRetire");
 
 for (const table of [schema.bookings, schema.users, schema.venueOpenSlots, schema.venueOpenSlotDates, schema.venueSlotBookings, schema.venueSlotEvents, schema.experiences]) {
   for (const [key, column] of Object.entries(getTableColumns(table))) memory.keys.set(column, key);
@@ -183,6 +184,7 @@ function load() {
 }
 
 const rows = (table: any) => memory.tables.get(table) ?? [];
+const { db: memoryDb } = (await import("../db")) as any;
 const booking = (id: string) => rows(schema.bookings).find((row) => row.id === id);
 
 beforeEach(() => {
@@ -357,6 +359,33 @@ describe("hidden events of times nobody is booked on, when the slot is taken dow
     expect(await blockDaysGuard("reboot", new Date("2027-01-07T00:00:00Z"), new Date("2027-01-07T00:00:00Z"), "venue-owner", false)).toBeNull();
     expect(event("exp-07")).toMatchObject({ status: "cancelled", cancellationReason: "The venue closed this day" });
     expect(event("exp-24")?.status).toBe("approved");
+  });
+
+  it("keeps a date the venue had already cancelled, so its guests and calendar entry stay", async () => {
+    openCheckout();
+    await cancelSlotDate({ slotId: "slot-1", day: "2026-12-24", actorId: "venue-owner", why: "venue" });
+    expect(await withdrawSlotGuard("slot-1", "venue-owner", true)).toBeNull();
+    expect(rows(schema.venueSlotEvents).find((row) => row.id === "link-24")).toBeTruthy();
+    expect(await blockDaysGuard("reboot", new Date("2026-12-24T00:00:00Z"), new Date("2026-12-24T00:00:00Z"), "venue-owner", false)).toBeNull();
+    expect(rows(schema.venueSlotEvents).find((row) => row.id === "link-24")).toBeTruthy();
+  });
+
+  it("keeps a time people booked and cancelled before, with its event cancelled, and opens it again when booked again", async () => {
+    openCheckout();
+    rows(schema.bookings).push(paidBooking("b-07", "koper2", "exp-07", { status: "cancelled", cancelledAt: new Date("2026-12-20T10:00:00Z"), depositStatus: "refunded" }));
+    expect(await blockDaysGuard("reboot", new Date("2027-01-07T00:00:00Z"), new Date("2027-01-07T00:00:00Z"), "venue-owner", false)).toBeNull();
+    expect(rows(schema.venueSlotEvents).find((row) => row.id === "link-07")).toBeTruthy();
+    expect(event("exp-07")).toMatchObject({ status: "cancelled", cancellationReason: "The venue closed this day", archivedAt: null });
+
+    // The day is open again and someone books 18:00: the same event takes the booking.
+    expect(await reopenSlotEvent(memoryDb, "exp-07")).toBe(true);
+    expect(event("exp-07")).toMatchObject({ status: "approved", cancelledAt: null, cancellationReason: null });
+  });
+
+  it("does not open again an event whose minimum group failed", async () => {
+    memory.tables.set(schema.experiences, [{ id: "exp-07", status: "cancelled", mvgStatus: "failed" }]);
+    expect(await reopenSlotEvent(memoryDb, "exp-07")).toBe(false);
+    expect(event("exp-07")?.status).toBe("cancelled");
   });
 });
 

@@ -16,6 +16,7 @@ import { BrandShell, ProviderShell } from "@/components/dashboard/BrandShell";
 import { useSwipeCard } from "@/components/swipe/useSwipeCard";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { useCity } from "@/hooks/useCity";
 import { useAppMode } from "@/lib/appMode";
 import { apiRequest, readableError } from "@/lib/queryClient";
 import { dealsShellFor } from "@/pages/deals";
@@ -31,6 +32,7 @@ import {
   type MatchCardsResponse,
   type MatchFilter,
 } from "@shared/match";
+import { ALL_CITIES } from "@shared/cities";
 
 /**
  * Match (Tim, 14 Dec, "Match first"; points 79 and 79a): one stack of cards
@@ -97,11 +99,14 @@ function PlainShell({ children }: { children: ReactNode; phoneMenu?: boolean }) 
 export function MatchStack({ role }: { role: string }) {
   const [, navigate] = useLocation();
   const { toast } = useToast();
+  // The city chosen in the top bar (point 124): each city has its own stack.
+  const { city } = useCity();
+  const place = city === ALL_CITIES ? "all cities" : city;
   const [filter, setFilter] = useState<MatchFilter>("all");
   const [detail, setDetail] = useState<MatchCard | null>(null);
 
   const { data, isLoading, isError, refetch } = useQuery<MatchCardsResponse>({
-    queryKey: ["/api/match/cards", { role }],
+    queryKey: ["/api/match/cards", { role, city }],
     staleTime: 0,
   });
 
@@ -139,7 +144,7 @@ export function MatchStack({ role }: { role: string }) {
       <header className="flex items-start justify-between gap-3">
         <div>
           <h1 className="text-3xl font-extrabold leading-tight text-gray-900 dark:text-white">Match</h1>
-          <p className="text-sm text-gray-500">Swipe right to match: the deal room opens straight away.</p>
+          <p className="text-sm text-gray-500" data-testid="match-city">Partners in {place}. Swipe right to match: the deal room opens straight away.</p>
         </div>
         <Button asChild variant="outline" size="sm" className="shrink-0 rounded-full" data-testid="match-post-idea">
           <Link href={IDEA_FLOW_HREF}><Plus className="mr-1 h-4 w-4" />Collab idea</Link>
@@ -176,6 +181,7 @@ export function MatchStack({ role }: { role: string }) {
       ) : (
         <MatchDeck
           cards={cards}
+          place={place}
           onMatch={onMatch}
           onSkip={onSkip}
           onOpen={setDetail}
@@ -197,12 +203,15 @@ export function MatchStack({ role }: { role: string }) {
 
 function MatchDeck({
   cards,
+  place,
   onMatch,
   onSkip,
   onOpen,
   busy,
 }: {
   cards: MatchCard[];
+  /** "Barcelona", or "all cities". */
+  place: string;
   onMatch: (card: MatchCard) => Promise<boolean>;
   onSkip: (card: MatchCard) => void;
   onOpen: (card: MatchCard) => void;
@@ -239,7 +248,7 @@ function MatchDeck({
   if (!current) {
     return (
       <div className="rounded-3xl border border-dashed bg-white p-8 text-center dark:bg-gray-900" data-testid="match-done">
-        <p className="font-semibold text-gray-900 dark:text-white">{cards.length ? "That's everyone for now" : "No cards here yet"}</p>
+        <p className="font-semibold text-gray-900 dark:text-white">{cards.length ? `That's everyone in ${place} for now` : `No cards in ${place} yet`}</p>
         <p className="mt-1 text-sm text-gray-500">New partners show up here as they join. Post a collab idea and they can find you too.</p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <Button asChild className="rounded-full"><Link href={IDEA_FLOW_HREF}><Lightbulb className="mr-1.5 h-4 w-4" />Post a collab idea</Link></Button>

@@ -177,7 +177,13 @@ describe("skip and cards", () => {
     const loadCards = vi.fn().mockResolvedValue({ role: "creator", types: [], cards: [], starters: [] });
     const res = await request(appWith(fakeStore().store, loadCards)).get("/api/match/cards?role=creator");
     expect(res.status).toBe(200);
-    expect(loadCards).toHaveBeenCalledWith("tim", "creator");
+    expect(loadCards).toHaveBeenCalledWith("tim", "creator", null);
+  });
+
+  it("asks for the stack of the city in use (point 124)", async () => {
+    const loadCards = vi.fn().mockResolvedValue({ role: "creator", types: [], cards: [], starters: [] });
+    await request(appWith(fakeStore().store, loadCards)).get("/api/match/cards?role=creator&city=Amsterdam");
+    expect(loadCards).toHaveBeenCalledWith("tim", "creator", "Amsterdam");
   });
 });
 

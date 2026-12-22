@@ -1,5 +1,5 @@
 import { withoutEventFeeOverrides } from "@shared/platformFees";
-import { cityOfEvent, normalizeCityName } from "@shared/cities";
+import { cleanExtraCities, cityOfEvent, normalizeCityName } from "@shared/cities";
 import { countsTowardsMinimum, instagramHandle, isPaidBooking, summariseJoined, GROUP_COUNTED_STATUSES } from "@shared/groupCount";
 import { invitedSlotHold } from "@shared/invitedSlotHold";
 import { withSanitisedConcept } from "@shared/conceptIdea";
@@ -3201,6 +3201,10 @@ export class DatabaseStorage implements IStorage {
     
     const dataWithUserId = {
       ...profileData,
+      // Never its home city twice; a form that does not send the list keeps it.
+      ...(profileData.extraCities !== undefined || profileData.city
+        ? { extraCities: cleanExtraCities(profileData.extraCities ?? existing?.extraCities, profileData.city ?? existing?.city) }
+        : {}),
       userId,
     };
     

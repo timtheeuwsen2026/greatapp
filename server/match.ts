@@ -19,6 +19,7 @@ import {
 import {
   MATCH_CARD_TYPES,
   MATCH_STARTER_FILL,
+  cardFitsCity,
   ideaFitsRole,
   interleaveCards,
   matchCardTypesFor,
@@ -43,11 +44,12 @@ import { blockedDays, cityNow } from "./slotBookings";
 import { dealRoomHref } from "@shared/dealThreads";
 import { ensureDealRoomRow, tellAboutDeal } from "./dealThreads";
 import { rolesForUser } from "./accountRoles";
+import { DEFAULT_CITY, cityOfEvent } from "@shared/cities";
 
 /**
  * Match (Tim, 14 Dec; points 79 and 79a). The cards, a skip, and a match.
  *
- *   GET  /api/match/cards?role=        the stack for the role in use
+ *   GET  /api/match/cards?role=&city=  the stack for the role in use, in the city in use (point 124)
  *   POST /api/match/skip {type, id}    the card does not come back for this person
  *   POST /api/match {type, id, role}   opens (or reopens) the deal room: {roomId}
  *   POST /api/match/rooms/:id/answer   a venue with "Ask me first" accepts or declines
@@ -602,6 +604,7 @@ async function communityCards(userId: string): Promise<MatchCard[]> {
       about: card.looksFor,
       photoUrl: card.photoUrl,
       city: card.city,
+      extraCities: profile.extraCities ?? [],
       terms: [],
       slots: [],
       tags: card.tags,
@@ -719,6 +722,8 @@ type EventCardRow = LiveEventCandidate & {
   creatorId: string | null;
   coverImageUrl: string | null;
   city: string | null;
+  location?: string | null;
+  manualVenueAddress?: string | null;
   shortDescription: string | null;
   promoterEnabled: boolean | null;
 };
@@ -746,7 +751,7 @@ export async function promotableEventCards(
       kicker: ["Event", day, row.city].filter(Boolean).join(" · "),
       about: row.shortDescription ? String(row.shortDescription).slice(0, 280) : null,
       photoUrl: row.coverImageUrl || null,
-      city: row.city ?? null,
+      city: cityOfEvent(row),
       terms: [],
       slots: [],
       tags: row.promoterEnabled ? ["Open to promoters"] : [],
@@ -834,11 +839,19 @@ const LOADERS: Record<MatchCardType, (userId: string, role: MatchRole) => Promis
   collab_idea: collabIdeaCards,
 };
 
-export async function matchCardsFor(userId: string, requestedRole: string | null): Promise<MatchCardsResponse> {
+/** The city whose stack to show: the one asked for, else the account's, else Barcelona. Never all of them by accident. */
+async function stackCity(userId: string, requestedCity: string | null): Promise<string> {
+  if (requestedCity) return requestedCity;
+  const [account] = await db.select({ city: users.preferredCity }).from(users).where(eq(users.id, userId)).limit(1);
+  return account?.city || DEFAULT_CITY;
+}
+
+export async function matchCardsFor(userId: string, requestedRole: string | null, requestedCity: string | null = null): Promise<MatchCardsResponse> {
   const role = matchRoleFor(requestedRole, await drizzleMatchStore.rolesOf(userId));
   if (!role) return { role: null, types: [], cards: [], starters: [] };
   const types = matchCardTypesFor(role);
-  const [decided, ...lists] = await Promise.all([
+  const [city, decided, ...lists] = await Promise.all([
+    stackCity(userId, requestedCity),
     db.select({ cardType: matchDecisions.cardType, cardId: matchDecisions.cardId }).from(matchDecisions).where(eq(matchDecisions.userId, userId)),
     ...types.map((type) => LOADERS[type](userId, role).catch((error) => {
       // One source that fails leaves the others standing.
@@ -847,7 +860,7 @@ export async function matchCardsFor(userId: string, requestedRole: string | null
     })),
   ]);
   const gone = new Set((decided as Array<{ cardType: string; cardId: string }>).map((row) => matchKey(row.cardType, row.cardId)));
-  const cards = interleaveCards((lists as MatchCard[][]).flat().filter((card) => !gone.has(card.key)));
+  const cards = interleaveCards((lists as MatchCard[][]).flat().filter((card) => cardFitsCity(card, city) && !gone.has(card.key)));
   const starters = cards.length < MATCH_STARTER_FILL
     ? (await starterCards().catch(() => [] as MatchCard[])).filter((card) => !gone.has(card.key))
     : [];
@@ -858,7 +871,7 @@ export function registerMatchRoutes(app: Express, deps: {
   isAuthenticated: any;
   resolveCurrentUserId: (req: any) => string | undefined;
   store?: MatchStore;
-  loadCards?: (userId: string, role: string | null) => Promise<MatchCardsResponse>;
+  loadCards?: (userId: string, role: string | null, city: string | null) => Promise<MatchCardsResponse>;
 }) {
   const store = deps.store ?? drizzleMatchStore;
   const loadCards = deps.loadCards ?? matchCardsFor;
@@ -873,7 +886,8 @@ export function registerMatchRoutes(app: Express, deps: {
       const userId = deps.resolveCurrentUserId(req);
       if (!userId) return res.status(401).json({ message: "Not authenticated" });
       res.set("Cache-Control", "private, no-store");
-      res.json(await loadCards(userId, typeof req.query.role === "string" ? req.query.role : null));
+      const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+      res.json(await loadCards(userId, text(req.query.role), text(req.query.city)));
     } catch (error) {
       fail(res, error, "Could not load Match");
     }

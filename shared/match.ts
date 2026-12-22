@@ -22,6 +22,8 @@
  * profile), so they are one card type.
  */
 
+import { inCity, servesCity } from "./cities";
+
 export type MatchCardType = "venue" | "community" | "brand" | "promoter" | "event" | "collab_idea";
 export type MatchRole = "creator" | "venue_provider" | "sponsor" | "promoter" | "service_provider";
 
@@ -109,6 +111,32 @@ export function ideaFitsRole(seeking: readonly string[] | null | undefined, role
   return (seeking ?? []).some((type) => wanted.includes(type));
 }
 
+/**
+ * Which cards belong in one city's stack (Tim, point 124).
+ *
+ *   Venues and events      only their own city: no Amsterdam venue in Barcelona
+ *   Communities            their home city, plus the extra cities they added
+ *   Brands and promoters   every city
+ *   Collab ideas           their own city; an idea that names none fits anywhere
+ *   Starter ideas          every city
+ */
+export function cardFitsCity(
+  card: { type: MatchCardType | "starter"; city: string | null; extraCities?: string[] | null },
+  city: string | null | undefined,
+): boolean {
+  switch (card.type) {
+    case "venue":
+    case "event":
+      return inCity(card.city, city);
+    case "community":
+      return servesCity(card, city);
+    case "collab_idea":
+      return !card.city || inCity(card.city, city);
+    default:
+      return true;
+  }
+}
+
 export type MatchFilter = "all" | MatchCardType;
 
 export function matchFilterOptions(types: readonly MatchCardType[]): Array<{ id: MatchFilter; label: string }> {
@@ -129,6 +157,8 @@ export type MatchCard = {
   about: string | null;
   photoUrl: string | null;
   city: string | null;
+  /** Other cities a community also works in. */
+  extraCities?: string[];
   /** A venue's usual terms, with amounts ("€25 per hour for the space"). */
   terms: string[];
   /** A venue's next open slots ("Sat 13 Dec · 10:00–12:00 · Morning flow"). */

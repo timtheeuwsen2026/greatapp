@@ -140,6 +140,30 @@ export function inCity(recordCity: string | null | undefined, chosen: string | n
 }
 
 /**
+ * The other cities a community also works in (point 124), as stored: known
+ * spellings, no doubles, never its home city again.
+ */
+export function cleanExtraCities(values: unknown, homeCity: string | null | undefined): string[] {
+  if (!Array.isArray(values)) return [];
+  const home = normalizeCityName(homeCity);
+  const out: string[] = [];
+  for (const value of values) {
+    const name = typeof value === "string" ? normalizeCityName(value) : null;
+    if (!name || (home && fold(name) === fold(home)) || out.some((city) => fold(city) === fold(name))) continue;
+    out.push(name.slice(0, 120));
+  }
+  return out.slice(0, 20);
+}
+
+/** True when a party is at home in the chosen city, or added it to its list. */
+export function servesCity(
+  party: { city?: string | null; extraCities?: readonly string[] | null },
+  chosen: string | null | undefined,
+): boolean {
+  return inCity(party.city, chosen) || (party.extraCities ?? []).some((city) => inCity(city, chosen));
+}
+
+/**
  * The city of an event: its own city field, else the venue's city, else what
  * its address or title says. Used for records made before the field existed.
  */

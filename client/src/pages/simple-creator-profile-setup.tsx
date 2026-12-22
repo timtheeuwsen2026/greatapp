@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CityField } from "@/components/CityField";
+import { ExtraCitiesField } from "@/components/ExtraCitiesField";
 import { useLocation } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import Navigation from "@/components/navigation";
@@ -36,6 +37,8 @@ type CreatorProfileForm = {
   // organic at all — there is nothing to match a city-less, category-less
   // profile against.
   city: string;
+  /** Other cities they also work in (point 124). */
+  extraCities: string[];
   category: string;
   categoryOther: string;
   lookingFor: string[];
@@ -53,6 +56,7 @@ const initialForm: CreatorProfileForm = {
   socialLink: "",
   termsAccepted: false,
   city: "",
+  extraCities: [],
   category: "",
   categoryOther: "",
   lookingFor: [],
@@ -99,6 +103,7 @@ export default function SimpleCreatorProfileSetup() {
       // Read it back as a city so an existing profile is not blanked, but
       // never show the placeholder it used to store.
       city: profile.city || (profile.location === "Not specified" ? "" : profile.location || ""),
+      extraCities: Array.isArray(profile.extraCities) ? profile.extraCities : [],
       category: profile.category || "",
       categoryOther: profile.categoryOther || "",
       lookingFor: Array.isArray(profile.lookingFor) ? profile.lookingFor : [],
@@ -130,6 +135,7 @@ export default function SimpleCreatorProfileSetup() {
         payoutEmail: fallbackEmail(user),
         termsAccepted: form.termsAccepted,
         city: form.city.trim(),
+        extraCities: form.extraCities,
         category: form.category,
         categoryOther: form.category === OTHER_ID ? form.categoryOther.trim() : null,
         lookingFor: form.lookingFor,
@@ -359,6 +365,7 @@ export default function SimpleCreatorProfileSetup() {
                 help="Where you usually host. Each event still has its own city, so you can host in several."
                 testId="input-creator-city"
               />
+              <ExtraCitiesField homeCity={form.city} values={form.extraCities} onChange={(cities) => updateField("extraCities", cities)} />
             </div>
 
             <SingleChoiceField

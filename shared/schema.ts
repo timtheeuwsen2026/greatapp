@@ -189,6 +189,8 @@ export const creatorProfiles = pgTable("creator_profiles", {
   // There is deliberately no subtype field. A Creator is an organiser; the
   // Influencer/Brand distinction belongs to Promoter.
   city: varchar("city"),
+  /** Other cities this community also works in (point 124): its card shows there too. */
+  extraCities: text("extra_cities").array().notNull().default(sql`'{}'::text[]`),
   /** An id from PARTNER_CATEGORIES in @shared/partnerTaxonomy. */
   category: varchar("category"),
   /** Their own words, when category is "other". */
@@ -4012,6 +4014,7 @@ export const insertCreatorProfileSchema = createInsertSchema(creatorProfiles)
     // existing profile saved from another surface is not rejected for lacking
     // fields that did not exist when it was written.
     city: z.string().optional().nullable(),
+    extraCities: z.array(z.string().max(120)).max(20).optional(),
     category: z.string().optional().nullable(),
     categoryOther: z.string().optional().nullable(),
     // `.optional()` without a `.default()`: a default makes the *output* type
@@ -5006,6 +5009,49 @@ export const matchDecisions = pgTable(
   (table) => [unique("match_decisions_user_card_unique").on(table.userId, table.cardType, table.cardId)],
 );
 export type MatchDecision = typeof matchDecisions.$inferSelect;
+
+/**
+ * Growth managers (Tim, 21 Dec; point 123): who may set up partners, and in
+ * which cities. Deliberately not a user role: every admin check stays closed
+ * to them, payouts included. Kept by email, so a person can be added before
+ * they have an account.
+ */
+export const growthManagers = pgTable("growth_managers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  email: varchar("email").notNull(),
+  name: varchar("name", { length: 120 }),
+  cities: text("cities").array().notNull().default(sql`'{}'::text[]`),
+  addedBy: varchar("added_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+export type GrowthManager = typeof growthManagers.$inferSelect;
+
+/**
+ * A listing set up for a partner. It sits on a holding account of its own
+ * (accountId) until the partner takes it over: then claimedBy is set and
+ * everything on the holding account has moved to the partner's account.
+ */
+export const managedListings = pgTable("managed_listings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  /** venue | community | promoter */
+  kind: varchar("kind", { length: 20 }).notNull(),
+  accountId: varchar("account_id").references(() => users.id, { onDelete: "set null" }),
+  venueId: varchar("venue_id").references(() => venues.id, { onDelete: "set null" }),
+  name: varchar("name", { length: 200 }).notNull(),
+  city: varchar("city").notNull(),
+  /** Where the invite goes. Never shown on a public page. */
+  contactEmail: varchar("contact_email"),
+  claimToken: varchar("claim_token").notNull(),
+  createdBy: varchar("created_by").references(() => users.id, { onDelete: "set null" }),
+  invitedAt: timestamp("invited_at"),
+  claimedBy: varchar("claimed_by").references(() => users.id, { onDelete: "set null" }),
+  claimedAt: timestamp("claimed_at"),
+  removedAt: timestamp("removed_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+export type ManagedListing = typeof managedListings.$inferSelect;
 
 export type DealRoom = typeof dealRooms.$inferSelect;
 export type InsertDealRoom = typeof dealRooms.$inferInsert;

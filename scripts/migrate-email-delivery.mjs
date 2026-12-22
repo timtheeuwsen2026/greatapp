@@ -55,6 +55,7 @@ const migrationUrls = [
   new URL("../migrations/20261214_match.sql", import.meta.url),
   new URL("../migrations/20261214_event_currency_default_eur.sql", import.meta.url),
   new URL("../migrations/20261221_paid_venue_slots.sql", import.meta.url),
+  new URL("../migrations/20261223_growth_managers.sql", import.meta.url),
 ];
 
 if (!process.env.DATABASE_URL) {

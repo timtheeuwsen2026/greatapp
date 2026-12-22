@@ -20,6 +20,8 @@ vi.mock('@/components/navigation', () => ({ default: () => <nav /> }));
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ user: { id: 'tim', role: 'creator', roles: ['participant', 'creator'] }, isAuthenticated: true, isLoading: false }),
 }));
+let city = 'Barcelona';
+vi.mock('@/hooks/useCity', () => ({ useCity: () => ({ city, setCity: vi.fn(), chosen: true, suggested: null }) }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 vi.mock('@/lib/queryClient', () => ({
   apiRequest: (...args: unknown[]) => apiRequest(...args),
@@ -66,6 +68,7 @@ describe('Match page', () => {
     toast.mockReset();
     apiRequest.mockReset();
     requestedKeys = [];
+    city = 'Barcelona';
     window.localStorage.clear();
   });
 
@@ -75,12 +78,20 @@ describe('Match page', () => {
     expect(within(top).getByText('Raro Coffee')).toBeTruthy();
     expect(within(top).getByTestId('match-card-terms').textContent).toContain('€25 per hour for the space');
     expect(within(top).getByTestId('match-card-slots').textContent).toContain('Morning flow');
-    expect(requestedKeys).toContainEqual(['/api/match/cards', { role: 'creator' }]);
+    expect(requestedKeys).toContainEqual(['/api/match/cards', { role: 'creator', city: 'Barcelona' }]);
     // One light filter, no chips from the old page.
     expect(screen.getByTestId('match-filters').textContent).toBe('AllVenuesBrandsPromotersCollab ideas');
     expect(screen.queryByText('My open postings')).toBeNull();
     expect(screen.queryByText('Flash deals')).toBeNull();
     expect(screen.queryByText(/Open events for your venue/)).toBeNull();
+  });
+
+  it('has its own stack per city, and says which one', async () => {
+    city = 'Amsterdam';
+    renderPage();
+    await screen.findByTestId('match-card-venue:raro');
+    expect(requestedKeys).toContainEqual(['/api/match/cards', { role: 'creator', city: 'Amsterdam' }]);
+    expect(screen.getByTestId('match-city').textContent).toContain('Partners in Amsterdam');
   });
 
   it('swipe right matches and opens the deal room', async () => {

@@ -11,8 +11,21 @@ export function adminCityFrom(query: Record<string, unknown> | undefined): strin
   return normalizeCityName(raw);
 }
 
-/** Keep the rows of one city; every row when no city is chosen. */
-export function onlyCity<T>(rows: T[], city: string | null, cityOf: (row: T) => string | null | undefined): T[] {
+/**
+ * Keep the rows of one city; every row when no city is chosen. With
+ * keepWithoutCity a row that names no city yet (an unfinished draft) stays in
+ * every city, so it is never invisible.
+ */
+export function onlyCity<T>(
+  rows: T[],
+  city: string | null,
+  cityOf: (row: T) => string | null | undefined,
+  options: { keepWithoutCity?: boolean } = {},
+): T[] {
   if (!city) return rows;
-  return rows.filter((row) => inCity(cityOf(row), city));
+  return rows.filter((row) => {
+    const own = String(cityOf(row) ?? "").trim();
+    if (!own && options.keepWithoutCity) return true;
+    return inCity(own, city);
+  });
 }

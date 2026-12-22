@@ -64,6 +64,8 @@ import AdminPayoutOverview from "@/components/AdminPayoutOverview";
 import { AdminSlotFeeDefaults, AdminVenueSlotFee } from "@/components/AdminSlotFees";
 import { CityMenu } from "@/components/CityMenu";
 import { useAdminCity } from "@/hooks/useAdminCity";
+import { AdminCityHiddenNote } from "@/components/AdminCityHiddenNote";
+import { AdminUnfinishedSignups } from "@/components/AdminUnfinishedSignups";
 import { LIVE_CITIES } from "@shared/cities";
 import { getVenueDealLabel,
   dealCurrencySymbol as dealSymbol, formatVenueDealSummary, normalizeVenueDealModel } from "@shared/venueDealModels";
@@ -78,7 +80,7 @@ interface PaginatedExperiences {
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
   stats: { total: number; published: number; approved: number; pending: number };
 }
-interface PaginatedList<T> { items: T[]; pagination: { page:number; pageSize:number; total:number; totalPages:number }; stats?: Record<string, number> }
+interface PaginatedList<T> { items: T[]; pagination: { page:number; pageSize:number; total:number; totalPages:number }; stats?: Record<string, number>; /** Rows the city switch leaves out. */ hiddenByCity?: number }
 interface AdminUserInventory {
   id: string;
   email: string | null;
@@ -87,6 +89,8 @@ interface AdminUserInventory {
   profileImageUrl: string | null;
   role: string | null;
   createdAt: string | null;
+  city?: string | null;
+  businessNames?: string[] | null;
   bookingCount: number;
   activeBookingCount: number;
   lastBookingAt: string | null;
@@ -1579,6 +1583,9 @@ export default function AdminDashboard() {
               </div>
             </div>
 
+            <AdminUnfinishedSignups search={searchTerm} />
+            <AdminCityHiddenNote hidden={userResponse?.hiddenByCity} one="account" many="accounts" />
+
             {usersLoading ? (
               <div className="py-8 text-center">
                 <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
@@ -1618,6 +1625,12 @@ export default function AdminDashboard() {
                               <div className="min-w-48">
                                 <p className="font-medium">{fullName || account.email?.split("@")[0] || "Unnamed user"}</p>
                                 <p className="text-xs text-muted-foreground">{account.email || "No email"}</p>
+                                {!!account.businessNames?.length && (
+                                  <p className="text-xs font-medium text-gray-700 dark:text-gray-300" data-testid={`user-business-${account.id}`}>{account.businessNames.join(", ")}</p>
+                                )}
+                                {accountRole !== "participant" && (
+                                  <p className="text-xs text-muted-foreground" data-testid={`user-city-${account.id}`}>{account.city || "No city yet"}</p>
+                                )}
                               </div>
                             </TableCell>
                             <TableCell>
@@ -1633,7 +1646,7 @@ export default function AdminDashboard() {
                               )}
                             </TableCell>
                             <TableCell data-testid={`user-venue-listings-${account.id}`}>
-                              {accountRole !== "venue_provider" ? (
+                              {accountRole !== "venue_provider" && venueListingCount === 0 ? (
                                 <span className="text-sm text-muted-foreground">Not applicable</span>
                               ) : venueListingCount === 0 ? (
                                 <div>
@@ -1852,6 +1865,8 @@ export default function AdminDashboard() {
               </div>
             </div>
 
+            <AdminCityHiddenNote hidden={Array.isArray(venueResponse) ? undefined : venueResponse?.hiddenByCity} one="venue" many="venues" />
+
             {venuesLoading ? (
               <div className="text-center py-8">
                 <div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full mx-auto" />
@@ -1864,7 +1879,7 @@ export default function AdminDashboard() {
                     No venues found
                   </h3>
                   <p className="text-gray-600 dark:text-gray-400">
-                    There are no venues in the system yet
+                    {searchTerm.trim() ? "Try another search or status." : adminCity.param ? `No venue matches in ${adminCity.param}.` : "There are no venues in the system yet"}
                   </p>
                 </CardContent>
               </Card>
@@ -1908,7 +1923,7 @@ export default function AdminDashboard() {
                             {venue.name}
                           </TableCell>
                           <TableCell className="min-w-40 text-sm" data-testid={`venue-location-${venue.id}`}>
-                            {(venue as any).city || venue.location || "—"}
+                            {(venue as any).city || venue.location || "No city yet"}
                           </TableCell>
                           <TableCell data-testid={`venue-owner-${venue.id}`}>
                             <div className="min-w-44">

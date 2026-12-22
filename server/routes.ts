@@ -47,6 +47,7 @@ import { registerPushRoutes } from "./pushRoutes";
 import { BLOCKED_MESSAGE, blockedUserIds, isBlockedEitherWay, registerReportRoutes, withoutBlocked } from "./reportRoutes";
 import { registerSuspensionRoutes } from "./userSuspension";
 import { registerAdminProfileRoutes } from "./adminProfiles";
+import { accountBusinessNames, accountCity, accountCount, accountHasParticipantProfile, accountInCity, accountLastBooking, accountNameMatches, registerAdminVisibilityRoutes, venueInCity } from "./adminVisibility";
 import { registerPromoteRoutes } from "./promoteRoutes";
 import { rolesForUser } from "./accountRoles";
 import { ensureDealRoomRow, noticeNewDealRoomMessage, registerDealThreadRoutes } from "./dealThreads";
@@ -2388,6 +2389,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Reports > Suspend user (Tim, 2 Dec).
   registerSuspensionRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
   registerAdminProfileRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
+  registerAdminVisibilityRoutes(app, {
+    isAuthenticated,
+    isAdmin: checkIsAdmin,
+    sendFreshLink: (req, email) => sendFreshSignInLink(email, getAppBaseUrl(req), null),
+  });
   // Great's fee on venue slots, platform default and per venue (122.1).
   registerSlotFeeAdminRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
   registerPromoteRoutes(app);
@@ -15656,7 +15662,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         .from(creatorProfiles)
         .where(and(eq(creatorProfiles.completed, true), eq(creatorProfiles.approved, false)))
         .orderBy(desc(creatorProfiles.createdAt));
-      res.json(onlyCity(pending, adminCityFrom(req.query), (profile: any) => profile.city || profile.location));
+      res.json(onlyCity(pending, adminCityFrom(req.query), (profile: any) => profile.city || (profile.location === "Not specified" ? null : profile.location), { keepWithoutCity: true }));
     } catch (error) {
       console.error("Error listing pending creator profiles:", error);
       res.status(500).json({ message: "Failed to list pending creator profiles" });
@@ -17866,23 +17872,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userCity = adminCityFrom(req.query);
       const userFilters: any[] = [];
       if (userRole !== "all") userFilters.push(eq(users.role, userRole as any));
-      const userCityFilter = userCity
-        ? sql`(lower(${users.preferredCity}) = lower(${userCity})
-          OR EXISTS (SELECT 1 FROM creator_profiles cp WHERE cp.user_id = ${users.id} AND lower(cp.city) = lower(${userCity}))
-          OR EXISTS (SELECT 1 FROM promoter_profiles pp WHERE pp.user_id = ${users.id} AND lower(pp.city) = lower(${userCity}))
-          OR EXISTS (SELECT 1 FROM venues v WHERE v.created_by = ${users.id} AND lower(v.city) = lower(${userCity})))`
-        : undefined;
-      if (userCityFilter) userFilters.push(userCityFilter);
+      const userCityFilter = userCity ? accountInCity(userCity) : undefined;
       if (userSearch) {
         userFilters.push(or(
           ilike(users.firstName, `%${userSearch}%`),
           ilike(users.lastName, `%${userSearch}%`),
           ilike(users.email, `%${userSearch}%`),
+          accountNameMatches(userSearch),
         ));
       }
+      // The same search in every city, to say how many the chosen city hides.
+      const userEverywhere = userFilters.length ? and(...userFilters) : undefined;
+      if (userCityFilter) userFilters.push(userCityFilter);
       const userWhere = userFilters.length ? and(...userFilters) : undefined;
 
-      const [items, totals, roles] = await Promise.all([
+      const [items, totals, roles, everywhere] = await Promise.all([
         db.select({
           id: users.id,
           email: users.email,
@@ -17892,46 +17896,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
           role: users.role,
           createdAt: users.createdAt,
           updatedAt: users.updatedAt,
-          bookingCount: sql<number>`(
-            select count(*)::int from ${bookings}
-            where ${bookings.userId} = ${users.id}
-          )`,
-          activeBookingCount: sql<number>`(
-            select count(*)::int from ${bookings}
-            where ${bookings.userId} = ${users.id}
-              and ${bookings.status} in ('pending', 'deposit_authorized', 'deposit_paid', 'confirmed', 'fully_paid')
-          )`,
-          lastBookingAt: sql<Date | null>`(
-            select max(${bookings.createdAt}) from ${bookings}
-            where ${bookings.userId} = ${users.id}
-          )`,
-          hasParticipantProfile: sql<boolean>`exists(
-            select 1 from ${participantProfiles}
-            where ${participantProfiles.userId} = ${users.id}
-          )`,
-          venueListingCount: sql<number>`(
-            select count(*)::int from ${venues}
-            where ${venues.createdBy} = ${users.id}
-          )`,
-          venueDraftCount: sql<number>`(
-            select count(*)::int from ${venues}
-            where ${venues.createdBy} = ${users.id} and ${venues.status} = 'draft'
-          )`,
-          venuePendingCount: sql<number>`(
-            select count(*)::int from ${venues}
-            where ${venues.createdBy} = ${users.id} and ${venues.status} = 'pending'
-          )`,
-          venueApprovedCount: sql<number>`(
-            select count(*)::int from ${venues}
-            where ${venues.createdBy} = ${users.id} and ${venues.status} = 'approved'
-          )`,
-          venueRejectedCount: sql<number>`(
-            select count(*)::int from ${venues}
-            where ${venues.createdBy} = ${users.id} and ${venues.status} = 'rejected'
-          )`,
+          city: accountCity(),
+          businessNames: accountBusinessNames(),
+          bookingCount: accountCount("bookings"),
+          activeBookingCount: accountCount("bookings", ['pending', 'deposit_authorized', 'deposit_paid', 'confirmed', 'fully_paid']),
+          lastBookingAt: accountLastBooking(),
+          hasParticipantProfile: accountHasParticipantProfile(),
+          venueListingCount: accountCount("venues"),
+          venueDraftCount: accountCount("venues", ['draft']),
+          venuePendingCount: accountCount("venues", ['pending']),
+          venueApprovedCount: accountCount("venues", ['approved']),
+          venueRejectedCount: accountCount("venues", ['rejected']),
         }).from(users).where(userWhere).orderBy(desc(users.createdAt)).limit(pageSize).offset(offset),
         db.select({ count: sql<number>`count(*)::int` }).from(users).where(userWhere),
         db.select({ role: users.role, count: sql<number>`count(*)::int` }).from(users).where(userCityFilter).groupBy(users.role),
+        userCityFilter ? db.select({ count: sql<number>`count(*)::int` }).from(users).where(userEverywhere) : null,
       ]);
 
       const total = Number(totals[0]?.count || 0);
@@ -17944,6 +17923,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         items,
         pagination: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
         stats: { total: Object.values(roleCounts).reduce((sum, count) => sum + Number(count), 0), ...roleCounts },
+        hiddenByCity: everywhere ? Math.max(0, Number(everywhere[0]?.count || 0) - total) : 0,
       });
     } catch (error) {
       console.error("Error fetching admin users:", error);
@@ -17960,9 +17940,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const venueStatus = String(req.query.status || "all");
       const venueSearch = String(req.query.search || "").trim();
       const venueCity = adminCityFrom(req.query);
-      const venueCityFilter = venueCity ? sql`lower(${venues.city}) = lower(${venueCity})` : undefined;
+      const venueCityFilter = venueCity ? venueInCity(venueCity) : undefined;
       const venueFilters: any[] = [];
-      if (venueCityFilter) venueFilters.push(venueCityFilter);
       if (venueStatus !== "all") venueFilters.push(eq(venues.status, venueStatus as any));
       // Removed venues kept for their records show only under "Archived".
       if (venueStatus !== "archived") venueFilters.push(isNull(venues.archivedAt));
@@ -17974,11 +17953,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ilike(users.lastName, `%${venueSearch}%`),
         ilike(users.email, `%${venueSearch}%`),
       ));
+      // The same list in every city, to say how many the chosen city hides.
+      const venueEverywhere = venueFilters.length ? and(...venueFilters) : undefined;
+      if (venueCityFilter) venueFilters.push(venueCityFilter);
       const venueWhere = venueFilters.length ? and(...venueFilters) : undefined;
-      const [items, totals, statuses] = await Promise.all([
+      const [items, totals, statuses, everywhere] = await Promise.all([
         db.select({ venue: venues, ownerFirstName: users.firstName, ownerLastName: users.lastName, ownerEmail: users.email }).from(venues).leftJoin(users, eq(venues.createdBy, users.id)).where(venueWhere).orderBy(desc(venues.createdAt)).limit(pageSize).offset(offset),
         db.select({ count: sql<number>`count(*)::int` }).from(venues).leftJoin(users, eq(venues.createdBy, users.id)).where(venueWhere),
         db.select({ status: venues.status, count: sql<number>`count(*)::int` }).from(venues).where(venueCityFilter).groupBy(venues.status),
+        venueCityFilter ? db.select({ count: sql<number>`count(*)::int` }).from(venues).leftJoin(users, eq(venues.createdBy, users.id)).where(venueEverywhere) : null,
       ]);
       const total = Number(totals[0]?.count || 0);
       const statusCounts = Object.fromEntries(statuses.map(row => [row.status || "unknown", Number(row.count)]));
@@ -17997,6 +17980,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           rejected: statusCounts.rejected || 0,
           archived: statusCounts.archived || 0,
         },
+        hiddenByCity: everywhere ? Math.max(0, Number(everywhere[0]?.count || 0) - total) : 0,
       });
     } catch (error) {
       console.error("Error fetching admin venues:", error);
@@ -18362,8 +18346,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const draftCity = adminCityFrom(req.query);
       const allDrafts = await storage.getAdminDrafts();
       const rows = {
-        events: onlyCity(allDrafts.events, draftCity, (row: any) => row.draft?.city),
-        venues: onlyCity(allDrafts.venues, draftCity, (row: any) => row.venue?.city),
+        events: onlyCity(allDrafts.events, draftCity, (row: any) => row.draft?.city, { keepWithoutCity: true }),
+        venues: onlyCity(allDrafts.venues, draftCity, (row: any) => row.venue?.city, { keepWithoutCity: true }),
       };
       res.json(adminDraftItems(rows, (draft) => validateDraftForPublication(draft, {
         manualDealUnlocked: (draft as any).manualDealUnlocked === true,

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useState, useEffect, useRef, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { User } from "@shared/schema";
 import { supabase } from "@/lib/supabase";
 import { queryClient } from "@/lib/queryClient";
@@ -87,7 +88,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessToken(token);
     const dbUser = await fetchDbUser(token);
     handledTokenRef.current = token;
-    setCurrentUser(dbUser);
+    // On screen before this resolves. A page opened right after it (the venue
+    // dashboard after publishing or taking over a venue) otherwise still read
+    // the old roles for a moment and said "Access Denied".
+    flushSync(() => setCurrentUser(dbUser));
     // Only rewrite the cache when the account actually changed — a new object
     // here invalidates memoisation across every component reading this query.
     if (JSON.stringify(queryClient.getQueryData(["/api/auth/user"])) !== JSON.stringify(dbUser)) {

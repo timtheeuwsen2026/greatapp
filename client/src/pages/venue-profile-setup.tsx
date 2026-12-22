@@ -1054,6 +1054,11 @@ export default function VenueProfileSetup() {
         <div className="mb-8">
           <div className="flex items-center justify-between mb-4">
             <div>
+              {fromGrowth && (
+                <button type="button" className="mb-2 flex items-center text-sm font-medium text-primary hover:underline" onClick={() => { autosaveDraft(); setLocation('/growth'); }} data-testid="link-back-to-growth">
+                  <ArrowLeft className="w-4 h-4 mr-1" />Back to your partners
+                </button>
+              )}
               <h1 className="text-3xl font-bold text-gray-900 dark:text-white">
                 {editVenueId ? 'Edit Venue Profile' : 'Create Venue Profile'}
               </h1>

@@ -52,6 +52,8 @@ export default function GrowthPartnersPage() {
     queryKey: ["/api/growth/partners"],
     enabled: isAuthenticated,
     retry: false,
+    // Coming back from the venue form shows what was just changed there.
+    refetchOnMount: "always",
   });
   const cities = useMemo(() => data?.cities ?? [], [data]);
   const inPlace = useMemo(() => (data?.items ?? []).filter((row) => !city || inCity(row.city, city)), [data, city]);
@@ -146,10 +148,10 @@ export default function GrowthPartnersPage() {
                         fallback={<div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-gray-100 dark:bg-gray-700"><Icon className="h-6 w-6 text-gray-400" /></div>}
                       />
                       <div className="min-w-0">
-                        <p className="flex flex-wrap items-center gap-2 font-semibold">
+                        <div className="flex flex-wrap items-center gap-2 font-semibold">
                           <span className="break-words">{row.name}</span>
                           <Badge className={STATUS[row.status].className}>{STATUS[row.status].label}</Badge>
-                        </p>
+                        </div>
                         <p className="text-sm text-muted-foreground">
                           {[row.city, row.unclaimed ? (row.invitedAt ? "Link sent, no owner yet" : "No owner yet") : row.ownerName ? `Owner: ${row.ownerName}` : "Has an owner", row.setUpBy ? `Set up by ${row.setUpBy}` : null].filter(Boolean).join(" · ")}
                         </p>

@@ -111,7 +111,7 @@ export function AdminGrowthManagers() {
                   <div className="min-w-0">
                     <p className="break-all font-semibold">{person.name ? `${person.name} · ${person.email}` : person.email}</p>
                     <p className="text-sm text-muted-foreground">
-                      {[person.cities.join(" and "), person.hasAccount ? `${person.pages} pages set up, ${person.handedOver} handed over` : "No account yet: they sign up with this email"].join(" · ")}
+                      {[person.cities.join(" and "), person.hasAccount ? `${person.pages} ${person.pages === 1 ? "page" : "pages"} set up, ${person.handedOver} handed over` : "No account yet: they sign up with this email"].join(" · ")}
                     </p>
                   </div>
                   <div className="flex gap-2">

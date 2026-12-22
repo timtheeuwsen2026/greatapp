@@ -20,11 +20,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS growth_managers_email_unique ON growth_manager
 
 -- A listing set up for a partner. It sits on a holding account of its own
 -- (account_id) until the partner takes it over; then claimed_by is set and
--- everything the holding account had has moved to the partner's account.
+-- everything the holding account had has moved to the partner's account. The
+-- empty holding account is deleted, so account_id is no foreign key: a link to
+-- a community's old address still finds who has it now.
 CREATE TABLE IF NOT EXISTS managed_listings (
   id varchar PRIMARY KEY DEFAULT gen_random_uuid(),
   kind varchar(20) NOT NULL,
-  account_id varchar REFERENCES users(id) ON DELETE SET NULL,
+  account_id varchar,
   venue_id varchar REFERENCES venues(id) ON DELETE SET NULL,
   name varchar(200) NOT NULL,
   city varchar NOT NULL,

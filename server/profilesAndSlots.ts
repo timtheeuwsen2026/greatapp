@@ -23,6 +23,7 @@ import { registerSlotDateCancellationRoutes, withdrawSlotGuard } from "./slotDat
 import { registerSavedSlotRoutes } from "./savedSlots";
 import { registerVenueSlotMoneyRoutes } from "./venueSlotMoney";
 import { withDateExceptions } from "./slotDates";
+import { growthStore } from "./growthStore";
 import { SlotChangeProblem, applySeriesPlan, bookedTimes, exceptionsOf, planSeriesChange, registerSlotDateRoutes, tellMovedTimes } from "./slotSeries";
 
 /**
@@ -476,11 +477,13 @@ export function registerProfileAndSlotRoutes(app: Express) {
 
   app.get("/api/profiles/communities/:userId", async (req, res) => {
     try {
+      // A link from before the owner took the page over still finds it.
+      const userId = await growthStore.currentAccountId(req.params.userId);
       const [row] = await db
         .select(COMMUNITY_FIELDS)
         .from(creatorProfiles)
         .innerJoin(users, eq(users.id, creatorProfiles.userId))
-        .where(and(eq(creatorProfiles.userId, req.params.userId), eq(creatorProfiles.completed, true), notTestAccount()))
+        .where(and(eq(creatorProfiles.userId, userId), eq(creatorProfiles.completed, true), notTestAccount()))
         .limit(1);
       if (!row) return res.status(404).json({ message: "Community not found" });
       const events = await upcomingEventsBy([row.userId], 0);

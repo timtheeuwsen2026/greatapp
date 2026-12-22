@@ -9,6 +9,7 @@ import {
   Shield,
   TrendingUp,
   User,
+  UserPlus,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -73,6 +74,8 @@ export function buildProfileMenu(input: {
   hasPartnerHome?: boolean;
   partnerPending?: number;
   unreadMessages?: number;
+  /** The cities a growth manager sets partners up in (point 123). */
+  growthCities?: readonly string[] | null;
 }): ProfileMenu {
   const role = String(input.role ?? "participant") || "participant";
   const isAdmin = !!input.isAdmin;
@@ -102,6 +105,10 @@ export function buildProfileMenu(input: {
   }
 
   const roleItems: ProfileMenuItem[] = [];
+  // Someone's job on Great, whatever role the account has.
+  if (input.growthCities?.length) {
+    roleItems.push({ key: "growth", label: "Set up partners", description: `Venues, communities and promoters in ${input.growthCities.join(" and ")}`, href: "/growth", icon: UserPlus });
+  }
   if (hosts) {
     const dashboardHref = ROLE_DASHBOARD[role];
     if (dashboardHref && dashboardHref !== "/promoter") {

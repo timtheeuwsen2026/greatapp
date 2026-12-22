@@ -13,6 +13,8 @@ import SwipePage from "@/pages/swipe";
 import { LIVE_CITIES } from "@shared/cities";
 import ExperienceDetails from "@/pages/experience-details";
 import AdminDashboard from "@/pages/admin-dashboard";
+import GrowthPartnersPage from "@/pages/growth-partners";
+import ClaimPage from "@/pages/claim-page";
 import CreatorDashboard from "@/pages/creator-dashboard";
 import CommunityHub from "@/pages/community-hub";
 import VenueDashboard from "@/pages/venue-dashboard";
@@ -214,6 +216,9 @@ function Router() {
           resolves against promotion_deals, which is a different record with a
           counter-proposal and Stripe flow of its own. */}
       <Route path="/invite/:token" component={EventPartnerInvitePage} />
+      {/* Growth managers set partners up here; the owner takes a page over with its link (point 123). */}
+      <Route path="/growth" component={GrowthPartnersPage} />
+      <Route path="/claim/:token" component={ClaimPage} />
       {/* A direct invite sent from a Collab Idea, usually pasted into a DM. */}
       <Route path="/collab-invite/:token" component={CollabInvitePage} />
 

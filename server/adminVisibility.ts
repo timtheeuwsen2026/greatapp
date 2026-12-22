@@ -66,6 +66,14 @@ export function accountBusinessNames() {
   )`;
 }
 
+/** A page a growth manager made stands on an account of its own: say so, it is no customer. */
+export function accountHoldingPage() {
+  return sql<"open" | "handed_over" | null>`(
+    select case when m.claimed_at is null and m.removed_at is null then 'open' else 'handed_over' end
+    from "managed_listings" m where m.account_id = ${USER_ID} limit 1
+  )`;
+}
+
 /** One of the account's own cities: chosen, or on a profile or venue it has. */
 export function accountCity() {
   return sql<string | null>`coalesce(

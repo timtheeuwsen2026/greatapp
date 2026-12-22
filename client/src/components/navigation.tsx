@@ -69,6 +69,7 @@ export default function Navigation() {
     hasPartnerHome: !!partnerAccess?.hasAccess,
     partnerPending: partnerAccess?.pendingCount,
     unreadMessages: inbox?.unreadCount,
+    growthCities: (user as any)?.growthCities,
   });
   const menuGroups: Array<{ key: string; title?: string; items: ProfileMenuItem[] }> = [
     { key: "everyone", title: "For everyone", items: profileMenu.everyone },

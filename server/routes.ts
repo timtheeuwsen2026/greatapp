@@ -47,10 +47,11 @@ import { registerPushRoutes } from "./pushRoutes";
 import { BLOCKED_MESSAGE, blockedUserIds, isBlockedEitherWay, registerReportRoutes, withoutBlocked } from "./reportRoutes";
 import { registerSuspensionRoutes } from "./userSuspension";
 import { registerAdminProfileRoutes } from "./adminProfiles";
-import { accountBusinessNames, accountCity, accountCount, accountHasParticipantProfile, accountInCity, accountLastBooking, accountNameMatches, registerAdminVisibilityRoutes, venueInCity } from "./adminVisibility";
+import { growthCitiesOf, managesUnclaimedVenue, registerGrowthRoutes } from "./growthManagers";
+import { accountBusinessNames, accountCity, accountCount, accountHasParticipantProfile, accountHoldingPage, accountInCity, accountLastBooking, accountNameMatches, registerAdminVisibilityRoutes, venueInCity } from "./adminVisibility";
 import { registerPromoteRoutes } from "./promoteRoutes";
 import { rolesForUser } from "./accountRoles";
-import { ensureDealRoomRow, noticeNewDealRoomMessage, registerDealThreadRoutes } from "./dealThreads";
+import { ensureDealRoomRow, noticeNewDealRoomMessage, registerDealThreadRoutes, tellAboutDeal } from "./dealThreads";
 import { registerMatchRoutes } from "./match";
 import { matchesStandingPreferences } from "@shared/collabSuggestions";
 import { dealRooms, dealRoomMessages, dealRoomReads } from "@shared/schema";
@@ -1373,6 +1374,16 @@ function generateVenueSlug(name: string, city: string): string {
   return slug;
 }
 
+/** The same, with a number added when another venue already has it. */
+async function uniqueVenueSlug(name: string, city: string): Promise<string> {
+  const baseSlug = generateVenueSlug(name, city);
+  let slug = baseSlug;
+  for (let counter = 1; await storage.getVenueBySlug(slug); counter++) {
+    slug = `${baseSlug}-${counter}`;
+  }
+  return slug;
+}
+
 // Revenue calculation utility
 function calculateRoleBasedRevenueBreakdown(
   grossAmount: number, 
@@ -2389,6 +2400,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Reports > Suspend user (Tim, 2 Dec).
   registerSuspensionRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
   registerAdminProfileRoutes(app, { isAuthenticated, isAdmin: checkIsAdmin });
+  registerGrowthRoutes(app, {
+    isAuthenticated,
+    isAdmin: checkIsAdmin,
+    baseUrl: getAppBaseUrl,
+    venueSlug: uniqueVenueSlug,
+    approveCommunity: async (accountId) => {
+      const profile = await storage.getCreatorProfile(accountId);
+      return profile ? approveOnFirstCompletionIfOpen(undefined, profile) : undefined;
+    },
+    ensureReferralCode: (accountId) => storage.ensureUserReferralCode(accountId),
+    tell: tellAboutDeal,
+  });
   registerAdminVisibilityRoutes(app, {
     isAuthenticated,
     isAdmin: checkIsAdmin,
@@ -2568,7 +2591,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const existingByEmail = normalizedEmail ? await storage.getUserByEmail(normalizedEmail) : undefined;
         if (existingByEmail) {
           // Every role the account holds, for the app's B2B mode (point 79).
-          return res.json({ ...existingByEmail, roles: await rolesForUser(existingByEmail, await checkIsAdmin(req)), signupRole: metadataRole ?? null });
+          return res.json({ ...existingByEmail, roles: await rolesForUser(existingByEmail, await checkIsAdmin(req)), signupRole: metadataRole ?? null, growthCities: await growthCitiesOf(req) });
         }
 
         // First Supabase login — auto-create DB row with defaults
@@ -2585,7 +2608,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Every role the account holds, for the app's B2B mode (point 79), and
       // the role chosen at sign-up: the app opens in it on the first login
       // (point 91).
-      res.json({ ...user, roles: await rolesForUser(user, await checkIsAdmin(req)), signupRole: metadataRole ?? null });
+      // growthCities: the cities a growth manager sets partners up in (point 123).
+      res.json({ ...user, roles: await rolesForUser(user, await checkIsAdmin(req)), signupRole: metadataRole ?? null, growthCities: await growthCitiesOf(req) });
     } catch (error) {
       console.error("Error fetching user:", error);
       res.status(500).json({ message: "Failed to fetch user" });
@@ -8518,7 +8542,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/admin/experiences/pending", isAuthenticated, async (req: any, res) => {
     try {
-      // TODO: Add admin role check
+      if (!(await checkIsAdmin(req))) return res.status(403).json({ message: "Admin access required" });
       const pendingExperiences = await storage.getPendingExperiences();
       // Enrich with MVG progress from single source of truth
       const enrichedExperiences = await Promise.all(
@@ -10076,9 +10100,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Manual trigger for MVG scheduler (for testing - requires authentication)
+  // Manual trigger for the MVG scheduler. Admins only: it refunds buyers and
+  // captures payments, and used to answer anyone who was logged in.
   app.post("/api/admin/mvg-scheduler/run", isAuthenticated, async (req: any, res) => {
     try {
+      if (!(await checkIsAdmin(req))) return res.status(403).json({ message: "Admin access required" });
       const { processMVGDeadlines } = await import('./mvg-scheduler');
       const results = await processMVGDeadlines();
       res.json({
@@ -11620,8 +11646,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Venue not found" });
       }
 
-      // Check if user is owner or admin
-      if (venue.createdBy !== userId && !isAdmin) {
+      // The owner, an admin, or the growth manager setting it up for them (point 123).
+      if (venue.createdBy !== userId && !isAdmin && !(await managesUnclaimedVenue(req, venue.id))) {
         return res.status(403).json({ message: "You don't have permission to edit this venue" });
       }
 
@@ -11782,17 +11808,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       // Generate unique slug from venue name and city
-      let baseSlug = generateVenueSlug(req.body.name, req.body.city);
-      let slug = baseSlug;
-      let counter = 1;
-      
-      // Check for slug uniqueness and append number if needed
-      let existingVenue = await storage.getVenueBySlug(slug);
-      while (existingVenue) {
-        slug = `${baseSlug}-${counter}`;
-        existingVenue = await storage.getVenueBySlug(slug);
-        counter++;
-      }
+      const slug = await uniqueVenueSlug(req.body.name, req.body.city);
       
       // Prepare venue data with ALL fields from request body.
       // This endpoint always creates a DRAFT (incomplete by nature), so the NOT NULL
@@ -11928,8 +11944,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Venue not found" });
       }
 
-      // Check if user is owner or admin
-      if (existingVenue.createdBy !== userId && !isAdmin) {
+      // The owner, an admin, or the growth manager setting it up for them, who
+      // cannot move it to a city that is not theirs (point 123).
+      if (existingVenue.createdBy !== userId && !isAdmin && !(await managesUnclaimedVenue(req, existingVenue.id, normalizeCityName(req.body.city)))) {
         return res.status(403).json({ message: "Only the venue owner or admin can edit this venue" });
       }
 
@@ -12134,8 +12151,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Venue not found" });
       }
 
-      // Check if user is owner. An admin may submit it for them.
-      if (venue.createdBy !== userId && !(await checkIsAdmin(req))) {
+      // The owner. An admin or the growth manager setting it up may submit it for them.
+      if (venue.createdBy !== userId && !(await checkIsAdmin(req)) && !(await managesUnclaimedVenue(req, venue.id))) {
         return res.status(403).json({ message: "Only the venue owner can submit for review" });
       }
 
@@ -12308,7 +12325,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Venue not found" });
       }
 
-      if (venue.createdBy !== userId && !isAdmin) {
+      if (venue.createdBy !== userId && !isAdmin && !(await managesUnclaimedVenue(req, venue.id))) {
         return res.status(403).json({ message: "Only the venue owner or admin can view availability" });
       }
 
@@ -12336,7 +12353,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Venue not found" });
       }
 
-      if (venue.createdBy !== userId && !isAdmin) {
+      if (venue.createdBy !== userId && !isAdmin && !(await managesUnclaimedVenue(req, venue.id))) {
         return res.status(403).json({ message: "Only the venue owner or admin can manage availability" });
       }
 
@@ -12416,7 +12433,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Venue not found" });
       }
 
-      if (venue.createdBy !== userId && !isAdmin) {
+      if (venue.createdBy !== userId && !isAdmin && !(await managesUnclaimedVenue(req, venue.id))) {
         return res.status(403).json({ message: "Only the venue owner or admin can update availability" });
       }
 
@@ -12492,7 +12509,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Venue not found" });
       }
 
-      if (venue.createdBy !== userId && !isAdmin) {
+      if (venue.createdBy !== userId && !isAdmin && !(await managesUnclaimedVenue(req, venue.id))) {
         return res.status(403).json({ message: "Only the venue owner or admin can delete this availability block" });
       }
 
@@ -16810,9 +16827,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Seed sample participant profiles
-  app.post("/api/seed-profiles", async (req, res) => {
+  // Seed sample participant profiles. Admins only: it was open to anyone.
+  app.post("/api/seed-profiles", isAuthenticated, async (req: any, res) => {
     try {
+      if (!(await checkIsAdmin(req))) return res.status(403).json({ message: "Admin access required" });
       const sampleProfiles = [
         {
           userId: "sample-user-1",
@@ -17898,6 +17916,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           updatedAt: users.updatedAt,
           city: accountCity(),
           businessNames: accountBusinessNames(),
+          holdingPage: accountHoldingPage(),
           bookingCount: accountCount("bookings"),
           activeBookingCount: accountCount("bookings", ['pending', 'deposit_authorized', 'deposit_paid', 'confirmed', 'fully_paid']),
           lastBookingAt: accountLastBooking(),

@@ -5036,7 +5036,8 @@ export const managedListings = pgTable("managed_listings", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   /** venue | community | promoter */
   kind: varchar("kind", { length: 20 }).notNull(),
-  accountId: varchar("account_id").references(() => users.id, { onDelete: "set null" }),
+  /** Not a foreign key: the empty holding account is deleted after the handover. */
+  accountId: varchar("account_id"),
   venueId: varchar("venue_id").references(() => venues.id, { onDelete: "set null" }),
   name: varchar("name", { length: 200 }).notNull(),
   city: varchar("city").notNull(),

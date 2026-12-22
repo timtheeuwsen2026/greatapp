@@ -65,6 +65,7 @@ import { AdminSlotFeeDefaults, AdminVenueSlotFee } from "@/components/AdminSlotF
 import { CityMenu } from "@/components/CityMenu";
 import { useAdminCity } from "@/hooks/useAdminCity";
 import { AdminCityHiddenNote } from "@/components/AdminCityHiddenNote";
+import { AdminGrowthManagers } from "@/components/AdminGrowthManagers";
 import { AdminUnfinishedSignups } from "@/components/AdminUnfinishedSignups";
 import { LIVE_CITIES } from "@shared/cities";
 import { getVenueDealLabel,
@@ -91,6 +92,8 @@ interface AdminUserInventory {
   createdAt: string | null;
   city?: string | null;
   businessNames?: string[] | null;
+  /** An account that only holds a page a growth manager made. */
+  holdingPage?: "open" | "handed_over" | null;
   bookingCount: number;
   activeBookingCount: number;
   lastBookingAt: string | null;
@@ -842,6 +845,7 @@ export default function AdminDashboard() {
             <TabsTrigger value="creator-approvals">Creator Approvals</TabsTrigger>
             <TabsTrigger value="venues">Venues</TabsTrigger>
             <TabsTrigger value="profiles" data-testid="tab-admin-profiles">Communities</TabsTrigger>
+            <TabsTrigger value="growth" data-testid="tab-admin-growth">Growth managers</TabsTrigger>
             <TabsTrigger value="drafts" data-testid="tab-admin-drafts">Drafts</TabsTrigger>
             <TabsTrigger value="starter-ideas" data-testid="tab-admin-starter-ideas">Starter ideas</TabsTrigger>
             <TabsTrigger value="payments" data-testid="tab-admin-payments">Payments</TabsTrigger>
@@ -851,6 +855,10 @@ export default function AdminDashboard() {
             <TabsTrigger value="notifications" data-testid="tab-admin-notifications">Notifications</TabsTrigger>
             <TabsTrigger value="reports" data-testid="tab-admin-reports">Reports</TabsTrigger>
           </TabsList>
+
+          <TabsContent value="growth" className="space-y-6">
+            <AdminGrowthManagers />
+          </TabsContent>
 
           <TabsContent value="reports" className="space-y-6">
             <AdminReports />
@@ -1624,7 +1632,13 @@ export default function AdminDashboard() {
                             <TableCell>
                               <div className="min-w-48">
                                 <p className="font-medium">{fullName || account.email?.split("@")[0] || "Unnamed user"}</p>
-                                <p className="text-xs text-muted-foreground">{account.email || "No email"}</p>
+                                <p className="text-xs text-muted-foreground" data-testid={`user-email-${account.id}`}>
+                                  {account.holdingPage === "open"
+                                    ? "Set up by a growth manager, no owner yet"
+                                    : account.holdingPage === "handed_over"
+                                      ? "Handed over. Kept for an old deal room."
+                                      : account.email || "No email"}
+                                </p>
                                 {!!account.businessNames?.length && (
                                   <p className="text-xs font-medium text-gray-700 dark:text-gray-300" data-testid={`user-business-${account.id}`}>{account.businessNames.join(", ")}</p>
                                 )}

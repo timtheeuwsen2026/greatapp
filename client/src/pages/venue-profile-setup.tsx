@@ -434,6 +434,8 @@ export default function VenueProfileSetup() {
   // An admin editing someone's venue from /admin goes back there after saving,
   // not to their own (empty) venue dashboard (Tim, 14 Dec: admin can edit).
   const fromAdmin = urlParams.get('from') === 'admin';
+  // A growth manager setting a venue up for its owner goes back to their list (point 123).
+  const fromGrowth = urlParams.get('from') === 'growth';
   // A place from "Places near you" being claimed by its owner (board ST4).
   const claim = editVenueId ? { name: '', address: '', city: '' } : readVenueClaim(window.location.search);
   const requestedVenueType = urlParams.get('venueType') || urlParams.get('type');
@@ -685,6 +687,7 @@ export default function VenueProfileSetup() {
         // Saving an unfinished listing keeps you where you were. Leaving the
         // wizard mid-way made people think the rest was gone.
         if (fromAdmin) setLocation('/admin');
+        else if (fromGrowth) { if (!isUnlistedDraft) setLocation('/growth'); }
         else if (!isUnlistedDraft) setLocation('/venue-dashboard');
       } else {
         // Keep the user in the listing flow after the draft is created, on the
@@ -713,13 +716,19 @@ export default function VenueProfileSetup() {
       // A finished draft is approved at once (Tim, 14 Dec); one an admin
       // rejected goes back to review.
       toast(venue?.status === 'approved'
-        ? { title: 'Your venue is live!', description: 'You can open slots for events straight away.' }
+        ? fromGrowth
+          ? { title: 'The venue is live!', description: 'Hand it over to its owner when you are ready.' }
+          : { title: 'Your venue is live!', description: 'You can open slots for events straight away.' }
         : { title: 'Venue sent for review', description: 'Our team will look at it again. You\'ll be notified once it\'s approved.' });
 
       refreshVenueCaches({
         id: editVenueId || existingVenue?.id,
         slug: existingVenue?.slug,
       });
+      if (fromGrowth) {
+        void queryClient.invalidateQueries({ queryKey: ['/api/growth/partners'] });
+        return setLocation('/growth');
+      }
       return openVenueDashboardAfterPublish(refreshUser, setLocation);
     },
     onError: (error: Error) => {
@@ -2668,7 +2677,9 @@ export default function VenueProfileSetup() {
                         </p>
                       </div>
 
-                      {editVenueId ? (
+                      {fromGrowth ? (
+                        <p className="text-sm text-muted-foreground" data-testid="growth-calendar-note">The owner connects their own calendars after taking the venue over.</p>
+                      ) : editVenueId ? (
                         <Suspense fallback={<StepLoading label="Loading calendar sync..." />}>
                           <VenueIcalSync venueId={editVenueId} />
                         </Suspense>
